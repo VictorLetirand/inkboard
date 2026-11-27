@@ -6,17 +6,18 @@ use inkboard_core::geom::Frame;
 use inkboard_core::model::{Document, ImageObj, Kind, Object};
 use inkboard_core::style::Style;
 use inkboard_core::{BoxGeom, Label, serial};
+use inkboard_host::names::{NAME_MAX, clean_name};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostConfig, HostKeys, HostTransport, SessionHost};
 use inkboard_server::folder::{
     ABSENCE_MS, BadId, BoardInfo, DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, KEPT_DIR, MAX_ID_CHARS, Reply, Request, Revoke, SCAN_MS,
     SERVER_FILE, WallClock, check_id, fold_id,
 };
-use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_WAITING, MAX_WAITING_PER_PEER, Router};
+use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_TRIES_PER_POLL, MAX_WAITING, MAX_WAITING_PER_PEER, Router};
 use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
 use inkboard_server::state::{BoardState, ServerState, State, beside, lock};
 use inkboard_session::assets::{chunks, hash_hex};
 use inkboard_session::crypto::{FrameCipher, Link, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
-use inkboard_session::proto::{ByeReason, Message, Role};
+use inkboard_session::proto::{ByeReason, Hello, Message, ParticipantId, Resume, Role};
 use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec, WireOp};
@@ -1504,4 +1505,69 @@ fn only_state_files_of_the_folder_for_boards_that_are_gone_are_removed() {
         assert!(beside(&dir.board(id), ".serve").exists(), "{id}: {:?}", run.log);
     }
     assert_eq!(run.said("former links are ended"), 0);
+}
+
+/* ------------------------------------------------------------------------------------------------------- routing, bounded */
+
+/// The largest first frame a client of this version sends: the longest name it allows, four bytes a character, asking for its place
+/// back, with numbers as long as they get. The bound leaves room above it, and not much more: every stranger's frame is tried against
+/// every key.
+#[test]
+fn the_bound_on_a_first_frame_is_measured_against_the_largest_hello() {
+    let name = "\u{1D54F}".repeat(NAME_MAX);
+    assert_eq!(clean_name(&name).as_deref(), Some(name.as_str()), "a name a client may send");
+    assert_eq!(name.len(), 4 * NAME_MAX);
+    let key = some_keys(1).view;
+    let hello = Message::Hello(Hello {
+        proto: u32::MAX,
+        join_proof: join_proof(&key, &name, Role::View),
+        name: name.clone(),
+        role_requested: Role::View,
+        resume: Some(Resume { participant: ParticipantId(u32::MAX), last_seq: u64::MAX }),
+    });
+    let mut chan = SecureChannel::new(FrameCipher::new(&key, Side::Guest), Box::new(JsonCodec), Box::new(SeededEntropy::new(5)), 1 << 22);
+    let largest = chan.seal(&hello).unwrap().len();
+    assert!((300..500).contains(&largest), "{largest}");
+    assert!(MAX_FIRST_FRAME >= 4 * largest, "a safe margin above {largest}");
+    const { assert!(MAX_FIRST_FRAME <= 2 << 10, "and no more than that needs") };
+
+    // such a guest is routed, when it joins and when it comes back
+    let dir = with_boards("longest", &["plan"]);
+    let mut run = Run::start(&dir);
+    let mut guest = run.join(&name, &ticket(&dir, "plan", Role::Edit));
+    assert!(guest.client.has_snapshot());
+    guest.lose_connection();
+    guest.reconnect(&run.net, &name);
+    assert!(guest.put(boxed("back", 0.0), run.net.now()));
+    run.pass(200, &mut [&mut guest]);
+    assert!(run.log.iter().any(|l| l.contains("joined")) && guest.conn.is_open(), "{:?}", run.log);
+}
+
+#[test]
+fn a_flood_of_first_frames_is_looked_at_a_few_at_a_time_and_nobody_is_forgotten() {
+    let net = SimNet::new(1, NetConfig::ideal());
+    let mut router = Router::new(Box::new(net.transport(HOST_ID)));
+    let keys = [some_keys(1)];
+    let wrong = sealed(&ticket_of(&some_keys(2), Role::Edit), b"hello");
+    let strangers: Vec<SimConn> = (0..100)
+        .map(|n| {
+            let mut stranger = net.transport(&format!("s{n}")).connect(HOST_ID).unwrap();
+            stranger.send(&wrong).unwrap();
+            stranger
+        })
+        .collect();
+    let mut honest = net.transport("honest").connect(HOST_ID).unwrap();
+    honest.send(&sealed(&ticket_of(&keys[0], Role::Edit), b"hello")).unwrap();
+
+    let (mut got_in, mut polls) = (0, 0);
+    while got_in == 0 && polls < 10 {
+        let mut asked = 0;
+        got_in += router.poll(net.now(), owner(&keys, &mut asked)).len();
+        assert!(asked <= MAX_TRIES_PER_POLL, "{asked} frames tried in one poll");
+        // what has not had its turn is not taken for silent, however long that lasts
+        net.advance(FIRST_FRAME_MS);
+        polls += 1;
+    }
+    assert_eq!(got_in, 1);
+    assert!(strangers.iter().all(|s| !s.is_open()));
 }

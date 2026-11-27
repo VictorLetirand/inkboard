@@ -12,14 +12,17 @@ use std::rc::Rc;
 
 /// A connection that has sent nothing after this long is closed.
 pub const FIRST_FRAME_MS: u64 = 5_000;
-/// Largest first frame looked at (a `Hello` is far smaller).
-pub const MAX_FIRST_FRAME: usize = 16 << 10;
+/// Largest first frame looked at. The largest `Hello` of this version (the longest name allowed, asking for a place back) makes a
+/// frame under 400 bytes, which a test measures; the rest is room for what a later version may add.
+pub const MAX_FIRST_FRAME: usize = 2 << 10;
 /// Connections waiting for their first frame, all boards together.
 pub const MAX_WAITING: usize = 64;
 /// Of those, how many one transport identity may hold.
 pub const MAX_WAITING_PER_PEER: usize = 6;
+/// First frames looked at per `poll`, at most: each is tried against the keys of every board.
+pub const MAX_TRIES_PER_POLL: usize = 32;
 /// New connections taken per `poll`, so that a flood of them cannot hold the loop.
-const MAX_ACCEPTS_PER_POLL: usize = 256;
+const MAX_ACCEPTS_PER_POLL: usize = MAX_WAITING;
 
 /// A connection handed over to its session: the frame the router read comes first again.
 struct Replayed {
@@ -126,13 +129,23 @@ impl Router {
         self.waiting.len()
     }
 
-    /// Takes the new connections and returns those whose first frame `owner` recognized, each with what it recognized.
+    /// Takes the new connections and returns those whose first frame `owner` recognized, each with what it recognized. `owner` is
+    /// asked about [`MAX_TRIES_PER_POLL`] frames at most: the rest have their turn at the next calls, oldest first.
     pub fn poll<T>(&mut self, now: u64, mut owner: impl FnMut(&[u8]) -> Option<T>) -> Vec<(T, Box<dyn Connection>)> {
         let mut routed = Vec::new();
+        let mut tries = MAX_TRIES_PER_POLL;
         // those already waiting first: they make room for the newcomers
         for mut w in std::mem::take(&mut self.waiting) {
+            // not looked at, so not known to be silent
+            if tries == 0 {
+                self.waiting.push(w);
+                continue;
+            }
             match look(w.connection, &mut owner) {
-                Look::Owned(found, connection) => routed.push((found, connection)),
+                Look::Owned(found, connection) => {
+                    tries -= 1;
+                    routed.push((found, connection));
+                }
                 Look::Silent(connection) => {
                     w.connection = connection;
                     if w.connection.is_open() && now.saturating_sub(w.since) < FIRST_FRAME_MS {
@@ -141,16 +154,23 @@ impl Router {
                         w.connection.close();
                     }
                 }
-                Look::Refused => {}
+                Look::Refused => tries -= 1,
             }
         }
         for _ in 0..MAX_ACCEPTS_PER_POLL {
             let Some(connection) = self.listener.accept() else { break };
+            if tries == 0 {
+                self.hold(now, connection);
+                continue;
+            }
             // a frame that is already there takes no place among those waiting
             match look(connection, &mut owner) {
-                Look::Owned(found, connection) => routed.push((found, connection)),
+                Look::Owned(found, connection) => {
+                    tries -= 1;
+                    routed.push((found, connection));
+                }
                 Look::Silent(connection) => self.hold(now, connection),
-                Look::Refused => {}
+                Look::Refused => tries -= 1,
             }
         }
         routed
