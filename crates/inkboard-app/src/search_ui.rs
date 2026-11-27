@@ -54,18 +54,18 @@ impl App {
         self.search_jump(next);
     }
 
-    /// Shows result `i`: changes page if needed, selects the object and centers it without zooming in further.
+    /// Shows result `index`: changes page if needed, selects the object and centers it without zooming in further.
     fn search_jump(&mut self, index: usize) {
         let Some(hit) = self.search.as_ref().and_then(|s| s.hits.get(index)).cloned() else { return };
         if let Some(s) = self.search.as_mut() {
             s.index = Some(index);
         }
+        self.commit_editing();
         if hit.page != self.ed.current {
-            self.commit_editing();
             self.ed.current = hit.page.clone();
         }
-        self.sel = vec![hit.object.clone()];
-        let Some(bounds) = self.ed.page().bounds_of(&self.sel) else { return };
+        self.sel = self.ed.page().expand_groups(std::slice::from_ref(&hit.object));
+        let Some(bounds) = self.ed.page().bounds_of(std::slice::from_ref(&hit.object)) else { return };
         let (width, height) = (f64::from(self.canvas_size.0.max(100.0)), f64::from(self.canvas_size.1.max(100.0)));
         let fit = ((width - 140.0) / bounds.w.max(1.0)).min((height - 140.0) / bounds.h.max(1.0));
         let zoom = self.ed.page().view.zoom.min(fit).clamp(0.05, 2.0);
@@ -97,12 +97,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     app.search_refresh();
     let Some(s) = app.search.as_mut() else { return };
+    // right under the title and tool cards, whatever the window size
+    let below = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name))).map_or(0.0, |r| r.bottom());
+    let top = below("title").max(below("tools")).max(52.0) + 8.0;
+    let edit_width = (ctx.content_rect().width() - 24.0 - 270.0).clamp(60.0, 180.0);
     let mut step = 0isize;
     let mut close = false;
-    egui::Area::new(egui::Id::new("find_bar")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 64.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+    egui::Area::new(egui::Id::new("find_bar")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top)).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let edit = egui::TextEdit::singleline(&mut s.query).hint_text(t("Find in board")).desired_width(180.0).id(egui::Id::new("find_input"));
+                let edit = egui::TextEdit::singleline(&mut s.query).hint_text(t("Find in board")).desired_width(edit_width).id(egui::Id::new("find_input"));
                 let resp = ui.add(edit);
                 if s.focus {
                     resp.request_focus();
@@ -130,7 +134,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if ui.button("▼").on_hover_text(t("Next result")).clicked() {
                     step = 1;
                 }
-                if ui.button("✕").on_hover_text(t("Close")).clicked() {
+                if crate::theme::icon_button(ui, "close", false, true).on_hover_text(t("Close")).clicked() {
                     close = true;
                 }
             });

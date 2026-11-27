@@ -152,3 +152,73 @@ fn the_bar_is_not_available_while_presenting() {
     t.app().open_search();
     assert!(t.app().search.is_none());
 }
+
+#[test]
+fn a_jump_selects_the_whole_group_and_centers_on_the_found_object() {
+    let mut t = T::new();
+    let a = note(&mut t, "beta one", 0.0, 0.0);
+    let b = note(&mut t, "beta two", 600.0, 0.0);
+    t.app().ed.group(&[a.clone(), b.clone()]);
+    t.h.step();
+    open_and_search(&mut t, "two");
+    let mut sel = t.app().sel.clone();
+    sel.sort_by(|x, y| x.0.cmp(&y.0));
+    let mut want = vec![a, b.clone()];
+    want.sort_by(|x, y| x.0.cmp(&y.0));
+    assert_eq!(sel, want, "the whole group must be selected");
+    let bounds = t.app().ed.page().bounds_of(&[b]).expect("bounds");
+    let view = t.app().ed.page().view;
+    let cx = bounds.center().x * view.zoom + view.x;
+    assert!((cx - f64::from(t.app().canvas_size.0) / 2.0).abs() < 2.0, "not centered on the found object: {cx}");
+}
+
+#[test]
+fn a_jump_validates_the_text_being_edited_first() {
+    let (mut t, [a, b, _], _) = board();
+    t.app().start_editing(&a, None);
+    t.h.step();
+    assert!(t.app().editing.is_some(), "setup: no editor open");
+    t.app().open_search();
+    t.app().search.as_mut().expect("bar").query = "two".to_owned();
+    t.h.step();
+    t.h.step();
+    assert!(t.app().editing.is_none(), "the editor stayed open on the old object");
+    assert_eq!(t.app().sel, vec![b]);
+}
+
+fn sized_app(size: (f32, f32)) -> T {
+    let mut h = egui_kittest::Harness::builder().with_size(eframe::egui::vec2(size.0, size.1)).build_eframe(|cc| {
+        let mut app = crate::app::App::build(cc, None, None, false);
+        app.system_image = || None;
+        app
+    });
+    h.step();
+    h.step();
+    let mut t = T { h };
+    t.app().fit_pending = false;
+    t.h.step();
+    t
+}
+
+fn area(t: &T, name: &str) -> eframe::egui::Rect {
+    t.h.ctx.memory(|m| m.area_rect(eframe::egui::Id::new(name))).unwrap_or_else(|| panic!("{name} not shown"))
+}
+
+#[test]
+fn the_bar_covers_neither_the_toolbar_nor_the_title_at_1024_and_420_wide() {
+    for size in [(1024.0, 700.0), (420.0, 700.0)] {
+        let mut t = sized_app(size);
+        t.key_mod(Modifiers::COMMAND, Key::F);
+        for _ in 0..3 {
+            t.h.step();
+        }
+        let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(size.0, size.1));
+        let bar = area(&t, "find_bar");
+        assert!(screen.expand(0.5).contains_rect(bar), "{size:?}: the bar leaves the window: {bar:?}");
+        for card in ["title", "tools"] {
+            let other = area(&t, card);
+            let overlap = bar.intersect(other);
+            assert!(!(overlap.width() > 0.5 && overlap.height() > 0.5), "{size:?}: the bar {bar:?} covers {card} {other:?}");
+        }
+    }
+}
