@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod folder;
+pub mod points;
 pub mod router;
 pub mod save;
 pub mod state;
@@ -90,6 +91,8 @@ pub struct Server {
     /// The board file as it was given: where the agent finds it.
     home: PathBuf,
     agent: agent::BoardAgent,
+    /// The time of day, for the names of restore points.
+    wall: folder::WallClock,
     /// Where the calls of an agent come from, for a board served alone.
     link: Option<agent::AgentLink>,
 }
@@ -122,7 +125,7 @@ impl Server {
             ..defaults
         };
         let host = SessionHost::start(cfg, &ed, transport)?;
-        Ok(Self { host, ed, saver, home: path, agent: agent::BoardAgent::default(), link: None })
+        Ok(Self { host, ed, saver, home: path, agent: agent::BoardAgent::default(), wall: folder::WallClock::system(), link: None })
     }
 
     #[must_use]

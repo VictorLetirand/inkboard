@@ -337,7 +337,7 @@ impl WallClock {
         Self::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
     }
 
-    fn seconds(&self) -> u64 {
+    pub(crate) fn seconds(&self) -> u64 {
         (self.0)()
     }
 }
@@ -506,7 +506,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 }
 
 /// `20261127-101500`, in universal time.
-fn date_stamp(seconds: u64) -> String {
+pub(crate) fn date_stamp(seconds: u64) -> String {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     // the civil calendar from a count of days (Howard Hinnant's method), for dates after 1970
     let shifted = days + 719_468;
@@ -520,11 +520,10 @@ fn date_stamp(seconds: u64) -> String {
     format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3_600, rest % 3_600 / 60, rest % 60)
 }
 
-/// Writes the changes of a removed board to `<folder>/.inkboard-server/removed/<id>-<date>.inkboard`, never over another file. The
-/// served folder itself is not made again if it is gone.
-fn keep(dir: &Path, kept: &Kept) -> std::io::Result<PathBuf> {
-    let mut folder = dir.to_owned();
-    for part in [KEPT_DIR, "removed"] {
+/// `base/parts[0]/parts[1]...`, each made if need be and each a real folder: a link planted there would lead elsewhere.
+pub(crate) fn make_folders(base: &Path, parts: &[&str]) -> std::io::Result<PathBuf> {
+    let mut folder = base.to_owned();
+    for part in parts {
         folder.push(part);
         match std::fs::symlink_metadata(&folder) {
             Ok(found) if found.is_dir() => {}
@@ -533,6 +532,13 @@ fn keep(dir: &Path, kept: &Kept) -> std::io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
+    Ok(folder)
+}
+
+/// Writes the changes of a removed board to `<folder>/.inkboard-server/removed/<id>-<date>.inkboard`, never over another file. The
+/// served folder itself is not made again if it is gone.
+fn keep(dir: &Path, kept: &Kept) -> std::io::Result<PathBuf> {
+    let folder = make_folders(dir, &[KEPT_DIR, "removed"])?;
     let mut id = kept.id.as_str();
     while id.len() > KEPT_ID_BYTES {
         let mut shorter = id.chars();
@@ -1044,6 +1050,7 @@ impl FolderServer {
         };
         let mut server = Server::start(board.path.clone(), opened, options, Box::new(board.inbox.clone()))?;
         server.saver.never_recreate();
+        server.wall = self.options.wall.clone();
         Ok(server)
     }
 

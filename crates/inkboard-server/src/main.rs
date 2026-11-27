@@ -7,6 +7,7 @@ use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
 use inkboard_server::agent::{AgentLink, board_discovery, folder_discovery};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
+use inkboard_server::points;
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::transport::{Connection, Transport};
@@ -15,7 +16,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Pause between two turns of the loop.
 const TURN: Duration = Duration::from_millis(20);
@@ -36,6 +37,32 @@ enum Command {
     /// Serves one board, or every board of a folder, until stopped (Ctrl+C, SIGTERM or closing the terminal). Whoever holds a link
     /// gets in, with its rights.
     Serve(Serve),
+    /// Lists the restore points of a board served with --agent, or puts one back (stop the server first).
+    Restore(RestoreArgs),
+}
+
+#[derive(clap::Args)]
+struct RestoreArgs {
+    /// The .inkboard file, as served (also for a board of a served folder).
+    #[arg(value_name = "BOARD")]
+    board: PathBuf,
+    /// The point to put back, by its name in the list; without it the points are listed.
+    #[arg(value_name = "POINT")]
+    point: Option<String>,
+}
+
+fn restore(args: &RestoreArgs) -> Result<()> {
+    let said = match &args.point {
+        Some(name) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            points::restore(&args.board, name, now)?
+        }
+        None => points::list(&args.board)?,
+    };
+    for line in said {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 #[derive(clap::Args)]
@@ -369,5 +396,6 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Serve(args) => serve(&args),
+        Command::Restore(args) => restore(&args),
     }
 }

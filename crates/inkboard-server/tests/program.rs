@@ -4,6 +4,7 @@
 //! Every call stops before the network is opened.
 
 use inkboard_core::model::Document;
+use inkboard_core::restore;
 use inkboard_core::serial;
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress};
 use inkboard_server::agent::{board_discovery, folder_discovery};
@@ -160,4 +161,32 @@ fn a_second_server_is_refused_before_it_touches_the_agents_discovery_file() {
     assert!(refused!(dir.board("plan"), "--agent").contains("already serving"));
     drop(held);
     assert_eq!((read(&in_folder), read(&beside_board)), ("the running server's".to_owned(), "the running server's".to_owned()));
+}
+
+#[test]
+fn the_program_lists_restore_points_and_puts_one_back() {
+    let _turn = one_at_a_time();
+    let dir = with_boards("program-restore", &["plan"]);
+    let board = dir.board("plan");
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server")).arg("restore").arg(&board).args(args).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (ok, said, _) = run(&[]);
+    assert!(ok && said.contains("no restore point"), "{said}");
+
+    let root = dir.0.join(".inkboard-server/restore");
+    let point = restore::create(&root, &restore::board_key(Some(&board)), &Document::new("earlier"), restore::Kind::Auto, 1_800_000_000).unwrap();
+    let name = point.path.file_name().unwrap().to_str().unwrap().to_owned();
+    let (ok, said, _) = run(&[]);
+    assert!(ok && said.contains(&name) && said.contains("2027-01-15 08:00:00 UTC"), "{said}");
+    assert!(!said.contains("earlier"), "nothing of the board is shown: {said}");
+
+    let held = lock(&board).unwrap();
+    let (ok, _, why) = run(&[&name]);
+    assert!(!ok && why.contains("already serving"), "{why}");
+    drop(held);
+    let (ok, said, why) = run(&[&name]);
+    assert!(ok, "{said} {why}");
+    assert_eq!(serial::load(&board).unwrap().name, "earlier");
 }

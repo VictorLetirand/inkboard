@@ -6,7 +6,7 @@
 use inkboard_core::geom::Frame;
 use inkboard_core::model::{Document, Object};
 use inkboard_core::style::Style;
-use inkboard_core::{BoxGeom, Label, serial};
+use inkboard_core::{BoxGeom, Label, restore, serial};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostKeys};
 use inkboard_server::agent::{AgentLink, Reply, board_discovery, folder_discovery};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, SCAN_MS, WallClock};
@@ -480,4 +480,167 @@ fn the_application_open_on_the_same_machine_keeps_its_own_calls() {
     assert!(added["id"].is_string());
     assert!(app.try_recv().is_none(), "the application got nothing of it");
     assert!(app_file.exists(), "and keeps its discovery file");
+}
+
+/* ------------------------------------------------------------------------------------------------------------ restore points */
+
+fn restore_root(dir: &Dir) -> PathBuf {
+    dir.0.join(".inkboard-server/restore")
+}
+
+/// The restore points of a board, oldest first.
+fn points_of(dir: &Dir, id: &str) -> Vec<restore::Point> {
+    let mut points = restore::points(&restore_root(dir), &restore::board_key(Some(&dir.board(id)))).unwrap();
+    points.reverse();
+    assert!(points.iter().all(|p| p.kind == restore::Kind::Auto));
+    points
+}
+
+/// Identifiers of the objects a point holds.
+fn held(point: &restore::Point) -> Vec<String> {
+    restore::load(point).unwrap().pages.iter().flat_map(|p| p.objects.iter().map(|o| o.id.0.clone())).collect()
+}
+
+/// A call at a given moment of the loop's clock.
+fn at(run: &mut Run, now: u64, tool: &str, args: &Value) -> Reply {
+    run.server.agent_call(tool, args, now).0
+}
+
+fn add(run: &mut Run, now: u64, path: &str) -> String {
+    match at(run, now, "add_shape", &json!({"path": path, "geom": "rect"})) {
+        Reply::Ok(v) => v["id"].as_str().unwrap().to_owned(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_point_is_written_before_each_session_of_changes() {
+    const MINUTE: u64 = 60_000;
+    let dir = Dir::new("session", &["plan", "other"]);
+    let mut run = start(&dir);
+    let path = dir.path("plan");
+    for tool in ["describe_board", "find_objects", "board_changes", "check_layout", "save_board"] {
+        assert!(matches!(at(&mut run, 0, tool, &json!({"path": path})), Reply::Ok(_)), "{tool}");
+    }
+    assert_eq!(points_of(&dir, "plan").len(), 0, "reading needs none");
+    let first = add(&mut run, 0, &path);
+    let second = add(&mut run, 9 * MINUTE, &path);
+    let third = add(&mut run, 18 * MINUTE, &path);
+    assert_eq!(points_of(&dir, "plan").iter().map(held).collect::<Vec<_>>(), [Vec::<String>::new()]);
+    // ten quiet minutes end the session
+    add(&mut run, 28 * MINUTE, &path);
+    assert_eq!(points_of(&dir, "plan").iter().map(held).collect::<Vec<_>>(), [Vec::new(), vec![first, second, third]]);
+    assert_eq!(points_of(&dir, "other").len(), 0, "each board has its own");
+}
+
+#[test]
+fn a_point_is_written_before_anything_is_deleted() {
+    let dir = Dir::new("delete", &["plan"]);
+    let mut run = start(&dir);
+    let path = dir.path("plan");
+    let ids: Vec<String> = (0..4).map(|_| add(&mut run, 0, &path)).collect();
+    run.ok("add_page", json!({"path": path}));
+    run.ok("add_shape", json!({"path": path, "page": 2, "geom": "rect"}));
+    assert_eq!(points_of(&dir, "plan").len(), 1);
+    let deletions = [
+        ("delete_object", json!({"path": path, "id": ids[0]})),
+        ("batch", json!({"path": path, "operations": [{"tool": "delete_object", "args": {"id": ids[1]}}]})),
+        ("batch", json!({"path": path, "operations": [{"tool": "inkboard_delete_object", "args": {"ids": [ids[2]]}}]})),
+        ("manage_pages", json!({"path": path, "action": "delete", "page": 2})),
+        ("batch", json!({"path": path, "operations": [{"tool": "manage_pages", "args": {"action": "delete", "page": 2}}]})),
+    ];
+    let pages = |run: &mut Run| -> Vec<u64> {
+        let listed = run.ok("manage_pages", json!({"path": path, "action": "list"}));
+        listed["pages"].as_array().unwrap().iter().map(|p| p["objects"].as_u64().unwrap()).collect()
+    };
+    for (n, (tool, args)) in deletions.into_iter().enumerate() {
+        // a second page to delete again, with something on it
+        if n == 4 {
+            run.ok("add_page", json!({"path": path}));
+            run.ok("add_shape", json!({"path": path, "page": 2, "geom": "rect"}));
+        }
+        let before = pages(&mut run);
+        run.ok(tool, args);
+        let points = points_of(&dir, "plan");
+        assert_eq!(points.len(), n + 2, "{n} {tool}");
+        let kept: Vec<u64> = restore::load(points.last().unwrap()).unwrap().pages.iter().map(|p| p.objects.len() as u64).collect();
+        assert_eq!(kept, before, "{n}: the board as it was just before");
+    }
+}
+
+#[test]
+fn many_deletions_never_push_out_what_the_session_started_from() {
+    let dir = Dir::new("rotation", &["plan"]);
+    let mut run = start(&dir);
+    let path = dir.path("plan");
+    let ids: Vec<String> = (0..restore::KEEP + 5).map(|_| add(&mut run, 0, &path)).collect();
+    for id in &ids {
+        run.ok("delete_object", json!({"path": path, "id": id}));
+    }
+    let points = points_of(&dir, "plan");
+    assert_eq!(points.len(), restore::KEEP);
+    assert_eq!(held(&points[0]), Vec::<String>::new(), "the board before the agent's first change");
+    // calls that change nothing do not fill the room with copies: at most one point of the board as it is
+    for _ in 0..restore::KEEP + 5 {
+        run.err("delete_object", json!({"path": path, "id": "nope"}));
+    }
+    let after = points_of(&dir, "plan");
+    assert!(after.len() == restore::KEEP && after.iter().filter(|p| !points.contains(p)).count() <= 1, "{after:?}");
+}
+
+#[test]
+fn without_a_restore_point_nothing_is_changed() {
+    let dir = Dir::new("nopoint", &["plan"]);
+    // a file where the folder of the points should be
+    std::fs::write(dir.0.join(".inkboard-server"), "in the way").unwrap();
+    let mut run = start(&dir);
+    let mut anna = run.join(&dir, "plan", "Anna");
+    assert!(anna.put(boxed("hers", 0.0, "hers"), run.net.now()));
+    run.pass(200, &mut [&mut anna]);
+    for (tool, mut args) in [("add_shape", json!({"geom": "rect"})), ("delete_object", json!({"id": "hers"}))] {
+        args["path"] = json!(dir.path("plan"));
+        let error = run.err(tool, args);
+        assert!(error.contains("restore point") && error.contains("nothing was changed"), "{error}");
+    }
+    run.pass(200, &mut [&mut anna]);
+    assert!(anna.has("hers"));
+    assert_eq!(anna.client.doc().pages[0].objects.len(), 1);
+    run.ok("describe_board", json!({"path": dir.path("plan")}));
+}
+
+#[test]
+fn a_point_is_put_back_faithfully_and_only_with_the_server_stopped() {
+    let dir = Dir::new("restore", &["plan"]);
+    let board = dir.board("plan");
+    let mut run = start(&dir);
+    let path = dir.path("plan");
+    run.ok("add_shape", json!({"path": path, "geom": "rect", "text": "kept"}));
+    run.ok("add_formula", json!({"path": path, "latex": r"\frac{1}{2}"}));
+    run.ok("save_board", json!({"path": path}));
+    let ids: Vec<String> = on_disk(&board).pages[0].objects.iter().map(|o| o.id.0.clone()).collect();
+    run.ok("delete_object", json!({"path": path, "ids": ids}));
+    let point = points_of(&dir, "plan").pop().unwrap();
+    let name = point.path.file_name().unwrap().to_str().unwrap().to_owned();
+    let expected = restore::load(&point).unwrap();
+    assert_eq!((expected.pages[0].objects.len(), expected.assets.len()), (2, 1), "images included");
+
+    let refused = inkboard_server::points::restore(&board, &name, 1_800_000_100).unwrap_err();
+    assert!(format!("{refused:#}").contains("already serving"), "{refused:#}");
+    let now = run.net.now();
+    run.server.shutdown(now).1.unwrap();
+    let current = on_disk(&board);
+    for bad in ["nope", "../plan.inkboard", "auto-000000000000-000.inkboard.json"] {
+        assert!(inkboard_server::points::restore(&board, bad, 1_800_000_100).is_err(), "{bad}");
+    }
+    inkboard_server::points::restore(&board, &name, 1_800_000_100).unwrap();
+    assert_eq!(on_disk(&board), expected);
+    // and what was there can be had back
+    let newest = points_of(&dir, "plan").pop().unwrap();
+    assert_eq!(restore::load(&newest).unwrap(), current);
+    // a damaged board is not lost either
+    std::fs::write(&board, "damaged").unwrap();
+    inkboard_server::points::restore(&board, &name, 1_800_000_200).unwrap();
+    assert_eq!(on_disk(&board), expected);
+    let aside = std::fs::read_dir(point.path.parent().unwrap()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("damaged-")).unwrap();
+    assert_eq!(std::fs::read_to_string(aside.path()).unwrap(), "damaged");
 }

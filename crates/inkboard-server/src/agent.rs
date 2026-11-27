@@ -6,12 +6,14 @@
 //! file of the machine on a board nor writes one.
 
 use crate::folder::plain_or_absent;
+use crate::points;
 use crate::save::Saved;
 use crate::state::{beside, new_token};
 use crate::{Server, report};
 use anyhow::{Context, Result};
-use inkboard_core::Id;
 use inkboard_core::geom::Pt;
+use inkboard_core::restore::Point;
+use inkboard_core::{Editor, Id};
 use inkboard_host::agent::{is_look_tool, relayed, steps};
 pub use inkboard_mcp::live::Reply;
 use inkboard_mcp::live::{Guard, Listener, Settings, UNTRUSTED_TEXT, apply, mark_authors, status, touches_local_files};
@@ -26,6 +28,8 @@ use std::time::Duration;
 pub const FOLDER_DISCOVERY: &str = ".inkboard-server.live.json";
 /// The agent in the list of what the guests see act.
 const NAME: &str = "Agent";
+/// Changes of the agent further apart than this are two sessions, each with a restore point before it.
+const SESSION_MS: u64 = 10 * 60 * 1_000;
 /// Refused tokens are said at most this often.
 const SAY_REFUSED_MS: u64 = 60_000;
 /// A second less than `inkboard-mcp` waits, so that it gets the answer rather than giving up and turning to the file.
@@ -107,6 +111,59 @@ pub(crate) struct BoardAgent {
     tracker: Option<Snapshot>,
     /// What the guests are still to be shown: action, objects, middle of them.
     pub(crate) shown: Vec<(String, Vec<Id>, Option<Pt>)>,
+    session: Option<Session>,
+    /// The last restore point written, and the revision of the board it holds.
+    point: Option<(u64, Point)>,
+}
+
+/// Changes of the agent that follow each other closely.
+#[derive(Debug)]
+struct Session {
+    /// The point holding the board as it was before the first of them: never removed to make room while the session lasts.
+    first: Point,
+    last: u64,
+}
+
+impl BoardAgent {
+    /// Writes a restore point when a call that changes the board needs one: at the start of a session, and before anything is
+    /// deleted. `now` is the loop's clock, `time` the time of day.
+    fn protect(&mut self, ed: &Editor, home: &Path, now: u64, time: u64, deletes: bool) -> Result<()> {
+        let running = self.session.as_ref().filter(|s| now.saturating_sub(s.last) < SESSION_MS).map(|s| s.first.clone());
+        if running.is_none() || deletes {
+            // a board unchanged since the last point is held already: calls that fail do not fill the room with copies
+            let held = self.point.as_ref().filter(|(revision, point)| *revision == ed.revision() && point.path.is_file()).map(|(_, p)| p.clone());
+            let point = match held {
+                Some(point) => point,
+                None => points::write(home, &ed.doc, time, running.as_ref())?,
+            };
+            self.point = Some((ed.revision(), point.clone()));
+            self.session = Some(Session { first: running.unwrap_or(point), last: now });
+        } else if let Some(session) = &mut self.session {
+            session.last = now;
+        }
+        Ok(())
+    }
+}
+
+/// Whether the call may change the board.
+fn changes(tool: &str, args: &Value) -> bool {
+    known(tool) && !is_look_tool(tool) && tool != "save_board" && !(tool == "manage_pages" && args["action"] == "list")
+}
+
+/// Whether the call may delete something that is there.
+fn deletes(tool: &str, args: &Value) -> bool {
+    match tool {
+        "delete_object" => true,
+        // anything but the two harmless actions, as written: in a batch the action may be a reference to a guest's text
+        "manage_pages" => !matches!(args["action"].as_str(), Some("list" | "rename")),
+        "batch" => args["operations"].as_array().is_some_and(|operations| {
+            operations.iter().any(|operation| {
+                let name = operation["tool"].as_str().unwrap_or_default();
+                deletes(name.strip_prefix("inkboard_").unwrap_or(name), &operation["args"])
+            })
+        }),
+        _ => false,
+    }
 }
 
 /// Sends what the agent did to the guests; after the poll that relayed the change, so that the objects are there.
@@ -168,7 +225,7 @@ impl Server {
     }
 
     /// Runs a call already found to be for this board.
-    pub(crate) fn agent_run(&mut self, tool: &str, args: &Value, _now: u64) -> (Reply, Vec<String>) {
+    pub(crate) fn agent_run(&mut self, tool: &str, args: &Value, now: u64) -> (Reply, Vec<String>) {
         if tool == "__status" {
             // polled by inkboard-mcp for resource notifications: not worth a line
             return (Reply::Ok(status(self.ed.revision(), Some(&self.home), &[])), Vec::new());
@@ -178,7 +235,12 @@ impl Server {
             return (Reply::Err(REFUSED.to_owned()), vec![line(tool, &id, " (refused)")]);
         }
         let mut log = vec![line(tool, &id, "")];
-        let reply = if tool == "save_board" { self.agent_save(&mut log) } else { self.agent_apply(tool, args) };
+        let protected = if changes(tool, args) { self.agent.protect(&self.ed, &self.home, now, self.wall.seconds(), deletes(tool, args)) } else { Ok(()) };
+        let reply = match protected {
+            Err(why) => Reply::Err(format!("refused: no restore point could be written, so nothing was changed ({why:#}). Tell the user.")),
+            Ok(()) if tool == "save_board" => self.agent_save(&mut log),
+            Ok(()) => self.agent_apply(tool, args),
+        };
         if matches!(reply, Reply::Err(_)) {
             log[0] = line(tool, &id, " (failed)");
         }
