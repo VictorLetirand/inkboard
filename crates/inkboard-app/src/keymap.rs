@@ -419,7 +419,15 @@ impl Keymap {
         let sentences: Vec<String> = self
             .abandoned()
             .iter()
-            .map(|(a, sc)| crate::i18n::tr!("{} is already used by another command: \"{}\" has no shortcut.", sc.label(), crate::i18n::t(a.label())))
+            .map(|(a, sc)| {
+                let name = crate::i18n::t(a.label());
+                let left: Vec<String> = self.bindings(*a).iter().map(|s| s.label()).collect();
+                if left.is_empty() {
+                    crate::i18n::tr!("{} is already used by another command: \"{}\" has no shortcut.", sc.label(), name)
+                } else {
+                    crate::i18n::tr!("{} is already used by another command: \"{}\" keeps {}.", sc.label(), name, left.join(", "))
+                }
+            })
             .collect();
         (!sentences.is_empty()).then(|| sentences.join(" "))
     }
@@ -743,5 +751,18 @@ mod tests {
         assert_eq!(km.abandoned().len(), 2);
         let notice = km.abandoned_notice().unwrap();
         assert!(notice.contains("Ctrl+F") && notice.contains("Ctrl+A"), "{notice}");
+    }
+
+    #[test]
+    fn the_notice_does_not_claim_a_command_has_no_shortcut_when_another_one_stays() {
+        // Redo has two default shortcuts: giving one of them to another command leaves the other active
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+Y"]}}"#).unwrap();
+        assert_eq!(km.bindings(Action::Redo), [Shortcut::ctrl_shift(Key::Z)]);
+        let notice = km.abandoned_notice().expect("a notice");
+        assert!(!notice.contains("has no shortcut"), "{notice}");
+        assert!(notice.contains("Ctrl+Y") && notice.contains("Redo") && notice.contains("Ctrl+Shift+Z"), "{notice}");
+        // when nothing stays, it says so
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert!(km.abandoned_notice().unwrap().contains("has no shortcut"));
     }
 }
