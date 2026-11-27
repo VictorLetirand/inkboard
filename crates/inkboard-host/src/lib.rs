@@ -981,6 +981,13 @@ impl SessionHost {
         Ok(Link { base: self.cfg.link_base.clone(), ticket }.to_url())
     }
 
+    /// Whether `frame`, the first of a connection, opens with a key of the current links or of revoked ones. A caller that shares one
+    /// listener between several sessions asks this to find whose connection it is; nothing of the session changes.
+    #[must_use]
+    pub fn opens(&self, frame: &[u8]) -> bool {
+        std::iter::once(&self.keys).chain(&self.revoked_keys).any(|keys| keys.open_first(frame).is_ok())
+    }
+
     /// New keys: the previous links stop working at once for everybody who is not in yet. Requests waiting for an answer are refused;
     /// a newcomer with an old link gets no answer at all. Guests already admitted keep their connection and, if it drops, can
     /// resume their place with the old key (their transport identity must match that of the place); to cut one of them off, remove
