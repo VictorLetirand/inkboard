@@ -1,6 +1,7 @@
 //! A served board: the host of a shared session driven by a plain loop, with nobody in front of it. Whoever holds a link is let in with
 //! the rights of that link. The transport and the clock are given by the caller, so that everything here runs on a simulated network.
 
+pub mod folder;
 pub mod save;
 pub mod state;
 
