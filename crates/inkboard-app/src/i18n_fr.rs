@@ -381,8 +381,8 @@ pub const FR: &[(&str, &str)] = &[
     ("the current board could not be kept first: {}", "le tableau actuel n'a pas pu être conservé d'abord : {}"),
     ("Cannot open the restore point: {}", "Impossible d'ouvrir le point de restauration : {}"),
     (
-        "Restore point opened as a new board; Save asks where to keep it",
-        "Point de restauration ouvert comme nouveau tableau ; « Enregistrer » demande où le conserver",
+        "Restore point opened as a new board. The previous board was kept as an automatic point: reopen its file to find it.",
+        "Point de restauration ouvert comme nouveau tableau. Le tableau précédent a été conservé comme point automatique : rouvrez son fichier pour le retrouver.",
     ),
     ("No restore point for this board yet.", "Aucun point de restauration pour ce tableau."),
     ("Cannot read the restore points: {}", "Impossible de lire les points de restauration : {}"),

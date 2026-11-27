@@ -44,9 +44,15 @@ fn app(dir: &TempDir) -> T {
     let mut t = T::new();
     t.app().restore.dir = Some(dir.root());
     t.app().restore.clock = clock;
+    keep_autosave_away(&mut t);
     t.h.step();
     t.h.step();
     t
+}
+
+/// The ordinary autosave writes to the real data folder 10 seconds after a change: push it far into the future.
+fn keep_autosave_away(t: &mut T) {
+    t.app().last_autosave = crate::platform::Instant::now() + std::time::Duration::from_hours(24);
 }
 
 fn points_of(dir: &TempDir, path: Option<&Path>) -> Vec<restore::Point> {
@@ -277,6 +283,7 @@ fn sized_app(dir: &TempDir, size: (f32, f32)) -> T {
     t.app().fit_pending = false;
     t.app().restore.dir = Some(dir.root());
     t.app().restore.clock = clock;
+    keep_autosave_away(&mut t);
     t.h.step();
     t
 }
@@ -315,4 +322,113 @@ fn the_window_fits_the_screen_at_1024_and_420_wide_and_closes() {
         t.h.step();
         assert!(t.app().restore.listed_key().is_some());
     }
+}
+
+#[test]
+fn a_restored_board_stays_modified_after_an_edit() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().create_restore_point();
+    let point = points_of(&dir, None).remove(0);
+    t.app().open_restore_point(&point);
+    assert!(t.app().dirty(), "setup: a restored board is unsaved");
+    t.add_rect(100.0, 0.0, 40.0, 40.0);
+    assert!(t.app().dirty(), "one edit made the restored board look saved");
+    t.add_rect(200.0, 0.0, 40.0, 40.0);
+    assert!(t.app().dirty());
+}
+
+#[test]
+fn automatic_points_resume_when_the_clock_goes_back() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    set_now(1_000 + 700);
+    t.h.step();
+    assert_eq!(points_of(&dir, None).len(), 1, "setup");
+    set_now(100);
+    t.h.step();
+    t.add_rect(60.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    set_now(100 + 600);
+    t.h.step();
+    assert_eq!(points_of(&dir, None).len(), 2, "no automatic point after the clock went back");
+}
+
+#[test]
+fn a_replaced_board_does_not_inherit_the_change_flag() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    t.app().ed.reset(Document::default());
+    t.app().saved_rev = t.app().ed.revision();
+    t.app().path = None;
+    t.h.step();
+    set_now(1_000 + 5_000);
+    t.h.step();
+    assert!(points_of(&dir, None).is_empty(), "an unchanged new board got a point from the previous one's changes");
+}
+
+#[test]
+fn an_opened_point_does_not_trigger_another_automatic_point() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().create_restore_point();
+    t.add_rect(100.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    let point = points_of(&dir, None).into_iter().find(|p| p.kind == Kind::Manual).expect("manual");
+    t.app().open_restore_point(&point);
+    t.h.step();
+    let after_open = points_of(&dir, None).len();
+    set_now(1_000 + 5_000);
+    t.h.step();
+    assert_eq!(points_of(&dir, None).len(), after_open, "the restored content is already in the point it came from");
+}
+
+#[test]
+fn the_message_says_where_the_previous_board_went() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().create_restore_point();
+    let point = points_of(&dir, None).remove(0);
+    t.app().open_restore_point(&point);
+    let toast = t.app().toast.clone().map(|(m, _)| m).unwrap_or_default();
+    assert!(toast.contains("previous board") && toast.contains("automatic"), "{toast}");
+}
+
+#[test]
+fn unused_images_are_left_out_of_a_point_but_kept_in_the_board() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().ed.doc.add_asset("image/png", vec![1, 2, 3, 4, 5]);
+    t.app().create_restore_point();
+    assert_eq!(t.app().ed.doc.assets.len(), 1, "the open board lost its image");
+    let saved = restore::load(&points_of(&dir, None)[0]).unwrap();
+    assert!(saved.assets.is_empty(), "an unused image was copied into the point");
+}
+
+#[test]
+fn reopening_the_window_reads_the_list_again_and_clears_the_error() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().create_restore_point();
+    t.app().open_restore_window();
+    t.h.step();
+    t.h.step();
+    assert_eq!(t.app().restore.listed_count(), Some(1));
+    t.app().restore.set_open_error_for_test("old error");
+    t.app().restore.open = false;
+    let doc = Document::new("from another window");
+    restore::create(&dir.root(), &restore::board_key(None), &doc, Kind::Manual, 2_000).unwrap();
+    t.app().open_restore_window();
+    assert_eq!(t.app().restore.open_error_for_test(), None, "the previous error is still shown");
+    t.h.step();
+    t.h.step();
+    assert_eq!(t.app().restore.listed_count(), Some(2), "the list was not read again");
 }

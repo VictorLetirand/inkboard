@@ -38,6 +38,8 @@ pub struct RestoreUi {
     seen: Option<(u64, Option<String>)>,
     /// The board changed (and was left unsaved) since the last point.
     changed: bool,
+    /// The board the three fields above follow: its file and its first page (a new board has a new one).
+    board: Option<(Option<PathBuf>, Option<inkboard_core::Id>)>,
     /// The failure of an automatic point was already reported (it is reported once).
     auto_failed: bool,
     /// Opening failed: shown in the window.
@@ -46,7 +48,41 @@ pub struct RestoreUi {
 
 impl RestoreUi {
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, clock: system_clock, open: false, listing: None, last_auto: None, seen: None, changed: false, auto_failed: false, open_error: None }
+        Self {
+            dir,
+            clock: system_clock,
+            open: false,
+            listing: None,
+            last_auto: None,
+            seen: None,
+            board: None,
+            changed: false,
+            auto_failed: false,
+            open_error: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn listed_count(&self) -> Option<usize> {
+        self.listing.as_ref().map(|l| l.entries.len())
+    }
+
+    #[cfg(test)]
+    pub fn set_open_error_for_test(&mut self, message: &str) {
+        self.open_error = Some(message.to_owned());
+    }
+
+    #[cfg(test)]
+    pub fn open_error_for_test(&self) -> Option<&str> {
+        self.open_error.as_deref()
+    }
+
+    /// Forgets what was tracked about the previous board.
+    fn reset_tracking(&mut self) {
+        self.last_auto = None;
+        self.seen = None;
+        self.changed = false;
+        self.board = None;
     }
 
     /// Board the window's list was read for.
@@ -78,6 +114,13 @@ impl App {
             && self.share.starting.is_none()
     }
 
+    /// Shows the window with a fresh list.
+    pub fn open_restore_window(&mut self) {
+        self.restore.open = true;
+        self.restore.listing = None;
+        self.restore.open_error = None;
+    }
+
     fn restore_key(&self) -> String {
         restore::board_key(self.path.as_deref())
     }
@@ -92,7 +135,9 @@ impl App {
         let Some(root) = self.restore.dir.clone() else {
             return Err(LoadError::Io(std::io::Error::other("restore points are off")));
         };
-        let doc = self.restore_snapshot();
+        let mut doc = self.restore_snapshot();
+        // a copy of the board, never the open board itself
+        doc.prune_assets();
         let now = (self.restore.clock)();
         let point = restore::create(&root, &self.restore_key(), &doc, kind, now)?;
         self.restore.changed = false;
@@ -117,6 +162,11 @@ impl App {
             return;
         }
         let now = (self.restore.clock)();
+        let board = (self.path.clone(), self.ed.doc.pages.first().map(|p| p.id.clone()));
+        if self.restore.board.as_ref() != Some(&board) {
+            self.restore.reset_tracking();
+            self.restore.board = Some(board);
+        }
         let seen = (self.ed.revision(), self.editing.as_ref().filter(|_| self.editing_pending()).map(|e| e.buf.clone()));
         if self.restore.seen.as_ref() != Some(&seen) {
             // opening or creating a board changes the revision too, but leaves it saved: not a change to protect
@@ -125,7 +175,9 @@ impl App {
             }
             self.restore.seen = Some(seen);
         }
-        let last = *self.restore.last_auto.get_or_insert(now);
+        // a clock that went back starts the countdown again from now
+        let last = self.restore.last_auto.filter(|last| *last <= now).unwrap_or(now);
+        self.restore.last_auto = Some(last);
         if !self.restore.changed || now.saturating_sub(last) < AUTO_INTERVAL_SECS {
             return;
         }
@@ -160,10 +212,11 @@ impl App {
         self.fit_pending = true;
         self.path = None;
         self.disk_mtime = None;
-        self.saved_rev = self.ed.revision().wrapping_add(1);
+        self.saved_rev = self.ed.revision().wrapping_sub(1);
+        self.restore.reset_tracking();
         self.restore.open = false;
         self.restore.open_error = None;
-        self.toast(&t("Restore point opened as a new board; Save asks where to keep it"));
+        self.toast(&t("Restore point opened as a new board. The previous board was kept as an automatic point: reopen its file to find it."));
     }
 
     fn restore_open_failed(&mut self, why: &str) {

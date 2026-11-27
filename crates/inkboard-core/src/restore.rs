@@ -56,17 +56,23 @@ pub struct Entry {
     pub summary: Result<Summary, LoadError>,
 }
 
-/// Stable key of a board: `untitled` without a file, otherwise a hash of the path written here (FNV-1a, 64 bits),
-/// so that it never changes between versions of the program or of the standard library.
-#[must_use]
-pub fn board_key(path: Option<&Path>) -> String {
-    let Some(path) = path else { return UNTITLED.to_owned() };
+fn fnv1a(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in path.to_string_lossy().as_bytes() {
+    for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("b-{hash:016x}")
+    hash
+}
+
+/// Stable key of a board: `untitled` without a file, otherwise a hash of its absolute path written here (FNV-1a, 64 bits),
+/// so that it never changes between versions of the program or of the standard library, and two relative paths
+/// that name different files never meet.
+#[must_use]
+pub fn board_key(path: Option<&Path>) -> String {
+    let Some(path) = path else { return UNTITLED.to_owned() };
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    format!("b-{:016x}", fnv1a(&absolute.to_string_lossy()))
 }
 
 /// Folder of the restore points of a board.
@@ -145,7 +151,15 @@ pub fn load(point: &Point) -> Result<Document, LoadError> {
     serial::load(&point.path)
 }
 
+/// Saves atomically; a failure also removes the partial temporary file the save may have left.
+fn write_point(doc: &Document, path: &Path) -> Result<(), LoadError> {
+    serial::save(doc, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(path.with_extension("tmp-save"));
+    })
+}
+
 /// Writes a restore point (atomically), then purges the old ones of the board (see [`purge`]; a failed purge does not fail the creation).
+/// The new point is never the one purged, whatever its time.
 /// Two points of the same second get distinct names.
 ///
 /// # Errors
@@ -166,8 +180,8 @@ pub fn create(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64) -> R
             return Err(LoadError::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "too many restore points in the same second")));
         }
     };
-    serial::save(doc, &point.path)?;
-    let _ = purge(root, key);
+    write_point(doc, &point.path)?;
+    let _ = purge_keeping(root, key, Some(&point.path));
     Ok(point)
 }
 
@@ -177,11 +191,27 @@ pub fn create(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64) -> R
 ///
 /// The I/O error of listing the folder or of the first deletion that fails (the others are still attempted).
 pub fn purge(root: &Path, key: &str) -> std::io::Result<usize> {
+    purge_keeping(root, key, None)
+}
+
+/// [`purge`], sparing `keep` (counted among the [`KEEP`] of its kind) wherever it falls in the order.
+fn purge_keeping(root: &Path, key: &str, keep: Option<&Path>) -> std::io::Result<usize> {
     let all = points(root, key)?;
     let mut removed = 0;
     let mut first_error = None;
     for kind in [Kind::Manual, Kind::Auto] {
-        for point in all.iter().filter(|p| p.kind == kind).skip(KEEP) {
+        let of_kind: Vec<&Point> = all.iter().filter(|p| p.kind == kind).collect();
+        let spared = keep.is_some_and(|k| of_kind.iter().any(|p| p.path == k));
+        let allowed = if spared { KEEP - 1 } else { KEEP };
+        let mut kept = 0;
+        for point in of_kind {
+            if keep == Some(point.path.as_path()) {
+                continue;
+            }
+            if kept < allowed {
+                kept += 1;
+                continue;
+            }
             match std::fs::remove_file(&point.path) {
                 Ok(()) => removed += 1,
                 Err(e) => {
@@ -307,8 +337,8 @@ mod tests {
     #[test]
     fn the_key_is_stable_and_untitled_boards_share_one_folder() {
         assert_eq!(board_key(None), "untitled");
-        assert_eq!(board_key(Some(Path::new(""))), "b-cbf29ce484222325");
-        assert_eq!(board_key(Some(Path::new("a"))), "b-af63dc4c8601ec8c");
+        assert_eq!(format!("{:016x}", fnv1a("")), "cbf29ce484222325");
+        assert_eq!(format!("{:016x}", fnv1a("a")), "af63dc4c8601ec8c");
         assert_eq!(board_key(Some(Path::new("/x/y.inkboard.json"))), board_key(Some(Path::new("/x/y.inkboard.json"))));
         assert_ne!(board_key(Some(Path::new("/x/y.inkboard.json"))), board_key(Some(Path::new("/x/z.inkboard.json"))));
     }
@@ -336,5 +366,37 @@ mod tests {
         std::fs::write(&blocker, "x").unwrap();
         let err = create(&blocker, "k", &Document::new("a"), Kind::Manual, 1);
         assert!(matches!(err, Err(LoadError::Io(_))));
+    }
+
+    #[test]
+    fn the_point_just_written_is_never_purged_even_with_an_earlier_time() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Manual, 1_000 + t).unwrap();
+        }
+        let point = create(&dir.0, "k", &doc, Kind::Manual, 500).unwrap();
+        assert!(point.path.exists(), "the point that was just created is gone");
+        let times: Vec<u64> = points(&dir.0, "k").unwrap().iter().map(|p| p.time).collect();
+        assert_eq!(times.len(), KEEP);
+        assert!(times.contains(&500));
+        assert!(!times.contains(&1_000), "the oldest of the others should be the one to go: {times:?}");
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_partial_file_behind() {
+        let dir = Dir::new();
+        let target = dir.0.join("manual-000000000001-000.inkboard.json");
+        std::fs::create_dir_all(target.join("not-empty")).unwrap();
+        assert!(write_point(&Document::new("a"), &target).is_err());
+        assert!(!target.with_extension("tmp-save").exists(), "the partial temporary file stayed");
+    }
+
+    #[test]
+    fn the_key_comes_from_the_absolute_path() {
+        let relative = Path::new("plan.inkboard");
+        let absolute = std::path::absolute(relative).unwrap();
+        assert_eq!(board_key(Some(relative)), board_key(Some(&absolute)));
+        assert_ne!(board_key(Some(Path::new("a/plan.inkboard"))), board_key(Some(Path::new("b/plan.inkboard"))));
     }
 }

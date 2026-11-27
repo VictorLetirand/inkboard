@@ -627,7 +627,7 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
             app.create_restore_point();
         }
         if mi_if(ui, "timer", "Restore points…", "", app.restore_available()) {
-            app.restore.open = true;
+            app.open_restore_window();
         }
         export_items(app, ui);
         theme::menu_sep(ui);
