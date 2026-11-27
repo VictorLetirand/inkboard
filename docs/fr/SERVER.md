@@ -179,6 +179,110 @@ renommage d'un dossier ou d'un tableau, ses anciens points restent sur le disque
 | `--show-links` | affiche aussi les liens |
 | `--web-page <url>` | page ouverte par les liens navigateur |
 | `--agent` | permet à un agent de la machine de dessiner, par `inkboard-mcp` ([ci-dessus](#un-agent-sur-le-serveur---agent)) |
+| `--http [adresse:port]` | dossier seulement : [la page d'accueil](#la-page-daccueil---http) (défaut `127.0.0.1:8090`) |
+| `--password-file <fichier>` | mot de passe de la page d'accueil (sinon `INKBOARD_PASSWORD`) |
+| `--public-url <https://...>` | adresse vue par les navigateurs, derrière un proxy |
+| `--plain-http` | laisser la page écouter au-delà de la machine sans HTTPS |
+| `--allow-host <nom>` | un autre nom auquel la page répond |
+| `--web-dir <dossier>` | client web construit à servir sous `/app/` |
+| `--max-import-mb <n>` | plus gros fichier importé par la page (défaut 32, 256 au plus) |
+
+## La page d'accueil (`--http`)
+
+Pour un dossier servi, une page web peut lister les tableaux (avec le nom du document de ceux en mémoire et les invités connectés),
+créer et importer des tableaux, montrer les liens d'un tableau et en refaire. Sans `--http`, rien de tout cela n'existe et aucun port
+n'est ouvert. Elle est refusée pour un fichier seul.
+
+```bash
+printf '%s\n' 'une longue phrase secrète' > password.txt && chmod 600 password.txt
+inkboard-server serve boards/ --http --password-file password.txt     # http://127.0.0.1:8090/
+```
+
+`--http 127.0.0.1:9000` choisit une autre adresse. La page ne démarre jamais sans un mot de passe d'**au moins 12 caractères**, lu une
+fois :
+
+- dans `--password-file <fichier>` (recommandé ; la fin de ligne est retirée), ou
+- dans la variable `INKBOARD_PASSWORD`, qui **reste dans l'environnement du processus** : d'autres outils du même compte, ou
+  `docker inspect`, peuvent l'y lire.
+
+Pour le changer, redémarrer le serveur (toutes les sessions tombent). La page elle-même est en anglais.
+
+**Ce qu'elle fait.** Créer (mêmes noms que les fichiers d'un dossier, jamais un nom déjà pris, casse ignorée). Importer un fichier
+`.inkboard` d'au plus `--max-import-mb` (32) : ce doit être un tableau que cette version lit, il est **réécrit** à partir de ce que le
+serveur en a compris, et il ne remplace jamais un fichier. Liens : les quatre liens d'un tableau, montrés dans cette seule réponse.
+Nouveaux liens : après confirmation, comme `--new-links`, tout de suite ; les invités présents restent. **Ce qu'elle ne peut pas
+faire, exprès :** supprimer, renommer ou écraser un tableau, télécharger son contenu, lire le journal, changer le mot de passe ou une
+option. Pour supprimer un tableau, retirer son fichier du dossier.
+
+### Le client web (`--web-dir`)
+
+`--web-dir <dossier>` sert le [client web](WEB.md) sous `/app/`, à **quiconque atteint le port, sans le mot de passe** : les invités
+n'ont qu'un lien. Le construire avec `scripts/build_web.sh` (ou `.ps1`) ; le dossier est `crates/inkboard-app/web/dist`. La
+construction y écrit `inkboard-version.txt`, et le serveur refuse de démarrer avec un client d'une autre version. La page des liens
+propose alors « Open here ». Avec `--public-url` en plus, les liens navigateur (de la page et des fichiers `.links`) ouvrent
+`<public-url>/app/` ; sinon ils gardent `--web-page`. Aucun dossier n'est listé et aucun lien symbolique n'est suivi. La compression
+est laissée à un proxy.
+
+### Derrière un proxy, ou sur le réseau local
+
+La page parle HTTP en clair. Elle n'écoute que sur la machine, sauf si vous dites comment elle est protégée :
+
+- **Un proxy inverse en HTTPS** (recommandé) : `--public-url https://boards.example`. Le cookie est alors `Secure`, et les actions ne
+  sont acceptées que depuis cette adresse. Le proxy doit transmettre l'en-tête `Host` tel quel (nginx :
+  `proxy_set_header Host $host;`), servir la page à la racine de son nom (pas de sous-chemin), et c'est là que se met HSTS.
+- **HTTP en clair sur un réseau auquel vous acceptez de l'exposer :** `--plain-http`, par exemple
+  `--http 192.168.1.5:8090 --plain-http`. **Qui écoute ce réseau lit le mot de passe, la session et les liens.** Le serveur le dit au
+  démarrage et sur chaque page.
+
+Le serveur ne répond qu'à `127.0.0.1`, `localhost` et `[::1]` avec son port, à son adresse d'écoute et à l'hôte de `--public-url` ;
+tout le reste reçoit le statut 421 (cela bloque le rebinding DNS). Ajouter d'autres noms avec `--allow-host nas.local` (répétable).
+
+### Avec Docker
+
+L'image contient le client web dans `/usr/share/inkboard/web`. Dans le conteneur, la page doit écouter sur `0.0.0.0`, ce qui demande
+`--plain-http` ou `--public-url` ; **ne publier le port que sur la boucle locale de l'hôte** (`-p 8090:8090` le publierait sur toutes
+les interfaces) :
+
+```bash
+docker run -d --name boards -p 127.0.0.1:8090:8090 -v "$PWD/boards:/data" \
+  -v "$PWD/password.txt:/run/secrets/inkboard_password:ro" inkboard-server \
+  serve /data --http 0.0.0.0:8090 --plain-http --password-file /run/secrets/inkboard_password \
+  --web-dir /usr/share/inkboard/web
+```
+
+L'avertissement sur HTTPS s'affiche ici aussi : le serveur ne peut pas savoir que le port n'est publié qu'en local. Le fichier doit
+être lisible par l'utilisateur 10001. Si vous publiez un autre port (`-p 127.0.0.1:9000:8090`), ajoutez
+`--allow-host 127.0.0.1:9000`. Derrière un proxy HTTPS, utiliser `--public-url` à la place de `--plain-http`.
+
+### Page d'accueil : ce qu'elle protège et ne protège pas
+
+Elle protège le registre contre : quelqu'un qui atteint le port sans le mot de passe ; un autre site ouvert dans votre navigateur
+(chaque action exige son `Origin` et un jeton de votre session ; le cookie est `HttpOnly` et `SameSite=Strict` ; la page ne peut pas
+être mise dans un cadre) ; le rebinding DNS ; un nom de tableau ou de document contenant du balisage. Les sessions finissent après
+8 heures sans requête, après 7 jours au plus, à la déconnexion ou au redémarrage du serveur ; 16 au plus.
+
+**Les essais sont limités pour tout le monde à la fois** (pas par adresse, qu'un proxy masque) : après 5 échecs en une minute chaque
+essai attend une seconde, après 20 toute connexion est refusée pendant 5 minutes. Quelqu'un peut donc vous empêcher de vous connecter,
+mais jamais fermer les tableaux ; les sessions déjà ouvertes continuent.
+
+Elle ne protège **pas** contre :
+
+- qui écoute le réseau quand il n'y a pas de HTTPS ;
+- **un autre programme servant sous le même nom d'hôte** : les navigateurs envoient un cookie à tous les ports d'un hôte. Avec la page
+  sur `127.0.0.1`, un autre compte de la machine qui fait tourner un serveur web sur un autre port et amène votre navigateur à le
+  visiter reçoit le cookie de session et peut s'en servir. Sur une machine partagée, se déconnecter après usage, ou donner à la page un
+  nom à elle ;
+- quelqu'un qui occupe le port : 32 connexions à la fois, une requête par connexion, des en-têtes de 16 Kio en 10 secondes, une
+  requête en 60 secondes (un import, 120). Un téléchargement très lent du client sous `/app/` est coupé par la même limite ; un proxy
+  qui met en tampon l'évite ;
+- un défaut du client web : il vient de la même origine que la page d'accueil, et aucune politique de contenu stricte ne le contraint
+  encore. Le risque est faible (les tableaux sont dessinés sur un canvas, jamais en HTML) ;
+- une machine, un proxy ou un navigateur compromis.
+
+**Journal.** Chaque requête est une ligne `http: <adresse> <méthode> <chemin> <statut>`, chaque connexion refusée et chaque action une
+de plus, avec le nom du tableau. Jamais de mot de passe, de session, de lien ni rien d'un tableau. Derrière un proxy, l'adresse est
+celle du proxy. Les requêtes trop mal formées pour être lues reçoivent une réponse de la bibliothèque HTTP elle-même, sans les
+en-têtes de la page et sans ligne au journal.
 
 ## Un lien vaut accès
 
@@ -232,8 +336,9 @@ Les liens contiennent aussi les adresses du serveur (publique et locales), pour 
 un lien les apprend. `--hide-addresses` les retire : les invités passent alors par le relais, même si un invité connecté peut encore
 les apprendre quand un chemin direct s'établit.
 
-Aucun port à ouvrir, et le serveur ne sert aucune page web : les liens navigateur ouvrent la page publiée, qui doit parler la même
-version du protocole de partage que le serveur.
+Aucun port n'est à ouvrir (`--agent` n'écoute que sur `127.0.0.1`, et `--http` aussi sauf indication contraire). Sans `--web-dir`, le
+serveur ne sert pas de client web : les liens navigateur ouvrent la page publiée, qui doit parler la même version du protocole de
+partage que le serveur.
 
 ## Limites
 

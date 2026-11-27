@@ -170,6 +170,106 @@ listed for it.
 | `--show-links` | also print the links |
 | `--web-page <url>` | page the browser links open |
 | `--agent` | let an agent on this machine draw, through `inkboard-mcp` ([above](#an-agent-on-the-server---agent)) |
+| `--http [address:port]` | folder only: [the home page](#the-home-page---http) (default `127.0.0.1:8090`) |
+| `--password-file <file>` | password of the home page (otherwise `INKBOARD_PASSWORD`) |
+| `--public-url <https://...>` | address browsers reach the home page at, through a proxy |
+| `--plain-http` | let the home page listen beyond this machine without HTTPS |
+| `--allow-host <name>` | another name the home page answers to |
+| `--web-dir <folder>` | built web client to serve at `/app/` |
+| `--max-import-mb <n>` | largest file the home page imports (default 32, at most 256) |
+
+## The home page (`--http`)
+
+For a served folder, a web page can list the boards (with the document name of those in memory and the guests connected), create and
+import boards, show the links of a board and make new ones. Without `--http` nothing of it exists and no port is opened. It is refused
+for a single file.
+
+```bash
+printf '%s\n' 'a long password of yours' > password.txt && chmod 600 password.txt
+inkboard-server serve boards/ --http --password-file password.txt     # http://127.0.0.1:8090/
+```
+
+`--http 127.0.0.1:9000` chooses another address. The page never starts without a password of **12 characters or more**, read once:
+
+- from `--password-file <file>` (recommended; the end of line is left out), or
+- from the `INKBOARD_PASSWORD` variable, which **stays in the environment of the process**: other tools of the same account, or
+  `docker inspect`, can read it there.
+
+To change it, restart the server (every session ends).
+
+**What it does.** Create (same names as the files of a folder, never one already taken, case ignored). Import a `.inkboard` file of at
+most `--max-import-mb` (32): it must be a board this version reads, it is **written again** from what the server understood of it, and
+it never replaces a file. Links: the four links of a board, shown only in that answer. New links: after a confirmation, as
+`--new-links` does, at once; guests already in stay. **What it cannot do, on purpose:** delete, rename or overwrite a board, download
+its content, read the log, change the password or an option. To delete a board, remove its file from the folder.
+
+### The web client (`--web-dir`)
+
+`--web-dir <folder>` serves the [web client](WEB.md) at `/app/`, to **everybody who reaches the port, without the password**: guests
+only have a link. Build it with `scripts/build_web.sh` (or `.ps1`); the folder is `crates/inkboard-app/web/dist`. The build writes
+`inkboard-version.txt` there, and the server refuses to start with a client of another version. The links page then offers "Open here".
+With `--public-url` as well, the browser links (of the page and of the `.links` files) open `<public-url>/app/`; otherwise they keep
+using `--web-page`. No directory is listed and no symbolic link is followed. Compression is left to a proxy.
+
+### Behind a proxy, or on the local network
+
+The page speaks plain HTTP. It listens on this machine only unless you say how it is protected:
+
+- **A reverse proxy with HTTPS** (recommended): `--public-url https://boards.example`. The cookie is then `Secure`, and actions are
+  only accepted from that address. The proxy must pass the `Host` header on unchanged (nginx: `proxy_set_header Host $host;`), serve
+  the page at the root of its name (no sub-path), and is the place for HSTS.
+- **Plain HTTP on a network you accept to expose it to:** `--plain-http`, for example
+  `--http 192.168.1.5:8090 --plain-http`. **Whoever listens to that network reads the password, the session and the links.** The server
+  says so at start and on every page.
+
+The server only answers to `127.0.0.1`, `localhost` and `[::1]` with its port, to the address it listens on and to the host of
+`--public-url`; anything else gets status 421 (this stops DNS rebinding). Add other names with `--allow-host nas.local` (may be
+repeated).
+
+### With Docker
+
+The image holds the web client in `/usr/share/inkboard/web`. In the container the page must listen on `0.0.0.0`, which asks for
+`--plain-http` or `--public-url`; **publish the port on the loopback of the host only** (`-p 8090:8090` would publish it on every
+interface):
+
+```bash
+docker run -d --name boards -p 127.0.0.1:8090:8090 -v "$PWD/boards:/data" \
+  -v "$PWD/password.txt:/run/secrets/inkboard_password:ro" inkboard-server \
+  serve /data --http 0.0.0.0:8090 --plain-http --password-file /run/secrets/inkboard_password \
+  --web-dir /usr/share/inkboard/web
+```
+
+The warning about HTTPS is shown here too: the server cannot know that the port is only published locally. The file must be readable
+by user 10001. If you publish another port (`-p 127.0.0.1:9000:8090`), add `--allow-host 127.0.0.1:9000`. Behind a proxy with HTTPS,
+use `--public-url` in place of `--plain-http`.
+
+### What the home page protects, and what it does not
+
+It protects the registry against: somebody who reaches the port without the password; another web site open in your browser (every
+action needs its `Origin` and a token of your session; the cookie is `HttpOnly` and `SameSite=Strict`; the page cannot be framed);
+DNS rebinding; a board or document name that holds markup. Sessions end after 8 hours without a request, after 7 days at most, when
+you log out, or when the server restarts; 16 at most.
+
+**Tries are limited for everybody at once** (not per address, which a proxy hides): after 5 failures within a minute each try waits a
+second, after 20 every login is refused for 5 minutes. Somebody can therefore keep you from logging in, though never close the boards;
+sessions already open go on.
+
+It does **not** protect against:
+
+- anyone who listens to the network when there is no HTTPS;
+- **another program serving on the same host name**: browsers send a cookie to every port of a host. With the page on `127.0.0.1`,
+  another account of the machine that runs a web server on another port and gets your browser to visit it receives the session cookie
+  and can use it. On a shared machine, log out when done, or put the page behind a name of its own;
+- someone who holds the port busy: 32 connections at once, one request per connection, headers of 16 KiB within 10 seconds, a
+  request within 60 seconds (an import, 120). A very slow download of the client from `/app/` is cut by the same limit; a proxy that
+  buffers avoids it;
+- a flaw in the web client: it comes from the same origin as the home page, and no strict content policy restricts it yet. The risk is
+  low (boards are drawn on a canvas, never as HTML);
+- a compromised machine, proxy or browser.
+
+**Log.** Each request is a line `http: <address> <method> <path> <status>`, each refused login and each action one more, with the
+board's name. Never a password, a session, a link or anything of a board. Behind a proxy the address is the proxy's. Requests too
+malformed to be read are answered by the HTTP library itself, without the page's headers and without a line.
 
 ## A link is access
 
@@ -224,8 +324,9 @@ Links also carry the addresses of the server (public and local), so that guests 
 them. `--hide-addresses` leaves them out: guests then go through the relay, though a guest that gets connected may still learn them
 when a direct path is set up.
 
-No port has to be opened (`--agent` listens on `127.0.0.1` only), and the server serves no web page: browser links open the published page, which must speak the same version
-of the sharing protocol as the server.
+No port has to be opened (`--agent` listens on `127.0.0.1` only, and so does `--http` unless told otherwise). Without `--web-dir` the
+server serves no web client: browser links open the published page, which must speak the same version of the sharing protocol as the
+server.
 
 ## Limits
 
