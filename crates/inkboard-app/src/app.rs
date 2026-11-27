@@ -143,6 +143,8 @@ pub struct App {
     pub search: Option<crate::search_ui::Search>,
     /// Restore points: folder (empty in tests), clock, window.
     pub restore: crate::restore_ui::RestoreUi,
+    /// Links from objects to pages: the pages to go back to.
+    pub links: crate::links_ui::Links,
     /// Interface language choice (system language, or forced).
     pub lang_pref: crate::i18n::Pref,
     /// Setting "Use built-in fonts" (the embedded set is also used during any shared session) and the set currently installed.
@@ -264,6 +266,7 @@ impl App {
             ui_dark: false,
             layers_open: false,
             search: None,
+            links: crate::links_ui::Links::default(),
             restore: crate::restore_ui::RestoreUi::new((restore && platform::PERSISTS).then(|| platform::data_dir().join("restore"))),
             lang_pref,
             fonts_pref,

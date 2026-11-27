@@ -50,6 +50,7 @@ mod insert;
 mod join_ui;
 mod keymap;
 mod library;
+mod links_ui;
 #[cfg_attr(not(target_arch = "wasm32"), path = "live.rs")]
 #[cfg_attr(target_arch = "wasm32", path = "live_web.rs")]
 mod live;
@@ -311,6 +312,8 @@ mod tests_crowd;
 mod tests_crowd_ui;
 #[cfg(test)]
 mod tests_hostile_host;
+#[cfg(test)]
+mod tests_links;
 #[cfg(test)]
 mod tests_restore;
 #[cfg(test)]

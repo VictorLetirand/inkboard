@@ -758,7 +758,14 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
     }
     if let Some(sp) = pos {
         let w = cam.w(sp);
-        if (pressed || middle) && inside && !editing_now && app.drag.is_none() {
+        // a press on the badge of a linked object opens its page: it starts no move, no selection and no drawing
+        let now = ctx.input(|i| i.time);
+        let eligible = pressed && inside && !middle && !app.space_down && app.drag.is_none() && matches!(app.tool, Tool::Select | Tool::Hand);
+        let badge_press = if eligible { crate::links_ui::press(app, cam, sp, now) } else { None };
+        let on_badge = badge_press.is_some();
+        if let Some(press) = badge_press {
+            press.apply(app);
+        } else if (pressed || middle) && inside && !editing_now && app.drag.is_none() {
             if middle || app.space_down || app.tool == Tool::Hand {
                 app.drag = Some(Drag::Pan { from: sp, view: app.ed.page().view });
             } else {
@@ -779,7 +786,12 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
                 app.select_with_groups(&[id]);
             }
         }
-        if dbl && inside && (app.drag.is_none() || matches!(app.drag, Some(Drag::Move { moved: false, .. } | Drag::Marquee { .. }))) {
+        if dbl
+            && inside
+            && !on_badge
+            && !crate::links_ui::just_jumped(app, now)
+            && (app.drag.is_none() || matches!(app.drag, Some(Drag::Move { moved: false, .. } | Drag::Marquee { .. })))
+        {
             app.drag = None;
             handle_double_click(app, cam, w);
         }
@@ -916,6 +928,7 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
         rd.page(rect, editing_id.as_ref(), &ghost, &moving);
     }
     draw_overlay(app, &painter, &cam, dark);
+    crate::links_ui::paint(app, ui, &painter, &cam);
     laser_trail(app, &painter, &ctx, if resp.contains_pointer() { ptr } else { None });
     app.agent.paint(&painter, &cam, &ctx, app.ed.page());
     crate::rich_edit::draw_text_editor(app, ui, &cam);

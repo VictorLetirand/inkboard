@@ -66,6 +66,9 @@ fn title_card(app: &mut App, ctx: &Context) {
             } else {
                 ui.label(egui::RichText::new(text).size(11.0).color(p.mute));
             }
+            if app.can_go_back() && ui.button(t("Back")).clicked() {
+                app.link_back();
+            }
             ui.add_space(6.0);
         });
     });
@@ -729,6 +732,35 @@ pub fn canvas_menu(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// "Link to page…" (a sub-menu of the other pages) and "Remove link" for a single object.
+fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
+    let Some(object) = app.ed.page().get(id) else { return };
+    let editable = !app.view_only() && !app.ed.is_read_only() && !app.ed.page().is_locked(object);
+    let current = object.link.clone();
+    let others: Vec<(Id, String)> = app.ed.doc.pages.iter().filter(|p| p.id != app.ed.current).map(|p| (p.id.clone(), p.name.clone())).collect();
+    let button = egui::Button::new(egui::RichText::new(t("Link to page…")).size(13.0))
+        .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
+        .min_size(vec2(ui.available_width(), 32.0));
+    ui.add_enabled_ui(editable, |ui| {
+        egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+            theme::menu_style(ui);
+            ui.set_width(200.0);
+            if others.is_empty() {
+                ui.label(egui::RichText::new(t("No other page")).size(13.0));
+            }
+            for (page, name) in others {
+                if theme::menu_item(ui, Some("arrow"), &name, "", current.as_ref() == Some(&page), true) {
+                    app.link_object(id, Some(page));
+                    ui.close();
+                }
+            }
+        });
+    });
+    if current.is_some() && mi_if(ui, "trash", "Remove link", "", editable) {
+        app.link_object(id, None);
+    }
+}
+
 /// Right-click menu on the selection.
 pub fn selection_menu(app: &mut App, ui: &mut Ui) {
     theme::menu_style(ui);
@@ -773,6 +805,9 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
         }
     }
     table_menu(app, ui, &sel);
+    if let [id] = sel.as_slice() {
+        link_items(app, ui, id);
+    }
     theme::menu_sep(ui);
     for (icon, label, o) in [
         ("front", "Bring to front", Order::Front),
