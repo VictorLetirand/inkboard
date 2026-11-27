@@ -535,12 +535,15 @@ pub struct Object {
     pub locked: bool,
     #[serde(default = "default_layer")]
     pub layer: Id,
+    /// Page this object leads to (a click on its badge opens it). The page may have been deleted since: the link is then broken but kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Id>,
 }
 
 impl Object {
     #[must_use]
     pub fn new(kind: Kind, style: Style) -> Self {
-        Self { id: Id::new(), kind, style, group: None, locked: false, layer: default_layer() }
+        Self { id: Id::new(), kind, style, group: None, locked: false, layer: default_layer(), link: None }
     }
 
     /// Shape, note or text.

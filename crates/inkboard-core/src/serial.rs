@@ -17,7 +17,9 @@ pub fn is_native_format(format: &str) -> bool {
     format == FORMAT || format == LEGACY_FORMAT
 }
 /// Highest version read. Written only when the board needs it (see [`required_version`]); otherwise 2.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+/// Version written by a board that uses a field of version 3 but no link.
+const V3: u32 = 3;
 /// Version written by a board that uses none of the fields added after it.
 const BASE_VERSION: u32 = 2;
 
@@ -70,7 +72,8 @@ pub fn to_json(doc: &Document, pretty: bool) -> String {
     r.expect("serializing a document cannot fail")
 }
 
-/// Version a document must be written with: 3 when it uses a field added after version 2, otherwise 2 (the file is then identical to before).
+/// Version a document must be written with: 4 when an object has a page link, else 3 when it uses a field added after version 2, otherwise 2
+/// (the file is then identical to before). Version 3 is not reused for links: a build that reads 3 would lose them without saying so.
 ///
 /// Every optional field added to the model must be listed here (same predicate as its `skip_serializing_if`).
 #[must_use]
@@ -95,7 +98,14 @@ pub fn required_version(doc: &Document) -> u32 {
                 Kind::Table(_) => false,
             }
     });
-    if needs_v3 { VERSION } else { BASE_VERSION }
+    let has_link = doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some());
+    if has_link {
+        VERSION
+    } else if needs_v3 {
+        V3
+    } else {
+        BASE_VERSION
+    }
 }
 
 /// Removes a UTF-8 byte order mark (written by Notepad and PowerShell 5): neither JSON nor the text formats accept it.
@@ -304,9 +314,47 @@ mod tests {
     }
 
     #[test]
-    fn version_3_is_read_and_version_4_is_too_new() {
+    fn version_4_is_read_and_version_5_is_too_new() {
         assert!(from_json(r#"{"format":"inkboard","version":3,"document":{"name":"x","pages":[]}}"#).is_ok());
-        assert!(matches!(from_json(r#"{"format":"inkboard","version":4,"document":{"name":"x","pages":[]}}"#), Err(LoadError::TooNew(4))));
+        assert!(from_json(r#"{"format":"inkboard","version":4,"document":{"name":"x","pages":[]}}"#).is_ok());
+        assert!(matches!(from_json(r#"{"format":"inkboard","version":5,"document":{"name":"x","pages":[]}}"#), Err(LoadError::TooNew(5))));
+    }
+
+    fn linked_document() -> Document {
+        let mut d = Document::new("links");
+        d.pages.push(crate::model::Page::new("Detail"));
+        let detail = d.pages[1].id.clone();
+        let mut o = Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 10.0, 10.0), Style::default(), Label::default());
+        o.link = Some(detail);
+        d.pages[0].objects.push(o);
+        d
+    }
+
+    #[test]
+    fn a_link_makes_the_file_version_4_and_only_a_link_does() {
+        let linked = linked_document();
+        assert_eq!(version_of(&linked), "4");
+        assert!(to_json(&linked, false).contains(r#""link":"#));
+        // a link wins over the older optional fields, and without it the same board is still written as before
+        let mut shadowed = linked.clone();
+        shadowed.pages[0].objects[0].style.shadow = true;
+        assert_eq!(version_of(&shadowed), "4");
+        shadowed.pages[0].objects[0].link = None;
+        assert_eq!(version_of(&shadowed), "3");
+        let mut plain = linked;
+        plain.pages[0].objects[0].link = None;
+        assert_eq!(version_of(&plain), "2");
+        assert!(!to_json(&plain, false).contains(r#""link":"#), "an unlinked object writes no link field");
+    }
+
+    #[test]
+    fn a_link_survives_the_round_trip_and_an_old_file_has_none() {
+        let linked = linked_document();
+        let back = from_json(&to_json(&linked, false)).unwrap();
+        assert_eq!(back, linked);
+        let old = r#"{"format":"inkboard","version":2,"document":{"name":"old","pages":[{"id":"p","name":"P","layers":[{"id":"main","name":"L","visible":true,"locked":false}],"objects":[{"id":"o","kind":{"type":"box","geom":"rect","frame":{"x":0,"y":0,"w":5,"h":5,"angle":0},"label":{"size":16}}}]}]}}"#;
+        let doc = from_json(old).unwrap();
+        assert_eq!(doc.pages[0].objects[0].link, None);
     }
 
     #[test]
