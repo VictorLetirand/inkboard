@@ -56,11 +56,15 @@ an accented letter (macOS may produce either) count as two different names. A fi
   away and back) keeps its links. After 5 minutes the server removes `<name>.inkboard.serve` and `<name>.inkboard.links` and says so in
   the log; a file given that name later gets new links. Until then, a file of that name, whatever it holds, opens to the former links.
   The `.serve` file notes since when the board is missing, so restarting the server neither restarts nor skips the delay; a board found
-  missing at start with nothing noted is counted from that start.
+  missing at start with nothing noted is counted from that start. After a start, the server also waits to have seen the board missing
+  for a minute itself, however long the noted absence is.
+  A board turned into a folder or into a symbolic link counts as missing. Moving a board out *together with* its `.serve` file and back
+  keeps its links, however long it was away: there is then nothing for the server to count.
 - **Limits of that rule.** What happens while the server is stopped cannot be seen: a board removed and put back, or replaced by another
   file of the same name, while the server is stopped keeps its links, even if it was missing when the server stopped. To end links at
   once, stop the server and delete `<name>.inkboard.serve`. While the server runs, setting the machine's clock changes nothing. The time
-  spent stopped is read from that clock: set back, none of it is counted; set forwards in between, links can end early.
+  spent stopped is read from that clock: set back, none of it is counted; set forwards in between, links of a missing board can end
+  after the one minute the server has seen for itself.
 - A board is read when its first guest arrives and then stays in memory until the server stops. A damaged file, or one from a newer
   version, is therefore reported at that moment; its guests only see that the server cannot be reached, and the other boards go on. It
   is read again once its size or modification time changes, not for every guest who tries.

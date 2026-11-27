@@ -4,7 +4,7 @@
 
 use crate::router::{Inbox, Router};
 use crate::save::{self, Saved};
-use crate::state::{BoardState, ServerState, beside, lock, lock_file, write_private};
+use crate::state::{BoardState, OtherBoard, ServerState, beside, lock, lock_file, write_private};
 use crate::{Options, Server, links_text, open_board, report};
 use anyhow::{Context, Result, anyhow, bail};
 use inkboard_core::model::Document;
@@ -29,6 +29,9 @@ pub const DEFAULT_MAX_BOARDS: usize = 50;
 pub const SCAN_MS: u64 = 5_000;
 /// A board absent for this long loses its links; a shorter absence changes nothing.
 pub const ABSENCE_MS: u64 = 5 * 60 * 1_000;
+/// Whatever was counted before this run, the links of a missing board are not ended before this run has itself seen it missing for
+/// this long: the time of day alone may be wrong.
+pub const OWN_ABSENCE_MS: u64 = 60 * 1_000;
 /// The identity, the relay and the number of starts of a served folder. **Secret**.
 pub const SERVER_FILE: &str = ".inkboard-server.json";
 /// Lets one server only serve a folder.
@@ -431,6 +434,9 @@ pub struct FolderServer {
     asides: HashSet<PathBuf>,
     kept: Vec<Kept>,
     absent: BTreeMap<String, Absence>,
+    /// Boards (folded identifiers) whose file this run has seen: what their state file says of an absence is older than that, and
+    /// not believed, whether or not it could be cleared.
+    present: HashSet<String>,
     /// `.links` files written since the caller last asked.
     written: Vec<(String, PathBuf)>,
     next_scan: u64,
@@ -541,6 +547,7 @@ impl FolderServer {
             asides: HashSet::new(),
             kept: Vec::new(),
             absent: BTreeMap::new(),
+            present: HashSet::new(),
             written: Vec::new(),
             next_scan: 0,
         };
@@ -756,8 +763,9 @@ impl FolderServer {
     /// the server runs the time is that of its loop, whatever is done to the time of day; the time of day only credits what passed
     /// before this run, and nothing when it was set back.
     fn watch_absences(&mut self, now: u64, log: &mut Vec<String>) {
-        let Ok(ids) = state_ids(&self.folder.dir) else { return };
-        self.absent.retain(|id, _| ids.contains(id));
+        let Ok(listed) = state_ids(&self.folder.dir) else { return };
+        // those being counted are looked at even when the listing leaves them out: only reading tells that a state is gone
+        let ids: BTreeSet<String> = listed.into_iter().chain(self.absent.keys().cloned()).collect();
         for id in ids {
             let path = board_path(&self.folder.dir, &id);
             // the file system's own answer: where it ignores case, a board renamed by case alone is still there
@@ -781,6 +789,7 @@ impl FolderServer {
     /// The board file is there: what was counted of an absence is forgotten.
     fn back(&mut self, id: &str, path: &Path) -> Result<()> {
         self.absent.remove(id);
+        self.present.insert(fold_id(id));
         // a served board had its own forgotten when it was taken
         if self.boards.contains_key(id) {
             return Ok(());
@@ -803,22 +812,34 @@ impl FolderServer {
     fn missing(&mut self, id: &str, path: &Path, now: u64, log: &mut Vec<String>) -> Result<()> {
         let serve = beside(path, ".serve");
         plain_or_absent(&serve)?;
-        // the file of a board served alone, a damaged one, or one made for another name is not for a folder to remove
-        if !matches!(BoardState::load(&serve, id), Ok(Some(_))) {
-            self.absent.remove(id);
-            return Ok(());
+        // only a state of this board is ever removed: not that of a board served alone, nor a damaged or a copied one
+        match BoardState::load(&serve, id) {
+            Ok(Some(_)) => {}
+            // gone, or made for another board: there is nothing left to count
+            Ok(None) => {
+                self.absent.remove(id);
+                return Ok(());
+            }
+            Err(e) if e.downcast_ref::<OtherBoard>().is_some() => {
+                self.absent.remove(id);
+                return Ok(());
+            }
+            // unreadable for now (held by another program, half copied): what was counted stands
+            Err(_) => return Ok(()),
         }
         plain_or_absent(&beside(path, ".lock"))?;
         let _lock = lock(path)?;
         let Some(mut state) = BoardState::load(&serve, id)? else { return Ok(()) };
         let time_of_day = self.options.wall.seconds();
+        let recorded = state.missing_since.filter(|_| !self.present.contains(&fold_id(id)));
         let absence = self.absent.entry(id.to_owned()).or_insert_with(|| {
-            let since = state.missing_since.unwrap_or(time_of_day);
+            let since = recorded.unwrap_or(time_of_day);
             let passed = time_of_day.saturating_sub(since).saturating_mul(1_000);
-            Absence { since, ends: now.saturating_add(ABSENCE_MS.saturating_sub(passed)) }
+            Absence { since, ends: now.saturating_add(ABSENCE_MS.saturating_sub(passed).max(OWN_ABSENCE_MS)) }
         });
         if now < absence.ends {
-            if state.missing_since.is_none() {
+            // written until it holds: a record left from an earlier absence is replaced
+            if state.missing_since != Some(absence.since) {
                 state.missing_since = Some(absence.since);
                 state.save(&serve)?;
             }
@@ -858,6 +879,7 @@ impl FolderServer {
             None => (BoardState::fresh(id)?, true),
         };
         // seen again: what was counted of an absence is forgotten
+        self.present.insert(folded);
         let was_absent = state.missing_since.take().is_some();
         let keys = [&state.keys.edit, &state.keys.view];
         // a first frame must name one board only

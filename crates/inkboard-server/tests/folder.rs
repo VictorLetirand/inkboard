@@ -1434,8 +1434,11 @@ fn restarting_neither_restarts_nor_skips_the_delay() {
         run.stop();
     }
     wall.jump(120);
-    let run = wall.serve(&dir);
-    assert!(!links_stand(&dir), "six minutes: ended at once, {:?}", run.log);
+    let mut run = wall.serve(&dir);
+    assert!(links_stand(&dir), "{:?}", run.log);
+    // six minutes in all: only the minute this run has to see for itself is left
+    run.wait(MINUTE + 2 * SCAN_MS);
+    assert!(!links_stand(&dir), "{:?}", run.log);
     assert_eq!(run.said("former links are ended"), 1);
 }
 
@@ -1657,4 +1660,90 @@ fn a_links_file_that_cannot_be_removed_is_said_plainly() {
     assert_eq!(run.said("[plan] ERROR: cannot remove"), 1, "{:?}", run.log);
     // nothing tries again: it must not be promised
     assert_eq!(run.said("try again"), 0, "{:?}", run.log);
+}
+
+/// A state file that cannot be read for a moment (held by another program, half copied) leaves the count as it was.
+#[test]
+fn a_state_file_unreadable_for_a_moment_does_not_change_the_delay() {
+    for way in ["held", "half written"] {
+        let dir = with_boards(&format!("gone-unreadable-{}", way.len()), &["plan"]);
+        let wall = Wall::new();
+        let mut run = wall.serve(&dir);
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.wait(MINUTE);
+        // counted again from the time of day, the delay would be over
+        wall.jump(86_400);
+        let serve = beside(&dir.board("plan"), ".serve");
+        let content = read(&serve);
+        if way == "held" {
+            let Some(blocked) = Blocked::new(&serve) else { continue };
+            run.wait(2 * SCAN_MS);
+            drop(blocked);
+        } else {
+            std::fs::write(&serve, &content[..content.len() / 2]).unwrap();
+            run.wait(2 * SCAN_MS);
+            std::fs::write(&serve, &content).unwrap();
+        }
+        run.wait(2 * MINUTE);
+        assert!(links_stand(&dir), "{way}: {:?}", run.log);
+        run.wait(2 * MINUTE);
+        assert!(!links_stand(&dir), "{way}: {:?}", run.log);
+    }
+}
+
+/// A clock moved forward while the server was stopped looks like a long absence: it is never enough on its own.
+#[test]
+fn time_counted_from_before_a_start_never_ends_links_without_a_minute_of_its_own() {
+    let dir = with_boards("gone-forward", &["plan"]);
+    let wall = Wall::new();
+    let mut run = wall.serve(&dir);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(MINUTE / 2);
+    run.stop();
+    wall.jump(86_400);
+    let mut run = wall.serve(&dir);
+    assert!(links_stand(&dir), "{:?}", run.log);
+    run.wait(MINUTE - 2 * SCAN_MS);
+    assert!(links_stand(&dir), "{:?}", run.log);
+    run.wait(4 * SCAN_MS);
+    assert!(!links_stand(&dir), "{:?}", run.log);
+}
+
+/// The line of a state file that says since when the board is missing.
+fn recorded(serve: &Path) -> Option<String> {
+    read(serve).lines().find(|line| line.contains("missing_since")).map(str::to_owned)
+}
+
+/// The record of an absence could not be cleared when the board came back: it must not count for the next absence.
+#[test]
+fn a_record_that_could_not_be_cleared_does_not_count_for_the_next_absence() {
+    for served in [true, false] {
+        let dir = with_boards(&format!("gone-stale-{served}"), &["a", "plan"]);
+        let wall = Wall::new();
+        wall.serve(&dir).stop();
+        // `plan` is not served for want of a place in the second case
+        let mut run = wall.serve_with(&dir, FolderOptions { max_boards: if served { 2 } else { 1 }, ..options() });
+        let board = std::fs::read(dir.board("plan")).unwrap();
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.wait(MINUTE);
+        let serve = beside(&dir.board("plan"), ".serve");
+        assert!(read(&serve).contains("missing_since"));
+        // a folder where the temporary file goes: the state can be read, not written
+        let in_the_way = beside(&serve, ".tmp");
+        std::fs::create_dir(&in_the_way).unwrap();
+        std::fs::write(dir.board("plan"), &board).unwrap();
+        run.wait(10 * MINUTE);
+        assert!(read(&serve).contains("missing_since"), "served {served}: the old record is still there");
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.wait(4 * MINUTE);
+        assert!(links_stand(&dir), "served {served}: {:?}", run.log);
+        // once the state can be written, the record is that of this absence
+        let stale = recorded(&serve);
+        std::fs::remove_dir(&in_the_way).unwrap();
+        run.wait(SCAN_MS);
+        assert_ne!(recorded(&serve), stale, "served {served}");
+        assert!(links_stand(&dir), "served {served}: {:?}", run.log);
+        run.wait(2 * MINUTE);
+        assert!(!links_stand(&dir), "served {served}: {:?}", run.log);
+    }
 }

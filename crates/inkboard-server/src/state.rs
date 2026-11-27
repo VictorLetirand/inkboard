@@ -51,6 +51,20 @@ impl std::fmt::Debug for State {
     }
 }
 
+/// The state file names another board: what [`BoardState::load`] says of a copied or renamed one, told apart from a file that
+/// merely cannot be read for now.
+#[derive(Debug)]
+pub struct OtherBoard;
+
+impl std::fmt::Display for OtherBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // the name it records is not quoted: what a file says does not go to the log
+        f.write_str("it was made for a board of another name (copied or renamed): delete it to make new links for this one")
+    }
+}
+
+impl std::error::Error for OtherBoard {}
+
 /// The content of `<board>.serve` for a board of a served folder (version 2).
 #[derive(Clone, PartialEq, Eq)]
 pub struct BoardState {
@@ -269,9 +283,8 @@ impl BoardState {
     pub fn load(path: &Path, id: &str) -> Result<Option<Self>> {
         let Some(text) = read_if_there(path)? else { return Ok(None) };
         let state = Self::parse(&text).and_then(|state| {
-            // the name it records is not quoted: what a file says does not go to the log
             if state.board != fold_id(id) {
-                bail!("it was made for a board of another name (copied or renamed): delete it to make new links for this one");
+                return Err(OtherBoard.into());
             }
             Ok(state)
         });
