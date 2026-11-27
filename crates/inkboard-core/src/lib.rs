@@ -40,6 +40,7 @@
 )]
 
 pub mod connector;
+pub mod diff;
 pub mod editor;
 pub mod geom;
 pub mod highlight;

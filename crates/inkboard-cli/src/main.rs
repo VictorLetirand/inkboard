@@ -4,6 +4,8 @@
 //! ink convert schema.mmd schema.drawio
 //! ink convert ancien.inkboard.json nouveau.inkboard
 //! ink info schema.drawio
+//! ink check tableau.inkboard [--json]
+//! ink diff avant.inkboard apres.inkboard [--json]
 //! ```
 
 use anyhow::{Context, Result, bail};
@@ -35,6 +37,22 @@ enum Cmd {
     },
     /// Shows a summary of a file's content.
     Info { input: PathBuf },
+    /// Looks for layout problems page by page (overlaps, text that overflows, arrows through shapes...). Exit code 0: none, 1: some, 2: the
+    /// file could not be read. Writes nothing.
+    Check {
+        input: PathBuf,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compares two boards by page and object identifier. Exit code 0: identical, 1: different, 2: a file could not be read. Writes nothing.
+    Diff {
+        before: PathBuf,
+        after: PathBuf,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Generates a large board (shapes, strokes, bound connectors) to measure performance.
     Bench { count: usize, output: PathBuf },
 }
@@ -55,6 +73,8 @@ fn main() -> Result<()> {
             println!("{} objects → {}", doc.pages[0].objects.len(), output.display());
             Ok(())
         }
+        Cmd::Check { input, json } => finish(run_check(&input, json)),
+        Cmd::Diff { before, after, json } => finish(run_diff(&before, &after, json)),
         Cmd::Info { input } => {
             let (doc, report) = read(&input)?;
             println!("{} — {} page(s)", doc.name, doc.pages.len());
@@ -115,6 +135,32 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Ends the process with the code a `check` or a `diff` gives: the result, or 2 and a message when a file could not be read.
+fn finish(result: Result<i32>) -> ! {
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(2)
+        }
+    }
+}
+
+fn run_check(input: &Path, json: bool) -> Result<i32> {
+    let (doc, _) = read(input)?;
+    let pages: Vec<_> = doc.pages.iter().map(|p| (p, inkboard_core::layout_check::check(p, &inkboard_core::layout_check::Options::default()))).collect();
+    let any = pages.iter().any(|(_, r)| !r.issues.is_empty());
+    println!("{}", if json { inkboard_core::diff::check_json(&pages) } else { inkboard_core::diff::check_text(&pages).trim_end().to_owned() });
+    Ok(i32::from(any))
+}
+
+fn run_diff(before: &Path, after: &Path, json: bool) -> Result<i32> {
+    let ((a, _), (b, _)) = (read(before)?, read(after)?);
+    let d = inkboard_core::diff::diff(&a, &b);
+    println!("{}", if json { inkboard_core::diff::to_json(&d) } else { inkboard_core::diff::to_text(&d).trim_end().to_owned() });
+    Ok(i32::from(!d.is_empty()))
 }
 
 /// Synthetic board: ~60 % labelled shapes, ~25 % strokes, ~15 % bound connectors.
