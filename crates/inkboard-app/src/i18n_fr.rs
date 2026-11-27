@@ -411,6 +411,7 @@ pub const FR: &[(&str, &str)] = &[
     ("{} table(s)", "{} tableau(x)"),
     ("{} arrow(s) not linked to two shapes", "{} flèche(s) non liée(s) à deux formes"),
     ("{} object(s) on hidden layers", "{} objet(s) sur des calques masqués"),
+    ("Zoom into links", "Zoomer dans les liens"),
     ("Select all", "Tout sélectionner"),
     ("Send backward", "Reculer"),
     ("Sending images… {}%", "Envoi des images… {}%"),

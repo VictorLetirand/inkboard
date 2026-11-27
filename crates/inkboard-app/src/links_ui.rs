@@ -13,6 +13,16 @@ pub const BADGE: f32 = 22.0;
 const GAP: f32 = 3.0;
 /// An object whose larger side is below this on the screen has no badge (it would hide the object, and badges would pile up).
 const MIN_OBJECT_SIDE: f32 = 8.0;
+/// Share of the window (by area) that a linked object must cover, under the pointer, for zooming in to open its page. Half would open
+/// pages by accident while looking around; at the highest zoom (8x) a shape 170 points wide still reaches it on a 1300 x 800 window.
+const ZOOM_COVER: f32 = 0.6;
+/// Time without zoom input after which the next input is a new gesture. A wheel or a pinch sends events about every 16 ms and a pause
+/// to read is longer than a third of a second, so one gesture never makes two jumps.
+const ZOOM_PAUSE_SECS: f64 = 0.35;
+/// Zooming out opens the page back once the zoom is below this share of the arrival zoom: a small step out of the page stays on it.
+const ZOOM_OUT_SLACK: f64 = 0.85;
+/// Length of the fade that hides the page change.
+const TRANSITION_SECS: f64 = 0.25;
 /// A second press this soon after a jump belongs to the same double click: it must not act on the page just opened.
 const SAME_GESTURE_SECS: f64 = 0.4;
 
@@ -22,6 +32,26 @@ pub struct Links {
     pub back: Vec<Id>,
     /// Time (egui clock, seconds) of the last jump by a click.
     last_jump: f64,
+    /// View menu option: zooming in on a linked object that fills the window opens its page. Off until the user turns it on.
+    pub zoom_into: bool,
+    /// Time of the last zoom input: a pause of `ZOOM_PAUSE_SECS` before it makes the next one a new gesture.
+    last_zoom_input: Option<f64>,
+    /// A zoom may open or leave a page: true from the start of a gesture until it made a jump.
+    armed: bool,
+    /// The last jump made by zooming, so that zooming out below its arrival level goes back.
+    arrival: Option<ZoomJump>,
+    /// Time the last zoom jump started, for the short fade.
+    transition: Option<f64>,
+    /// The jump is waiting for the first frame drawn on the new page: the pause that re-arms is counted from it.
+    awaiting_frame: bool,
+}
+
+/// A page opened by zooming into a link.
+struct ZoomJump {
+    target: Id,
+    source: Id,
+    /// Zoom of the target page right after the jump.
+    zoom: f64,
 }
 
 impl Links {
@@ -123,6 +153,7 @@ impl App {
             return;
         }
         crate::presence::follow(self, None);
+        self.links.arrival = None;
         self.links.back.push(self.ed.current.clone());
         self.show_page(target);
         // a page never looked at has the default view, which would show an empty corner
@@ -133,6 +164,7 @@ impl App {
 
     /// Returns to the page the last followed link was left from; pages deleted since are skipped.
     pub fn link_back(&mut self) {
+        self.links.arrival = None;
         while let Some(page) = self.links.back.pop() {
             if self.ed.doc.page(&page).is_some() {
                 self.commit_editing();
@@ -208,6 +240,91 @@ pub fn just_jumped(app: &App, now: f64) -> bool {
     now - app.links.last_jump < SAME_GESTURE_SECS
 }
 
+/// Nothing may jump by zooming while the user is doing something else, or while the view is moved by the application.
+fn zoom_blocked(app: &App) -> bool {
+    app.presenting
+        || app.screenshot.is_some()
+        || app.editing.is_some()
+        || app.drag.is_some()
+        || app.agent.remote.following.is_some()
+        || app.fit_pending
+        || app.fit_selection_next
+}
+
+/// The topmost linked object under `at` that covers enough of the window and leads to another page that exists.
+fn covering_link(app: &App, cam: &Cam, at: egui::Pos2) -> Option<Id> {
+    let page = app.ed.page();
+    let canvas = app.canvas_rect;
+    page.objects.iter().rev().find_map(|o| {
+        // only what has a frame: an arrow or a stroke is crossed by the pointer by chance and says nothing about what is looked at
+        o.frame()?;
+        let target = o.link.as_ref().filter(|t| **t != app.ed.current && app.ed.doc.page(t).is_some())?;
+        let rect = cam.rect_s(page.bounds_with(o, &|id| page.get(id)));
+        (target != &app.ed.current && page.is_visible(o) && rect.contains(at) && rect.intersect(canvas).area() >= ZOOM_COVER * canvas.area())
+            .then(|| o.id.clone())
+    })
+}
+
+/// One zoom step made by the user with the pointer at `at` (`cam` is the camera after the step). With the option on, zooming in on a
+/// linked object that fills the window opens its page, and zooming out below the level reached on arrival goes back. After a jump a new
+/// gesture is needed (a pause in the zoom input) for the next one, so a page never opens and closes by itself.
+pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now: f64) {
+    if app.links.last_zoom_input.is_none_or(|t| now - t > ZOOM_PAUSE_SECS) {
+        app.links.armed = true;
+    }
+    app.links.last_zoom_input = Some(now);
+    if !app.links.zoom_into || !app.links.armed || zoom_blocked(app) {
+        return;
+    }
+    if zoom_in {
+        let Some(object) = covering_link(app, cam, at) else { return };
+        let source = app.ed.current.clone();
+        app.follow_link(&object);
+        if app.ed.current == source {
+            return;
+        }
+        if app.fit_pending {
+            app.fit_view(false);
+            app.fit_pending = false;
+        }
+        app.links.arrival = Some(ZoomJump { target: app.ed.current.clone(), source, zoom: app.ed.page().view.zoom });
+    } else {
+        let back = app
+            .links
+            .arrival
+            .as_ref()
+            .is_some_and(|j| j.target == app.ed.current && app.links.back.last() == Some(&j.source) && app.ed.page().view.zoom < j.zoom * ZOOM_OUT_SLACK);
+        if !back {
+            return;
+        }
+        app.link_back();
+    }
+    app.links.armed = false;
+    app.links.transition = Some(now);
+    app.links.awaiting_frame = true;
+}
+
+/// The first frame drawn after a jump by zooming: the zoom input that goes on (a wheel with inertia) is not a new gesture until a pause
+/// that starts here, and not at the time the jump was decided, which may be long before the page is on the screen.
+pub fn frame_shown(app: &mut App, now: f64) {
+    if std::mem::take(&mut app.links.awaiting_frame) {
+        app.links.last_zoom_input = Some(app.links.last_zoom_input.map_or(now, |t| t.max(now)));
+    }
+}
+
+/// The fade over the canvas just after a jump by zooming.
+pub fn paint_transition(app: &mut App, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, background: egui::Color32) {
+    let Some(start) = app.links.transition else { return };
+    let now = ctx.input(|i| i.time);
+    frame_shown(app, now);
+    let k = (now - start) / TRANSITION_SECS;
+    if !(0.0..1.0).contains(&k) {
+        return;
+    }
+    let alpha = inkboard_core::num::to_u8((1.0 - k) * 200.0);
+    painter.rect_filled(rect, 0.0, background.gamma_multiply_u8(alpha));
+    ctx.request_repaint();
+}
 /// Draws the badges over the canvas and shows their tooltips.
 pub fn paint(app: &App, ui: &egui::Ui, painter: &egui::Painter, cam: &Cam) {
     let palette = crate::theme::current(ui.ctx());
