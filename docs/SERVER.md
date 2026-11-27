@@ -70,6 +70,9 @@ relays of n0 and keeps it, because links name it; if it later cannot be reached,
 another (the links then change). To run your own: [RELAY.md](RELAY.md). Traffic is encrypted between the server and each guest; the
 relay cannot read it. The server itself holds the board in clear.
 
+Links also carry the addresses of the server (public and local), so that guests can try a direct path: whoever holds a link learns
+them.
+
 No port has to be opened, and the server serves no web page: browser links open the published page, which must speak the same version
 of the sharing protocol as the server.
 

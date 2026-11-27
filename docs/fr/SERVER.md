@@ -72,6 +72,9 @@ publics de n0 et le garde, car les liens le nomment ; s'il devient injoignable, 
 autre (les liens changent alors). Pour héberger le vôtre : [RELAY.md](RELAY.md). Le trafic est chiffré entre le serveur et chaque invité ;
 le relais ne peut pas le lire. Le serveur, lui, détient le tableau en clair.
 
+Les liens contiennent aussi les adresses du serveur (publique et locales), pour que les invités tentent un chemin direct : quiconque a
+un lien les apprend.
+
 Aucun port à ouvrir, et le serveur ne sert aucune page web : les liens navigateur ouvrent la page publiée, qui doit parler la même
 version du protocole de partage que le serveur.
 
