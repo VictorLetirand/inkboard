@@ -117,7 +117,7 @@ enum Found {
 }
 
 struct Listing {
-    /// In the order of the names.
+    /// In the order of the identifiers (a name before the longer ones that start with it), then of the other names.
     entries: Vec<(OsString, Found)>,
     /// `false` when something could not be looked at: then nothing is concluded from what is missing.
     complete: bool,
@@ -163,7 +163,11 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
         };
         listing.entries.push((name, found));
     }
-    listing.entries.sort_by(|a, b| a.0.cmp(&b.0));
+    // not the order of the file names: there "a - copy.inkboard" comes before "a.inkboard", and the copy would take its links
+    listing.entries.sort_by_cached_key(|(name, found)| match found {
+        Found::Board(id) => (id.clone(), name.clone()),
+        Found::Ignored(_) => (name.to_string_lossy().into_owned(), name.clone()),
+    });
     Ok(listing)
 }
 
@@ -372,6 +376,8 @@ pub struct FolderServer {
     /// Files our savers moved to because another program changed a board file: not boards of their own while we run.
     asides: HashSet<PathBuf>,
     kept: Vec<Kept>,
+    /// `.links` files written since the caller last asked.
+    written: Vec<(String, PathBuf)>,
     next_scan: u64,
 }
 
@@ -466,6 +472,7 @@ impl FolderServer {
             said: BTreeMap::new(),
             asides: HashSet::new(),
             kept: Vec::new(),
+            written: Vec::new(),
             next_scan: 0,
         };
         let mut log = Vec::new();
@@ -485,6 +492,11 @@ impl FolderServer {
                 loaded: b.server.is_some(),
             })
             .collect()
+    }
+
+    /// The `.links` files written since the last call, each with its board. Their content is **secret**.
+    pub fn take_new_links(&mut self) -> Vec<(String, PathBuf)> {
+        std::mem::take(&mut self.written)
     }
 
     /// One turn of the loop: look at the folder when it is time, hand the new connections to their boards, then one turn of each
@@ -720,6 +732,7 @@ impl FolderServer {
                     write_private(&path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
                     board.links_due = false;
                     log.push(format!("[{id}] links written to {}", path.display()));
+                    self.written.push((id.clone(), path));
                 }
                 Ok(())
             })();

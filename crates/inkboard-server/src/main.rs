@@ -1,16 +1,17 @@
-//! `inkboard-server serve board.inkboard`: the board as a shared session, on a machine without a screen. See `docs/SERVER.md`.
+//! `inkboard-server serve board.inkboard`: the board as a shared session, on a machine without a screen; `serve <folder>` does it for
+//! every board of a folder. See `docs/SERVER.md`.
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
-use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport, web_link_on};
+use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
+use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke};
 use inkboard_server::state::{State, beside, lock, write_private};
-use inkboard_server::{Options, Server, open_board, without_direct_addresses};
-use inkboard_session::proto::Role;
+use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::transport::{Connection, Transport};
-use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ const TURN: Duration = Duration::from_millis(20);
 const NETWORK_READY: Duration = Duration::from_secs(20);
 
 #[derive(Parser)]
-#[command(name = "inkboard-server", version, about = "Serves an Inkboard board as a shared session")]
+#[command(name = "inkboard-server", version, about = "Serves Inkboard boards as shared sessions")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -29,24 +30,29 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Serves one board until stopped (Ctrl+C, SIGTERM or closing the terminal). Whoever holds a link gets in, with its rights.
+    /// Serves one board, or every board of a folder, until stopped (Ctrl+C, SIGTERM or closing the terminal). Whoever holds a link
+    /// gets in, with its rights.
     Serve(Serve),
 }
 
 #[derive(clap::Args)]
 #[allow(clippy::struct_excessive_bools, reason = "independent command-line switches")]
 struct Serve {
-    /// The .inkboard file.
-    board: PathBuf,
-    /// Makes an empty board when the file does not exist.
+    /// The .inkboard file, or a folder: every .inkboard file in it is then served.
+    #[arg(value_name = "BOARD_OR_FOLDER", required_unless_present = "new_links")]
+    board: Option<PathBuf>,
+    /// Makes an empty board when the file does not exist (one board only).
     #[arg(long)]
     create: bool,
     /// Name shown in the list of participants.
     #[arg(long, default_value = "Server")]
     name: String,
-    /// Guests present at once, at most.
+    /// Guests present at once on a board, at most.
     #[arg(long, default_value_t = 10)]
     max_guests: usize,
+    /// Boards of a folder served at once, at most [default: 50].
+    #[arg(long, value_name = "N")]
+    max_boards: Option<NonZeroUsize>,
     /// Relay to use (https URL). Remembered for the next starts; changing it changes the links.
     #[arg(long)]
     relay: Option<String>,
@@ -54,15 +60,34 @@ struct Serve {
     /// connected, when a direct path is set up).
     #[arg(long)]
     hide_addresses: bool,
-    /// New link keys: the links given so far stop working.
-    #[arg(long)]
-    new_links: bool,
+    /// New link keys: the links given so far stop working. For a folder, name the boards (`--new-links <ID>`, which may be repeated)
+    /// or add `--all`.
+    #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "", action = clap::ArgAction::Append)]
+    new_links: Option<Vec<String>>,
+    /// With --new-links, for a folder: every board.
+    #[arg(long, requires = "new_links")]
+    all: bool,
     /// Also prints the links (they are always written to `<board>.links`). Anyone who reads them gets in.
     #[arg(long)]
     show_links: bool,
     /// Web page the browser links open.
     #[arg(long, default_value = DEFAULT_WEB_PAGE)]
     web_page: String,
+}
+
+impl Serve {
+    /// The path to serve, and what follows each `--new-links` (empty when it is given alone).
+    fn target(&self) -> Result<(PathBuf, Vec<String>)> {
+        let mut values = self.new_links.clone().unwrap_or_default();
+        if let Some(path) = &self.board {
+            return Ok((path.clone(), values));
+        }
+        // `serve --new-links plan.inkboard`: what follows the option is the board
+        match values.last_mut() {
+            Some(last) if !last.is_empty() => Ok((PathBuf::from(std::mem::take(last)), values)),
+            _ => bail!("name the board or the folder to serve"),
+        }
+    }
 }
 
 /// The listener as the session holds it: dropping it waits for the last messages to leave.
@@ -79,35 +104,23 @@ fn say(line: &str) {
 }
 
 /// Opens the network and returns the listener, the address for the links and the relay they name.
-fn open_network(state: &State) -> Result<(Listener, HostAddress, String)> {
-    let relays = match &state.relay {
+fn open_network(identity: [u8; 32], relay: Option<&str>) -> Result<(Listener, HostAddress, String)> {
+    let relays = match relay {
         Some(url) => RelaySetting::custom([url])?,
         None => RelaySetting::Default,
     };
-    let cfg = NetConfig { identity: Some(Identity(state.identity)), relays, ready_timeout: NETWORK_READY, ..NetConfig::default() };
+    let cfg = NetConfig { identity: Some(Identity(identity)), relays, ready_timeout: NETWORK_READY, ..NetConfig::default() };
     let transport = IrohTransport::host(cfg).context("cannot open the network")?;
     let host = transport.local_id().ok_or_else(|| anyhow!("the network endpoint has no identity"))?;
     let hints = transport.hints()?;
     // browsers only ever go through a relay: links without one would be useless to them
-    let Some(relay) = hints.iter().find(|h| h.parse::<SocketAddr>().is_err()).cloned() else {
-        match &state.relay {
+    let Some(found) = hints.iter().find(|h| h.parse::<SocketAddr>().is_err()).cloned() else {
+        match relay {
             Some(url) => bail!("the relay of the links, {url}, cannot be reached. Check the network, or choose another with --relay (the links then change)"),
             None => bail!("no relay can be reached. Check that this machine has access to the Internet, or name a relay with --relay"),
         }
     };
-    Ok((Listener(transport), HostAddress { host, relays: hints }, relay))
-}
-
-fn links_text(server: &Server, addr: &HostAddress, web_page: &str) -> Result<String> {
-    let mut out = String::from("Anyone who holds a link gets in with its rights. `serve --new-links` ends them.\n");
-    for (title, role) in [("Edit", Role::Edit), ("Read-only", Role::View)] {
-        let native = server.host().link(role, addr)?;
-        write!(out, "\n{title}\n  application: {native}\n")?;
-        if let Some(web) = web_link_on(web_page, &native) {
-            writeln!(out, "  browser:     {web}")?;
-        }
-    }
-    Ok(out)
+    Ok((Listener(transport), HostAddress { host, relays: hints }, found))
 }
 
 /// Resolves when the system asks the program to end: Ctrl+C, SIGTERM, or the terminal being closed. Registered at once, so that a
@@ -161,12 +174,23 @@ fn watch_for_stop(stop: Arc<AtomicBool>) -> Result<()> {
 }
 
 fn serve(args: &Serve) -> Result<()> {
-    let _lock = lock(&args.board)?;
-    let board = open_board(&args.board, args.create)?;
+    let (path, new_links) = args.target()?;
+    if path.is_dir() { serve_folder(args, &path, &new_links) } else { serve_board(args, &path, &new_links) }
+}
 
-    let state_path = beside(&args.board, ".serve");
+fn serve_board(args: &Serve, path: &Path, new_links: &[String]) -> Result<()> {
+    if args.all || args.max_boards.is_some() {
+        bail!("--all and --max-boards are for a folder; {} is not one", path.display());
+    }
+    if let Some(value) = new_links.iter().find(|v| !v.is_empty()) {
+        bail!("--new-links takes no value for one board (got {value:?}): names are for the boards of a folder");
+    }
+    let _lock = lock(path)?;
+    let board = open_board(path, args.create)?;
+
+    let state_path = beside(path, ".serve");
     let mut state = State::load_or_fresh(&state_path)?;
-    if args.new_links {
+    if !new_links.is_empty() {
         // a revocation holds even if this start fails afterwards
         state.new_links()?;
         state.save(&state_path)?;
@@ -179,7 +203,7 @@ fn serve(args: &Serve) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     watch_for_stop(stop.clone())?;
 
-    let (listener, addr, relay) = open_network(&state)?;
+    let (listener, addr, relay) = open_network(state.identity, state.relay.as_deref())?;
     // kept only now that the network is up: a start that fails uses no numbers and remembers no unreachable relay
     state.relay.get_or_insert_with(|| relay.clone());
     let first_participant = state.next_start()?;
@@ -187,12 +211,12 @@ fn serve(args: &Serve) -> Result<()> {
     let addr = if args.hide_addresses { without_direct_addresses(&addr) } else { addr };
 
     let options = Options { name: args.name.clone(), max_guests: args.max_guests, keys: state.keys.clone(), first_participant, entropy_seed: None };
-    let mut server = Server::start(args.board.clone(), board, options, Box::new(listener))?;
+    let mut server = Server::start(path.to_owned(), board, options, Box::new(listener))?;
 
-    let links = links_text(&server, &addr, &args.web_page)?;
-    let links_path = beside(&args.board, ".links");
+    let links = links_text(&state.keys, &addr, &args.web_page, "serve --new-links")?;
+    let links_path = beside(path, ".links");
     write_private(&links_path, links.as_bytes()).with_context(|| format!("cannot write {}", links_path.display()))?;
-    say(&format!("serving {} through {relay}", args.board.display()));
+    say(&format!("serving {} through {relay}", path.display()));
     say(&format!("links written to {}", links_path.display()));
     if args.show_links {
         println!("{links}");
@@ -211,6 +235,93 @@ fn serve(args: &Serve) -> Result<()> {
     for line in server.shutdown(now()).map_err(|why| anyhow!("the board could not be saved: {why}"))? {
         say(&line);
     }
+    say("stopped");
+    Ok(())
+}
+
+/// Whose links `--new-links` and `--all` ask to renew.
+fn revocation(all: bool, new_links: &[String]) -> Result<Option<Revoke>> {
+    if new_links.is_empty() {
+        return Ok(None);
+    }
+    let named: Vec<String> = new_links.iter().filter(|v| !v.is_empty()).cloned().collect();
+    match (all, named.is_empty(), named.len() == new_links.len()) {
+        (true, true, _) => Ok(Some(Revoke::All)),
+        (true, false, _) => bail!("--new-links takes either names or --all, not both"),
+        (false, _, true) => Ok(Some(Revoke::Boards(named))),
+        (false, _, false) => bail!("for a folder, say whose links: --new-links <ID>, or --new-links --all"),
+    }
+}
+
+/// Prints the links of the boards that just got some.
+fn show(server: &mut FolderServer, wanted: bool) {
+    for (id, path) in server.take_new_links() {
+        if !wanted {
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(links) => println!("== {id}\n{links}"),
+            Err(e) => say(&format!("[{id}] cannot read {}: {e}", path.display())),
+        }
+    }
+}
+
+fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
+    if args.create {
+        bail!("--create is for one board: put .inkboard files in the folder instead");
+    }
+    let revoke = revocation(args.all, new_links)?;
+    let mut folder = Folder::open(dir)?;
+    if let Some(which) = &revoke {
+        // a revocation holds even if this start fails afterwards
+        for line in folder.new_links(which)? {
+            say(&line);
+        }
+    }
+    if let Some(url) = &args.relay {
+        RelaySetting::custom([url])?;
+        folder.state.relay = Some(url.clone());
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    watch_for_stop(stop.clone())?;
+
+    let (listener, addr, relay) = open_network(folder.state.identity, folder.state.relay.as_deref())?;
+    // written by the start below, so only now that the network is up
+    folder.state.relay.get_or_insert_with(|| relay.clone());
+    folder.state.starts = folder.state.starts.saturating_add(1);
+    let address = if args.hide_addresses { without_direct_addresses(&addr) } else { addr };
+    let options = FolderOptions {
+        name: args.name.clone(),
+        max_guests: args.max_guests,
+        max_boards: args.max_boards.map_or(DEFAULT_MAX_BOARDS, NonZeroUsize::get),
+        address,
+        web_page: args.web_page.clone(),
+        revoke: format!("inkboard-server serve \"{}\" --new-links", dir.display()),
+        entropy_seed: None,
+    };
+
+    let clock = Instant::now();
+    let now = || u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let (mut server, log) = FolderServer::start(folder, options, Box::new(listener), now())?;
+    say(&format!("serving the boards of {} through {relay}", dir.display()));
+    for line in log {
+        say(&line);
+    }
+    while !stop.load(Ordering::SeqCst) {
+        show(&mut server, args.show_links);
+        for line in server.step(now()) {
+            say(&line);
+        }
+        std::thread::sleep(TURN);
+    }
+
+    say("stopping");
+    let (log, result) = server.shutdown(now());
+    for line in log {
+        say(&line);
+    }
+    result.map_err(|why| anyhow!("not everything could be saved: {why}"))?;
     say("stopped");
     Ok(())
 }

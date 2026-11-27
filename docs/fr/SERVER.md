@@ -2,9 +2,9 @@
 
 *English version: [../SERVER.md](../SERVER.md)*
 
-`inkboard-server` sert un fichier `.inkboard` comme [session partagée](SHARING.md) sur une machine sans écran. Les invités rejoignent
-avec les liens habituels, depuis un navigateur ou depuis l'application, et le fichier est enregistré au fil de leur travail. Personne
-n'est là pour les accepter.
+`inkboard-server` sert un fichier `.inkboard`, ou [tous les tableaux d'un dossier](#un-dossier-entier), comme [sessions
+partagées](SHARING.md) sur une machine sans écran. Les invités rejoignent avec les liens habituels, depuis un navigateur ou depuis
+l'application, et les fichiers sont enregistrés au fil de leur travail. Personne n'est là pour les accepter.
 
 > **État.** Nouveau et peu utilisé. Il se compile depuis les sources ou avec Docker ; aucun binaire ni image n'est publié.
 
@@ -26,16 +26,65 @@ docker run -d --name board -v "$PWD/boards:/data" inkboard-server serve plan.ink
 
 Le conteneur tourne avec l'utilisateur 10001, qui doit pouvoir écrire dans le dossier monté.
 
+## Un dossier entier
+
+```bash
+cargo run --release -p inkboard-server -- serve tableaux/
+```
+
+Donnez un dossier au lieu d'un fichier et un seul processus sert tous les tableaux qu'il contient. Ils partagent l'identité réseau et le
+relais du serveur ; chacun a ses clés, ses liens (`<nom>.inkboard.links`), ses invités, son fichier et son verrou. Les liens marchent
+avec la même application et la même page web qu'avant. Les lignes du journal qui concernent un tableau commencent par son nom, comme
+`[plan] saved ...`. Avec Docker :
+
+```bash
+docker run -d --name tableaux -v "$PWD/tableaux:/data" inkboard-server serve /data
+```
+
+**Quels fichiers.** Les fichiers `.inkboard` ordinaires du dossier lui-même : pas de sous-dossier, pas de lien symbolique. Le nom du
+tableau est le nom du fichier sans `.inkboard` ; espaces et accents sont admis. Il compte 1 à 100 caractères, aucun de
+`\ / : * ? " < > |`, aucun caractère de contrôle ou invisible (ni d'autre espace que l'espace ordinaire), ni point ni espace au début
+ou à la fin, et n'est pas un nom réservé par Windows (`CON`, `NUL`, `COM1`..., y compris avant un point : `con.old`). Deux noms qui ne
+diffèrent que par la casse n'en font qu'un. Les formes composée et décomposée d'une lettre accentuée (macOS peut produire l'une ou
+l'autre) comptent comme deux noms différents. Un fichier refusé est signalé une fois au journal.
+
+**Pendant qu'il tourne.** Le dossier est relu toutes les 5 secondes.
+
+- Un nouveau fichier est servi, avec de nouvelles clés et de nouveaux liens. Le serveur ne crée pas de tableaux de lui-même :
+  `--create` vaut pour un fichier.
+- Un fichier retiré arrête son tableau et ses invités sont prévenus. Les modifications pas encore écrites vont dans
+  `.inkboard-server/removed/<nom>-<date>.inkboard` (date en temps universel), jamais de nouveau dans le dossier.
+- Renommer, c'est retirer puis ajouter : le tableau reçoit de nouveaux liens. Le fichier `.serve` de l'ancien nom reste : un fichier qui
+  reprend ce nom retrouve les anciens liens ; supprimez `<nom>.inkboard.serve` pour y mettre fin pour de bon.
+- Un tableau est lu à l'arrivée de son premier invité, puis reste en mémoire jusqu'à l'arrêt du serveur. Un fichier abîmé, ou d'une
+  version plus récente, est donc signalé à ce moment-là ; ses invités voient seulement que le serveur est injoignable, et les autres
+  tableaux continuent.
+- Si un autre programme modifie un fichier, la copie enregistrée à côté (`<nom>.conflict-<numéro>.inkboard`) n'est pas servie tant que
+  ce serveur tourne. Après un redémarrage, c'est un tableau du dossier comme un autre.
+
+**Limites d'un dossier.** Au plus `--max-boards` tableaux (50), pris dans l'ordre des noms ; les autres sont signalés et attendent une
+place. `--max-guests` et les quotas des invités valent pour chaque tableau. Au plus 64 connexions à la fois peuvent être en attente
+d'avoir dit quel tableau elles demandent, 5 secondes chacune.
+
+**Tableaux refusés.** Un seul serveur sert un dossier, et un tableau servi par `serve <fichier>` ne l'est pas en même temps par le
+dossier, ni l'inverse. Un fichier `.serve` copié d'un tableau à un autre fait refuser le second (dans l'ordre des noms). Un fichier
+`.serve` écrit par `serve <fichier>` n'est pas repris : le tableau n'est pas servi et le fichier reste tel quel ; supprimez-le pour créer
+de nouveaux liens. De même, `serve <fichier>` refuse le fichier `.serve` d'un dossier.
+
+**Nouveaux liens.** Arrêtez le serveur, puis relancez-le avec `--new-links <nom>` (à répéter pour plusieurs tableaux) ou
+`--new-links --all`. Supprimer un fichier `.serve` pendant que le serveur tourne ne révoque rien.
+
 ## Options
 
 | Option | Effet |
 |---|---|
 | `--create` | crée un tableau vide quand le fichier n'existe pas |
 | `--name <nom>` | nom affiché dans la liste des participants (`Server` par défaut) |
-| `--max-guests <n>` | invités présents en même temps (10 par défaut) |
+| `--max-guests <n>` | invités présents en même temps sur un tableau (10 par défaut) |
+| `--max-boards <n>` | dossier seulement : tableaux servis en même temps (50 par défaut) |
 | `--relay <url>` | relais à utiliser, retenu pour les démarrages suivants |
 | `--hide-addresses` | ne met pas les adresses IP du serveur dans les liens |
-| `--new-links` | nouvelles clés : les liens déjà donnés ne marchent plus |
+| `--new-links` | nouvelles clés : les liens déjà donnés ne marchent plus. Pour un dossier : `--new-links <nom>` ou `--new-links --all` |
 | `--show-links` | affiche aussi les liens |
 | `--web-page <url>` | page ouverte par les liens navigateur |
 
@@ -43,7 +92,8 @@ Le conteneur tourne avec l'utilisateur 10001, qui doit pouvoir écrire dans le d
 
 **Quiconque a un lien entre, avec les droits de ce lien** (modification ou lecture seule). Ni approbation ni mot de passe. Ne donnez les
 liens qu'à des personnes de confiance, et lancez `serve --new-links` pour mettre fin à ceux déjà donnés. Révoquer demande un
-redémarrage et coupe tous les liens, pas celui d'une personne.
+redémarrage et coupe tous les liens du tableau, pas celui d'une personne. Les tableaux d'un dossier partagent une identité réseau :
+qui a le lien de l'un sait joindre le serveur, mais chaque tableau ne s'ouvre qu'avec ses propres clés.
 
 ## Les fichiers à côté du tableau
 
@@ -53,8 +103,17 @@ redémarrage et coupe tous les liens, pas celui d'une personne.
 | `<tableau>.links` | les liens, réécrits à chaque démarrage. **Secret** aussi. |
 | `<tableau>.lock` | un seul serveur par tableau |
 
-Sous Linux et macOS, les deux premiers ne sont lisibles que par leur propriétaire ; sous Windows, les droits du dossier s'appliquent. Le
-journal ne contient jamais de clé, de lien ni de contenu du tableau ; il montre les noms choisis par les invités.
+Pour un dossier, `<nom>.inkboard.serve` ne contient que les deux clés de lien du tableau et un compteur, et le dossier reçoit :
+
+| Fichier | Contenu |
+|---|---|
+| `.inkboard-server.json` | identité réseau du serveur, relais, nombre de démarrages. **Secret** : sauvegardez-le avec les fichiers `.serve`. |
+| `.inkboard-server.lock` | un seul serveur par dossier |
+| `.inkboard-server/removed/` | modifications non écrites de tableaux retirés pendant qu'ils étaient servis ; le serveur ne les supprime jamais |
+
+Sous Linux et macOS, les fichiers qui contiennent des secrets ne sont lisibles que par leur propriétaire ; sous Windows, les droits du
+dossier s'appliquent. Le journal ne contient jamais de clé, de lien ni de contenu d'un tableau ; il montre les noms choisis par les
+invités.
 
 ## Ce qui survit à un redémarrage
 
@@ -82,10 +141,10 @@ version du protocole de partage que le serveur.
 
 ## Limites
 
-- Un tableau par serveur.
+- Un dossier ne sert que ses propres fichiers, pas ceux de ses sous-dossiers ; un tableau, une fois lu, reste en mémoire jusqu'à l'arrêt.
 - Un invité ne peut pas changer les verrous : ce qui est verrouillé dans le fichier le reste pendant qu'il est servi.
 - On ne peut pas exclure un invité en particulier. Quiconque a un lien, même de lecture seule, peut prendre toutes les places libres et
   les garder ; la seule réponse est `--new-links`, qui coupe les deux liens.
 - `--new-links` ne change pas l'identité réseau du serveur : un ancien détenteur sait toujours où frapper. Pour la changer aussi,
-  supprimez `<tableau>.serve` (tous les liens changent).
+  supprimez `<tableau>.serve`, ou `.inkboard-server.json` pour un dossier (tous les liens changent).
 - Le journal n'est pas découpé. Avec Docker, réglez-le, par exemple `--log-opt max-size=10m --log-opt max-file=3`.

@@ -2,8 +2,9 @@
 
 *Version française : [fr/SERVER.md](fr/SERVER.md)*
 
-`inkboard-server` serves one `.inkboard` file as a [shared session](SHARING.md) on a machine that has no screen. Guests join with the
-usual links, from a browser or from the application, and the file is saved as they work. There is nobody to accept them.
+`inkboard-server` serves one `.inkboard` file, or [every board of a folder](#a-whole-folder), as [shared sessions](SHARING.md) on a
+machine that has no screen. Guests join with the usual links, from a browser or from the application, and the files are saved as they
+work. There is nobody to accept them.
 
 > **Status.** New and little used. It is built from the source or with Docker; there is no published binary or image.
 
@@ -25,23 +26,70 @@ docker run -d --name board -v "$PWD/boards:/data" inkboard-server serve plan.ink
 
 The container runs as user 10001, which must be able to write in the mounted folder.
 
+## A whole folder
+
+```bash
+cargo run --release -p inkboard-server -- serve boards/
+```
+
+Give a folder instead of a file and one process serves every board in it. All boards share the server's network identity and relay;
+each has its own link keys, links (`<name>.inkboard.links`), guests, file and lock. The links work with the same application and web
+page as before. Lines of the log about a board start with its name, as in `[plan] saved ...`. With Docker:
+
+```bash
+docker run -d --name boards -v "$PWD/boards:/data" inkboard-server serve /data
+```
+
+**Which files.** The ordinary `.inkboard` files of the folder itself: no sub-folder, no symbolic link. The board's name is the file
+name without `.inkboard`; spaces and accents are fine. It has 1 to 100 characters, none of `\ / : * ? " < > |`, no control or invisible
+character (and no space other than the plain one), no dot or space at its start or end, and is not a name Windows reserves (`CON`,
+`NUL`, `COM1`..., also before a dot: `con.old`). Two names that differ only by case count as one. The composed and decomposed forms of
+an accented letter (macOS may produce either) count as two different names. A file that is refused is reported once in the log.
+
+**While it runs.** The folder is looked at every 5 seconds.
+
+- A new file is served, with new keys and links. The server does not make boards by itself: `--create` is for one file.
+- A removed file stops its board and its guests are told. Changes not yet written go to
+  `.inkboard-server/removed/<name>-<date>.inkboard` (date in universal time), never back into the folder.
+- Renaming is removing and adding: the board gets new links. The `.serve` file of the former name stays, so a file given that name again
+  gets the former links back; delete `<name>.inkboard.serve` to end them for good.
+- A board is read when its first guest arrives and then stays in memory until the server stops. A damaged file, or one from a newer
+  version, is therefore reported at that moment; its guests only see that the server cannot be reached, and the other boards go on.
+- If another program changes a board file, the copy saved beside it (`<name>.conflict-<number>.inkboard`) is not served while this
+  server runs. After a restart it is a board of the folder like any other.
+
+**Limits of a folder.** At most `--max-boards` boards (50), taken in the order of their names; the others are reported and wait for a
+place. `--max-guests` and the quotas of guests apply to each board. At most 64 connections at a time may be waiting to say which board
+they want, for 5 seconds each.
+
+**Refused boards.** One server only serves a folder, and a board served by `serve <file>` is not served by the folder at the same time,
+nor the other way round. A `.serve` file copied from one board to another gets the second one (in the order of names) refused. A
+`.serve` file written by `serve <file>` is not taken over: the board is not served and the file is left as it is; delete it to make new
+links. Conversely, `serve <file>` refuses the `.serve` file of a folder.
+
+**New links.** Stop the server, then start it with `--new-links <name>` (repeat it for several boards) or `--new-links --all`. Deleting a
+`.serve` file while the server runs revokes nothing.
+
 ## Options
 
 | Option | Effect |
 |---|---|
 | `--create` | make an empty board when the file does not exist |
 | `--name <name>` | name shown in the list of participants (default `Server`) |
-| `--max-guests <n>` | guests present at once (default 10) |
+| `--max-guests <n>` | guests present at once on a board (default 10) |
+| `--max-boards <n>` | folder only: boards served at once (default 50) |
 | `--relay <url>` | relay to use, remembered for the next starts |
 | `--hide-addresses` | leave the server's IP addresses out of the links |
-| `--new-links` | new link keys: the links given so far stop working |
+| `--new-links` | new link keys: the links given so far stop working. For a folder: `--new-links <name>` or `--new-links --all` |
 | `--show-links` | also print the links |
 | `--web-page <url>` | page the browser links open |
 
 ## A link is access
 
 **Anyone who holds a link gets in, with the rights of that link** (edit or read-only). No approval, no password. Give links to people
-you trust, and run `serve --new-links` to end the ones given so far. Revoking means restarting, and it ends every link, not one person's.
+you trust, and run `serve --new-links` to end the ones given so far. Revoking means restarting, and it ends every link of the board,
+not one person's. The boards of a folder share one network identity: whoever holds the link of one knows how to reach the server, but
+each board opens with its own keys only.
 
 ## Files beside the board
 
@@ -51,8 +99,16 @@ you trust, and run `serve --new-links` to end the ones given so far. Revoking me
 | `<board>.links` | the links, rewritten at each start. **Secret** as well. |
 | `<board>.lock` | lets one server only serve a board |
 
-On Linux and macOS the first two are readable by their owner only; on Windows the rights of the folder apply. The log never holds a
-key, a link or anything of the board's content; it does show the names guests choose.
+For a folder, `<name>.inkboard.serve` only holds the two link keys of the board and a counter, and the folder gets:
+
+| File | Content |
+|---|---|
+| `.inkboard-server.json` | the server's network identity, the relay, the number of starts. **Secret**: back it up with the `.serve` files. |
+| `.inkboard-server.lock` | lets one server only serve the folder |
+| `.inkboard-server/removed/` | unwritten changes of boards removed while served; the server never deletes them |
+
+On Linux and macOS the files holding secrets are readable by their owner only; on Windows the rights of the folder apply. The log never
+holds a key, a link or anything of a board's content; it does show the names guests choose.
 
 ## What survives a restart
 
@@ -80,10 +136,10 @@ of the sharing protocol as the server.
 
 ## Limits
 
-- One board per server.
+- A folder serves its own files only, not those of sub-folders; a board, once read, stays in memory until the server stops.
 - Guests cannot change locks: what is locked in the file stays locked while it is served.
 - A guest cannot be removed one by one. Anybody with a link, even the read-only one, can take every free place and keep it; the only
   answer is `--new-links`, which ends both links.
 - `--new-links` does not change the server's network identity: a former holder still knows how to knock. To change it too, remove
-  `<board>.serve` (every link changes).
+  `<board>.serve`, or `.inkboard-server.json` for a folder (every link changes).
 - The log is not rotated. With Docker, set it, for example `--log-opt max-size=10m --log-opt max-file=3`.

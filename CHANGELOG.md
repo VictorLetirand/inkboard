@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 ### Added
 
 - **A board server without a screen:** `inkboard-server serve plan.inkboard` shares a board from a machine that has none, saves it as guests work, and keeps its links across restarts. Anyone who holds a link gets in with its rights. Built from the source or with Docker; see [docs/SERVER.md](docs/SERVER.md).
+- **A whole folder of boards from one server:** `inkboard-server serve boards/` serves every `.inkboard` file of the folder with one network identity, each board keeping its own links, guests and file. Files added or removed are picked up while it runs; `--max-boards` bounds them and `--new-links <name>` or `--new-links --all` renews links. Links made by serving a board alone are not taken over by a folder. The application and the web page need no change.
 
 ### Changed
 
