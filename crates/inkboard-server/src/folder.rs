@@ -2,6 +2,7 @@
 //! session, file and lock. Only the ordinary files of the folder itself are served. The loop is the caller's, with its clock, and so
 //! is the network: everything here runs on a simulated one.
 
+use crate::agent::{AgentLink, Reply as AgentReply};
 use crate::router::{Inbox, Router};
 use crate::save::{self, Saved};
 use crate::state::{BoardState, OtherBoard, ServerState, beside, lock, lock_file, write_private};
@@ -44,6 +45,24 @@ const KEPT_ID_BYTES: usize = 150;
 /// this into a shell runs nothing of its choosing.
 const HOW_TO_END: &str =
     "To end them, stop the server and start it again with --new-links followed by the name of this board, or with --new-links --all for every board.";
+
+const NEEDS_PATH: &str = "missing \"path\": this server serves a folder, give the .inkboard file of the board";
+const NOT_SERVED: &str = "this path is in the served folder but is not served: refused names, boards over --max-boards, files of sub-folders and absent \
+    files are not (a board just created is served within 5 seconds)";
+pub(crate) const RELATIVE: &str = "\"path\" must be absolute (run inkboard-mcp with --root)";
+pub(crate) const GONE: &str = "this board's file was removed from the folder";
+
+/// Whether `path` is in `dir`, or cannot be told not to be.
+fn is_inside(dir: &Path, path: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else { return true };
+    // where the path leads, and where its entry is (a link in the folder that leads out is still in it)
+    [Some(path), path.parent()].into_iter().flatten().any(|p| {
+        let Some((base, real)) = p.ancestors().find_map(|a| Some((a, a.canonicalize().ok()?))) else { return true };
+        let Ok(rest) = p.strip_prefix(base) else { return true };
+        // `..` after a folder that does not exist could lead anywhere
+        !rest.components().all(|c| matches!(c, std::path::Component::Normal(_))) || real.join(rest).starts_with(&dir)
+    })
+}
 
 /* ------------------------------------------------------------------------------------------------------------- identifiers */
 
@@ -183,7 +202,7 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
 }
 
 /// A file the server reads or writes by itself must be an ordinary one: a link planted there would lead elsewhere.
-fn plain_or_absent(path: &Path) -> Result<()> {
+pub(crate) fn plain_or_absent(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(found) if found.is_file() => Ok(()),
         Ok(_) => bail!("{} is not an ordinary file (links are not followed)", path.display()),
@@ -440,6 +459,8 @@ pub struct FolderServer {
     /// `.links` files written since the caller last asked.
     written: Vec<(String, PathBuf)>,
     next_scan: u64,
+    /// Where the calls of an agent come from.
+    link: Option<AgentLink>,
 }
 
 /// Counts only: the sessions hold secrets and the boards' content.
@@ -550,6 +571,7 @@ impl FolderServer {
             present: HashSet::new(),
             written: Vec::new(),
             next_scan: 0,
+            link: None,
         };
         let mut log = Vec::new();
         server.scan(now, &mut log);
@@ -587,6 +609,10 @@ impl FolderServer {
         for (id, connection) in self.router.poll(now, |frame| owner(boards, frame)) {
             self.deliver(&id, connection, &mut log);
         }
+        if let Some(mut link) = self.link.take() {
+            log.extend(link.pump(now, |tool, args| self.agent_call(tool, args, now)));
+            self.link = Some(link);
+        }
         let mut gone = Vec::new();
         for (id, board) in &mut self.boards {
             let Some(server) = &mut board.server else { continue };
@@ -609,6 +635,8 @@ impl FolderServer {
     /// network: releasing waits for slow guests, and whoever asked us to stop may not wait that long. Returns the lines for the log
     /// and, when something could not be written, why.
     pub fn shutdown(mut self, now: u64) -> (Vec<String>, Result<()>) {
+        // no more calls of the agent: who waits is told the server is stopping
+        self.link = None;
         let mut log = Vec::new();
         let mut failed = Vec::new();
         let mut gone = Vec::new();
@@ -638,6 +666,56 @@ impl FolderServer {
         self.router.release();
         let result = if failed.is_empty() { Ok(()) } else { Err(anyhow!("{}", failed.join("; "))) };
         (log, result)
+    }
+
+    /// Takes the agent's calls from `link`, one per [`FolderServer::step`].
+    pub fn attach_agent(&mut self, link: AgentLink) {
+        self.link = Some(link);
+    }
+
+    /// A call of the agent: `path` names the board, which is loaded if nobody has joined it yet. A path outside the folder is left
+    /// to `inkboard-mcp`'s file mode; anything else in the folder is an error, never that: it would write files under our feet.
+    /// Returns the answer and the lines for the log.
+    pub fn agent_call(&mut self, tool: &str, args: &serde_json::Value, now: u64) -> (AgentReply, Vec<String>) {
+        let refused = |why: &str| (AgentReply::Err(why.to_owned()), Vec::new());
+        let Some(path) = args.get("path").and_then(serde_json::Value::as_str).map(Path::new) else {
+            if tool == "__status" {
+                let revision = self.boards.values().filter_map(|b| b.server.as_ref()).map(|s| s.ed.revision()).sum();
+                return (AgentReply::Ok(inkboard_mcp::live::status(revision, None, &[])), Vec::new());
+            }
+            return refused(NEEDS_PATH);
+        };
+        if !path.is_absolute() {
+            return refused(RELATIVE);
+        }
+        let found = self
+            .boards
+            .iter()
+            .find(|(_, b)| inkboard_mcp::live::same_file(path, &b.path) || b.server.as_ref().is_some_and(|s| s.holds(path)))
+            .map(|(id, _)| id.clone());
+        let Some(id) = found else {
+            return if is_inside(&self.folder.dir, path) { refused(NOT_SERVED) } else { (AgentReply::OtherFile, Vec::new()) };
+        };
+        let Some(mut board) = self.boards.remove(&id) else { return refused(NOT_SERVED) };
+        let mut log = Vec::new();
+        let reply = if !std::fs::symlink_metadata(&board.path).is_ok_and(|found| found.is_file()) {
+            AgentReply::Err(GONE.to_owned())
+        } else if tool == "__status" {
+            let revision = board.server.as_ref().map_or(0, |s| s.ed.revision());
+            AgentReply::Ok(inkboard_mcp::live::status(revision, Some(&board.path), &[]))
+        } else {
+            self.ensure_loaded(&id, &mut board, &mut log);
+            match &mut board.server {
+                Some(server) => {
+                    let (reply, lines) = server.agent_run(tool, args, now);
+                    log.extend(lines);
+                    reply
+                }
+                None => AgentReply::Err(board.trouble.clone().unwrap_or_else(|| "the file is not a board that can be read".to_owned())),
+            }
+        };
+        self.boards.insert(id, board);
+        (reply, log)
     }
 
     /// Answers a request to the registry. The lines for the log go to `log`.
@@ -972,8 +1050,20 @@ impl FolderServer {
     /// Hands a connection to its board, loading it at the first one.
     fn deliver(&mut self, id: &str, mut connection: Box<dyn Connection>, log: &mut Vec<String>) {
         let Some(mut board) = self.boards.remove(id) else { return connection.close() };
+        self.ensure_loaded(id, &mut board, log);
+        if board.server.is_some() {
+            board.inbox.push(connection);
+        } else {
+            // the guest sees a server it cannot reach: nothing else can be said to it
+            connection.close();
+        }
+        self.boards.insert(id.to_owned(), board);
+    }
+
+    /// Reads the board if it is not in memory, at its first connection or its first call of the agent.
+    fn ensure_loaded(&self, id: &str, board: &mut Entry, log: &mut Vec<String>) {
         if board.server.is_none() && !(board.unreadable.is_some() && board.unreadable == stamp(&board.path)) {
-            match self.load(&mut board) {
+            match self.load(board) {
                 Ok(server) => {
                     log.push(format!("[{id}] loaded"));
                     (board.server, board.trouble) = (Some(server), None);
@@ -987,13 +1077,6 @@ impl FolderServer {
                 }
             }
         }
-        if board.server.is_some() {
-            board.inbox.push(connection);
-        } else {
-            // the guest sees a server it cannot reach: nothing else can be said to it
-            connection.close();
-        }
-        self.boards.insert(id.to_owned(), board);
     }
 
     /// Stops a board whose file is gone. What was not written goes to `removed/`, never back into the folder.

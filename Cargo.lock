@@ -2775,6 +2775,7 @@ dependencies = [
  "clap",
  "inkboard-core",
  "inkboard-host",
+ "inkboard-mcp",
  "inkboard-net",
  "inkboard-session",
  "serde",

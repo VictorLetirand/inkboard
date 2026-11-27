@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
+use inkboard_server::agent::{AgentLink, board_discovery, folder_discovery};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 const TURN: Duration = Duration::from_millis(20);
 /// How long the relay and the addresses are waited for at start.
 const NETWORK_READY: Duration = Duration::from_secs(20);
+/// A turn of the loop longer than this is said: nobody was served meanwhile.
+const SLOW_TURN: Duration = Duration::from_secs(2);
 
 #[derive(Parser)]
 #[command(name = "inkboard-server", version, about = "Serves Inkboard boards as shared sessions")]
@@ -73,6 +76,10 @@ struct Serve {
     /// Web page the browser links open.
     #[arg(long, default_value = DEFAULT_WEB_PAGE)]
     web_page: String,
+    /// Lets an agent on this machine draw on the boards, through `inkboard-mcp --live-file <the file said at start>`. Opens a
+    /// port on 127.0.0.1, which every account of the machine can reach: the token in that file is what protects it.
+    #[arg(long)]
+    agent: bool,
 }
 
 impl Serve {
@@ -101,6 +108,32 @@ impl HostTransport for Listener {
 
 fn say(line: &str) {
     eprintln!("{line}");
+}
+
+/// The agent's local server, published in `discovery`. Without it the boards are served all the same, and it is said.
+fn open_agent(discovery: &Path) -> Option<AgentLink> {
+    match AgentLink::start(discovery.to_owned()) {
+        Ok(link) => {
+            say(&format!("agent: waiting for inkboard-mcp --live-file {}", discovery.display()));
+            Some(link)
+        }
+        Err(e) => {
+            say(&format!("ERROR: agent not available, serving without it: {e:#}"));
+            None
+        }
+    }
+}
+
+/// One turn of the loop, with its lines said, and said too when it held everybody up.
+fn turn(step: impl FnOnce() -> Vec<String>) {
+    let started = Instant::now();
+    for line in step() {
+        say(&line);
+    }
+    let took = started.elapsed();
+    if took >= SLOW_TURN {
+        say(&format!("the server was busy for {} s: nothing was served meanwhile", took.as_secs()));
+    }
 }
 
 /// Opens the network and returns the listener, the address for the links and the relay they name.
@@ -222,12 +255,16 @@ fn serve_board(args: &Serve, path: &Path, new_links: &[String]) -> Result<()> {
         println!("{links}");
     }
 
+    if args.agent
+        && let Some(link) = open_agent(&board_discovery(path))
+    {
+        server.attach_agent(link);
+    }
+
     let clock = Instant::now();
     let now = || u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     while !stop.load(Ordering::SeqCst) {
-        for line in server.step(now()) {
-            say(&line);
-        }
+        turn(|| server.step(now()));
         std::thread::sleep(TURN);
     }
 
@@ -308,11 +345,14 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     for line in log {
         say(&line);
     }
+    if args.agent
+        && let Some(link) = open_agent(&folder_discovery(dir))
+    {
+        server.attach_agent(link);
+    }
     while !stop.load(Ordering::SeqCst) {
         show(&mut server, args.show_links);
-        for line in server.step(now()) {
-            say(&line);
-        }
+        turn(|| server.step(now()));
         std::thread::sleep(TURN);
     }
 

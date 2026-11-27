@@ -6,6 +6,7 @@
 use inkboard_core::model::Document;
 use inkboard_core::serial;
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress};
+use inkboard_server::agent::{board_discovery, folder_discovery};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, WallClock};
 use inkboard_server::state::{BoardState, State, beside, lock};
 use inkboard_session::sim::{NetConfig, SimNet};
@@ -142,4 +143,21 @@ fn the_program_keeps_serving_one_board_as_before() {
     let held = lock(&board).unwrap();
     assert!(refused!(board).contains("already serving"));
     drop(held);
+}
+
+#[test]
+fn a_second_server_is_refused_before_it_touches_the_agents_discovery_file() {
+    let _turn = one_at_a_time();
+    let dir = with_boards("program-agent", &["plan"]);
+    let (in_folder, beside_board) = (folder_discovery(&dir.0), board_discovery(&dir.board("plan")));
+    std::fs::write(&in_folder, "the running server's").unwrap();
+    std::fs::write(&beside_board, "the running server's").unwrap();
+
+    let held = Folder::open(&dir.0).unwrap();
+    assert!(refused!(dir.0, "--agent").contains("already serving"));
+    drop(held);
+    let held = lock(&dir.board("plan")).unwrap();
+    assert!(refused!(dir.board("plan"), "--agent").contains("already serving"));
+    drop(held);
+    assert_eq!((read(&in_folder), read(&beside_board)), ("the running server's".to_owned(), "the running server's".to_owned()));
 }

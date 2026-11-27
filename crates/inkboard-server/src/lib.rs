@@ -1,6 +1,7 @@
 //! A served board: the host of a shared session driven by a plain loop, with nobody in front of it. Whoever holds a link is let in with
 //! the rights of that link. The transport and the clock are given by the caller, so that everything here runs on a simulated network.
 
+pub mod agent;
 pub mod folder;
 pub mod router;
 pub mod save;
@@ -86,6 +87,11 @@ pub struct Server {
     host: SessionHost,
     ed: Editor,
     saver: Saver,
+    /// The board file as it was given: where the agent finds it.
+    home: PathBuf,
+    agent: agent::BoardAgent,
+    /// Where the calls of an agent come from, for a board served alone.
+    link: Option<agent::AgentLink>,
 }
 
 /// Counts only: the session holds secrets and the board's content.
@@ -102,7 +108,7 @@ impl Server {
     /// When the session cannot start.
     pub fn start(path: PathBuf, board: Board, options: Options, transport: Box<dyn HostTransport>) -> Result<Self> {
         let ed = Editor::new(board.doc);
-        let saver = Saver::new(path, board.on_disk, &ed);
+        let saver = Saver::new(path.clone(), board.on_disk, &ed);
         let defaults = HostConfig::default();
         let cfg = HostConfig {
             host_name: inkboard_host::sanitize_name(&options.name, &defaults.host_name),
@@ -116,7 +122,7 @@ impl Server {
             ..defaults
         };
         let host = SessionHost::start(cfg, &ed, transport)?;
-        Ok(Self { host, ed, saver })
+        Ok(Self { host, ed, saver, home: path, agent: agent::BoardAgent::default(), link: None })
     }
 
     #[must_use]
@@ -132,7 +138,9 @@ impl Server {
     /// One turn of the loop: receive, let newcomers in, send, save when it is time. Returns what is worth a line in the log, which
     /// never holds a key, a link or anything of the board's content.
     pub fn step(&mut self, now: u64) -> Vec<String> {
-        self.turn(now).0
+        let mut log = self.pump_agent(now);
+        log.extend(self.turn(now).0);
+        log
     }
 
     /// [`Server::step`], and whether the saver found that the board file is gone.
@@ -147,6 +155,7 @@ impl Server {
     /// The part of a turn that does not write: receive, let newcomers in, send.
     fn receive(&mut self, now: u64) -> Vec<String> {
         self.host.poll(&mut self.ed, now);
+        agent::show(&mut self.host, &mut self.agent);
         for request in self.host.pending() {
             self.host.accept(request.request, request.key_role);
         }
@@ -159,6 +168,8 @@ impl Server {
     /// # Errors
     /// The reason the board could not be written; the session is closed all the same.
     pub fn shutdown(mut self, now: u64) -> Result<Vec<String>, String> {
+        // no more calls of the agent: who waits is told the server is stopping
+        self.link = None;
         let mut log = self.step(now);
         let saved = self.saver.flush(&self.ed);
         self.host.stop();

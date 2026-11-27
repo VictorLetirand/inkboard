@@ -161,6 +161,11 @@ fn secret(entropy: &mut dyn Entropy) -> Result<[u8; 32]> {
     Ok(b)
 }
 
+/// 256 bits from the system, as 64 hexadecimal digits.
+pub(crate) fn new_token() -> Result<String> {
+    Ok(to_hex(&secret(&mut OsEntropy)?))
+}
+
 fn link_keys(edit: &str, view: &str) -> Result<HostKeys> {
     Ok(HostKeys { edit: SessionKey::from_bytes(from_hex(edit)?), view: SessionKey::from_bytes(from_hex(view)?) })
 }
