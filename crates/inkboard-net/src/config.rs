@@ -162,8 +162,21 @@ fn relay_host_of_text(s: &str) -> Option<String> {
     parse_relay_url(s).ok().and_then(|u| relay_host(&u)).or_else(|| Some(s.trim().trim_end_matches('.').to_ascii_lowercase()).filter(|h| !h.is_empty()))
 }
 
+/// The secret behind a host's network identity (the id written in the links). A host that keeps it keeps its id across restarts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Identity(pub [u8; 32]);
+
+/// Never shows the secret.
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Identity(..)")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NetConfig {
+    /// Native host only: the identity to take; `None` draws a new one at each start.
+    pub identity: Option<Identity>,
     pub relays: RelaySetting,
     /// Silence tolerated on an established connection, both ends (default [`IDLE_TIMEOUT`]).
     pub idle_timeout: Duration,
@@ -189,6 +202,7 @@ pub struct NetConfig {
 impl Default for NetConfig {
     fn default() -> Self {
         Self {
+            identity: None,
             relays: RelaySetting::Default,
             idle_timeout: IDLE_TIMEOUT,
             connect_timeout: Duration::from_secs(30),

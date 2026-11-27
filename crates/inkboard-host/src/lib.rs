@@ -179,6 +179,11 @@ pub fn english_text(text: HostText) -> String {
 
 #[derive(Clone, Debug)]
 pub struct HostConfig {
+    /// The keys of the links; `None` draws new ones, so that the links of an earlier session never work again.
+    pub keys: Option<HostKeys>,
+    /// Identifier given to the first guest admitted. A host that restarts with the same links must start above every identifier it
+    /// gave before: a guest given its former identifier would believe it still follows the same session and ignore the new board.
+    pub first_participant: u32,
     /// Translation of the texts of [`HostText`], called each time one is needed (the language may change during a session).
     pub text: fn(HostText) -> String,
     /// Shown to the guests ("Session of X"); never the Windows user name.
@@ -228,6 +233,8 @@ pub struct HostConfig {
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
+            keys: None,
+            first_participant: 1,
             text: english_text,
             host_name: english_text(HostText::Host),
             max_participants: 10,
@@ -252,6 +259,19 @@ impl Default for HostConfig {
             entropy_seed: None,
         }
     }
+}
+
+/* -------------------------------------------------------------------------------------------------------------- web links */
+
+/// Address of the Inkboard web page a browser guest opens (published on GitHub Pages).
+pub const DEFAULT_WEB_PAGE: &str = "https://victorletirand.github.io/inkboard/";
+
+/// The link a browser guest opens for the native link `inkboard://join/<ticket>`: `<page>#<ticket>` (the ticket stays after the `#`,
+/// which a browser never sends to the server). `None` when `native` is not a link of the application.
+#[must_use]
+pub fn web_link_on(page: &str, native: &str) -> Option<String> {
+    let ticket = native.strip_prefix("inkboard://join/").or_else(|| native.strip_prefix("inkboard://join#"))?;
+    Some(format!("{}#{ticket}", page.trim().trim_end_matches('#')))
 }
 
 /* ---------------------------------------------------------------------------------------------------------- display names */
@@ -808,7 +828,8 @@ fn describe(v: &Violation) -> RejectReason {
 }
 
 impl SessionHost {
-    /// Starts a session on `ed`'s current document. Fresh keys are generated: the links of an earlier session never work again.
+    /// Starts a session on `ed`'s current document. Unless [`HostConfig::keys`] gives them, fresh keys are generated: the links of an
+    /// earlier session never work again.
     ///
     /// # Errors
     /// When the keys of the links cannot be drawn.
@@ -817,7 +838,11 @@ impl SessionHost {
             Some(s) => Box::new(SeededEntropy::new(s)),
             None => Box::new(OsEntropy),
         };
-        let keys = HostKeys::generate(entropy.as_mut())?;
+        let keys = match &cfg.keys {
+            Some(k) => k.clone(),
+            None => HostKeys::generate(entropy.as_mut())?,
+        };
+        let first_participant = cfg.first_participant.max(1);
         let mut assets = AssetIndex::default();
         assets.refresh(&ed.doc);
         Ok(Self {
@@ -831,7 +856,7 @@ impl SessionHost {
             conns: Vec::new(),
             next_conn: 1,
             members: BTreeMap::new(),
-            next_pid: 1,
+            next_pid: first_participant,
             requests: Vec::new(),
             next_request: 1,
             decisions: Vec::new(),
@@ -854,6 +879,12 @@ impl SessionHost {
             snapshots_built: 0,
             presence_interval_ms: 0,
         })
+    }
+
+    /// The keys of the current links, for a caller that keeps them (see [`HostConfig::keys`]).
+    #[must_use]
+    pub fn keys(&self) -> &HostKeys {
+        &self.keys
     }
 
     #[must_use]

@@ -9,7 +9,7 @@ use inkboard_session::crypto::{FrameCipher, Link, SecureChannel, SeededEntropy, 
 use inkboard_session::proto::Role;
 use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
-use inkboard_session::{Client, ClientConfig, JsonCodec, WireOp};
+use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec, WireOp};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -139,4 +139,64 @@ fn shout(text: HostText) -> String {
 fn texts_are_english_unless_the_caller_translates_them() {
     assert_eq!(nameless_guest(HostConfig::default()), ["Guest"]);
     assert_eq!(nameless_guest(HostConfig { text: shout, ..HostConfig::default() }), ["GUEST!"]);
+}
+
+#[test]
+fn the_same_keys_give_the_same_links() {
+    let first = Session::start(HostConfig::default());
+    let kept = first.host.keys().clone();
+    let again = Session::start(HostConfig { keys: Some(kept.clone()), ..HostConfig::default() });
+    assert_eq!(again.host.keys(), &kept);
+    let addr = HostAddress { host: HOST_ID.to_owned(), relays: Vec::new() };
+    for role in [Role::Edit, Role::View] {
+        assert_eq!(first.host.link(role, &addr).unwrap(), again.host.link(role, &addr).unwrap());
+    }
+}
+
+/// A host that dies without a word and comes back with the same links and an older copy of the board, while a guest keeps trying.
+fn restart_under_a_guest(first_participant_after: u32) -> (Session, Guest) {
+    let mut before = Session::start(HostConfig::default());
+    let mut guest = before.connect("Anna");
+    before.run(&mut guest);
+    for n in 0..5 {
+        before.ed.insert(boxed(&format!("before-{n}"), f64::from(n) * 120.0));
+        before.run(&mut guest);
+    }
+    let (net, keys, saved) = (before.net.clone(), before.host.keys().clone(), before.ed.doc.clone());
+    // a change the first host never hears of
+    let page = saved.pages[0].id.clone();
+    guest.conn.close();
+    guest.client.connection_lost();
+    assert!(guest.client.edit(vec![WireOp::Put { page, object: Box::new(boxed("offline", 900.0)) }], net.now()).is_some());
+    drop(before);
+
+    let mut ed = Editor::new(saved);
+    ed.insert(boxed("after-restart", 1200.0));
+    let released = Arc::new(AtomicBool::new(false));
+    let listener = Listener { inner: net.transport(HOST_ID), released: released.clone() };
+    let cfg = HostConfig { entropy_seed: Some(8), keys: Some(keys), first_participant: first_participant_after, ..HostConfig::default() };
+    let host = SessionHost::start(cfg, &ed, Box::new(listener)).unwrap();
+    let mut after = Session { net, ed, host, released };
+
+    guest.conn = after.net.transport("guest").connect(HOST_ID).unwrap();
+    guest.client.connect(after.net.now());
+    after.run(&mut guest);
+    (after, guest)
+}
+
+fn has(doc: &Document, id: &str) -> bool {
+    doc.pages[0].get(&id.into()).is_some()
+}
+
+#[test]
+fn a_guest_follows_a_restarted_host_whose_participant_numbers_are_new() {
+    let (mut after, mut guest) = restart_under_a_guest(1_000);
+    assert!(has(guest.client.doc(), "after-restart"), "the guest holds the board of the restarted host");
+    // what had not reached the first host is given up, and said, rather than applied on top of another board
+    assert!(guest.client.take_events().iter().any(|e| matches!(e, ClientEvent::PendingDiscarded(1))));
+    assert!(!has(&after.ed.doc, "offline"));
+    assert!(!has(guest.client.doc(), "offline"));
+    after.ed.insert(boxed("later", 1500.0));
+    after.run(&mut guest);
+    assert!(has(guest.client.doc(), "later"), "and it keeps following");
 }

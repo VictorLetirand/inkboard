@@ -303,6 +303,9 @@ async fn write_loop(mut send: SendStream, mut queue: mpsc::Receiver<Vec<u8>>, sh
 async fn bind_host(cfg: &NetConfig) -> Result<Endpoint> {
     let mut builder =
         Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(cfg.relays.mode()).transport_config(quic_config(cfg.idle_timeout));
+    if let Some(identity) = &cfg.identity {
+        builder = builder.secret_key(iroh::SecretKey::from_bytes(&identity.0));
+    }
     if cfg.loopback_only {
         builder = builder.clear_ip_transports().bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(local)?;
     } else if cfg.relay_only {

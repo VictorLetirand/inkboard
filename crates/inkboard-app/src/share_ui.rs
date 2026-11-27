@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::presence::{Participant, ParticipantKind, PresenceState, RemoteGhost, RemotePerson};
 use crate::session_host::{
-    ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult, host_text,
-    load_display_name, save_display_name, world_point,
+    DEFAULT_WEB_PAGE, ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult,
+    host_text, load_display_name, save_display_name, web_link_on, world_point,
 };
 use crate::theme;
 use crate::tools::Drag;
@@ -129,19 +129,10 @@ impl Share {
 
 /* ------------------------------------------------------------------------------------------------------- start / stop */
 
-/// Address of the Inkboard web page a browser guest opens (published on GitHub Pages); `INKBOARD_WEB_URL` replaces it (tests on a local network).
-const DEFAULT_WEB_PAGE: &str = "https://victorletirand.github.io/inkboard/";
-
-/// The link a browser guest opens for the native link `inkboard://join/<ticket>`: `<page>#<ticket>` (the ticket stays after the `#`, which a
-/// browser never sends to the server).
+/// The browser link of a native link, on the published page unless `INKBOARD_WEB_URL` names another one (tests on a local network).
 fn web_link(native: &str) -> Option<String> {
     let page = std::env::var("INKBOARD_WEB_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| DEFAULT_WEB_PAGE.to_owned());
     web_link_on(&page, native)
-}
-
-fn web_link_on(page: &str, native: &str) -> Option<String> {
-    let ticket = native.strip_prefix("inkboard://join/").or_else(|| native.strip_prefix("inkboard://join#"))?;
-    Some(format!("{}#{ticket}", page.trim().trim_end_matches('#')))
 }
 
 /// The address as given to the links: with "relays only", the direct (IP) addresses of this computer are left out.
