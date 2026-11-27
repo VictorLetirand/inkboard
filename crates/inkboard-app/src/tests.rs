@@ -2484,3 +2484,224 @@ fn text_lines_start_at_the_top_the_middle_or_the_bottom_of_their_area() {
         assert!((crate::render::line_origins(&lay, Align::Left, v, small)[0].1 - 100.0).abs() < 1e-9);
     }
 }
+
+/* ------------------------------------------------------ where an arrow attaches */
+
+fn add_shape(t: &mut T, geom: BoxGeom, x: f64, y: f64, w: f64, h: f64) -> Id {
+    let obj = Object::new_box(geom, Frame::new(x, y, w, h), Style { fill: Some(Color::rgb(200, 220, 255)), ..Style::default() }, Label::default());
+    t.app().ed.insert(obj)
+}
+
+fn only_connector(t: &mut T) -> Connector {
+    let Some(Object { kind: Kind::Connector(c), .. }) = t.objects().into_iter().find(|o| matches!(o.kind, Kind::Connector(_))) else { panic!("no connector") };
+    c
+}
+
+/// An arrow drawn from the middle of a rectangle to `release` (world), the board seen at `zoom`; the end it gets.
+fn arrow_end(release: (f64, f64), zoom: f64, mods: Modifiers, snap: bool) -> (End, Id) {
+    let mut t = T::new();
+    // the ellipse (center 500, 150 in the world) is shown at the same place of the window at every zoom
+    t.app().set_view(View { x: 700.0 - 500.0 * zoom, y: 400.0 - 150.0 * zoom, zoom });
+    t.app().snap = snap;
+    t.add_rect(300.0, 100.0, 120.0, 80.0);
+    let ellipse = add_shape(&mut t, BoxGeom::Ellipse, 400.0, 100.0, 200.0, 100.0);
+    t.tool(Tool::Arrow);
+    t.drag_mods((360.0, 140.0), release, mods);
+    (only_connector(&mut t).end, ellipse)
+}
+
+fn on_ellipse(a: Anchor) -> bool {
+    let Anchor::Frac { fx, fy } = a else { return false };
+    let (x, y) = ((fx - 0.5) * 2.0, (fy - 0.5) * 2.0);
+    (x * x + y * y - 1.0).abs() < 1e-6
+}
+
+#[test]
+fn an_arrow_released_near_the_outline_is_fixed_on_it_near_a_landmark_snaps_and_in_the_middle_stays_automatic() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let px = |n: f64| n / zoom; // n screen points, in world units
+        // 45 degrees on the ellipse (center 500,150; half axes 100, 50), 5 screen points inside the outline
+        let k = std::f64::consts::FRAC_1_SQRT_2;
+        let (end, ellipse) = arrow_end((500.0 + 100.0 * k - px(4.0), 150.0 + 50.0 * k - px(4.0)), zoom, Modifiers::NONE, false);
+        assert_eq!(end.target(), Some(&ellipse));
+        assert!(on_ellipse(end.anchor()) && end.is_fixed(), "zoom {zoom}: near the outline: {end:?}");
+        // near the top of the ellipse: the landmark (middle of the top side)
+        let (end, _) = arrow_end((500.0 + px(3.0), 100.0 + px(6.0)), zoom, Modifiers::NONE, false);
+        assert_eq!(end.anchor(), Anchor::Frac { fx: 0.5, fy: 0.0 }, "zoom {zoom}: landmark");
+        // in the middle of the shape: automatic, as before
+        let (end, _) = arrow_end((500.0, 150.0), zoom, Modifiers::NONE, false);
+        assert_eq!((end.anchor(), end.is_fixed()), (Anchor::Auto, false), "zoom {zoom}: middle");
+        let (end, _) = arrow_end((470.0, 160.0), zoom, Modifiers::NONE, false);
+        assert_eq!(end.anchor(), Anchor::Auto, "zoom {zoom}: inside, away from the outline");
+    }
+}
+
+#[test]
+fn shift_and_the_grid_do_not_change_what_happens_on_a_shape() {
+    let k = std::f64::consts::FRAC_1_SQRT_2;
+    let release = (500.0 + 100.0 * k - 4.0, 150.0 + 50.0 * k - 4.0);
+    let plain = arrow_end(release, 1.0, Modifiers::NONE, false).0;
+    assert!(plain.is_fixed());
+    for (mods, snap) in [(Modifiers::SHIFT, false), (Modifiers::NONE, true), (Modifiers::SHIFT, true)] {
+        let (end, _) = arrow_end(release, 1.0, mods, snap);
+        assert_eq!(end.anchor(), plain.anchor(), "shift {mods:?}, grid {snap}");
+    }
+}
+
+#[test]
+fn a_small_shape_can_still_be_attached_by_its_middle() {
+    let mut t = T::new();
+    t.app().set_view(View { x: 0.0, y: 0.0, zoom: 1.0 });
+    t.add_rect(300.0, 300.0, 120.0, 80.0);
+    add_shape(&mut t, BoxGeom::Rect, 700.0, 300.0, 18.0, 18.0);
+    t.tool(Tool::Arrow);
+    t.drag((360.0, 340.0), (709.0, 309.0));
+    let end = only_connector(&mut t).end;
+    assert!(end.target().is_some(), "the small shape was not hit");
+    assert_eq!(end.anchor(), Anchor::Auto, "the middle of a small shape must stay reachable");
+}
+
+#[test]
+fn moving_the_end_of_a_selected_arrow_fixes_it_in_one_undo_step_and_drops_the_side() {
+    let mut t = T::new();
+    let a = add_shape(&mut t, BoxGeom::Rect, 100.0, 100.0, 120.0, 80.0);
+    let b = add_shape(&mut t, BoxGeom::Rect, 500.0, 100.0, 120.0, 80.0);
+    let id = t.app().ed.connect(&a, &b);
+    t.app().ed.update(&id, |o| {
+        if let Kind::Connector(c) = &mut o.kind {
+            c.end.set_side(Some(AttachSide::Left));
+        }
+    });
+    t.app().sel = vec![id.clone()];
+    t.h.step();
+    let end_point = {
+        let page = t.app().ed.page().clone();
+        let Kind::Connector(c) = &page.get(&id).unwrap().kind else { unreachable!() };
+        *page.connector_path(c).unwrap().last().unwrap()
+    };
+    // drag the end handle to 3 points above the bottom side of b, 25 % along it
+    t.drag((end_point.x, end_point.y), (530.0, 177.0));
+    let c = only_connector(&mut t);
+    assert!(matches!(c.end.anchor(), Anchor::Frac { fy, .. } if (fy - 1.0).abs() < 1e-9), "{:?}", c.end);
+    assert_eq!(c.end.side(), None, "the side an agent set must go when the end is fixed");
+    assert_eq!(c.start.anchor(), Anchor::Auto, "the other end is untouched");
+    t.key_mod(Modifiers::COMMAND, Key::Z);
+    let back = only_connector(&mut t);
+    assert_eq!((back.end.anchor(), back.end.side()), (Anchor::Auto, Some(AttachSide::Left)), "one undo restores the end exactly");
+}
+
+#[test]
+fn a_fixed_end_survives_the_file_the_clipboard_and_drawio() {
+    let mut t = T::new();
+    t.add_rect(300.0, 100.0, 120.0, 80.0);
+    add_shape(&mut t, BoxGeom::Ellipse, 400.0, 100.0, 200.0, 100.0);
+    t.tool(Tool::Arrow);
+    t.drag((360.0, 140.0), (500.0 + 70.0 - 4.0, 150.0 + 35.0 - 4.0));
+    let before = only_connector(&mut t);
+    assert!(before.end.is_fixed());
+    // file
+    let doc = t.app().ed.doc.clone();
+    let back = inkboard_core::serial::from_json(&inkboard_core::serial::to_json(&doc, false)).unwrap();
+    assert_eq!(back, doc, "the file round trip changed the board");
+    // clipboard
+    t.app().sel = t.objects().iter().map(|o| o.id.clone()).collect();
+    t.app().copy_selection();
+    t.app().paste();
+    let pasted: Vec<Connector> = t.objects().into_iter().filter_map(|o| if let Kind::Connector(c) = o.kind { Some(c) } else { None }).collect();
+    assert_eq!(pasted.len(), 2);
+    assert!(pasted.iter().all(|c| c.end.anchor() == before.end.anchor()), "the pasted copy lost the anchor: {pasted:?}");
+    // draw.io: the point comes back as a fraction of the shape's box
+    let m = inkboard_core::ApproxMeasurer;
+    let xml = inkboard_formats::drawio::export(&doc, &m);
+    let imported = inkboard_formats::drawio::import(&xml, "board.drawio", &m).unwrap().doc;
+    let conn = imported.pages[0].objects.iter().find_map(|o| if let Kind::Connector(c) = &o.kind { Some(c.clone()) } else { None }).expect("connector");
+    let (Anchor::Frac { fx, fy }, Anchor::Frac { fx: ex, fy: ey }) = (conn.end.anchor(), before.end.anchor()) else { panic!("{:?}", conn.end) };
+    // (draw.io files carry the fractions with two decimals)
+    assert!((fx - ex).abs() < 0.006 && (fy - ey).abs() < 0.006, "draw.io moved the point: ({fx}, {fy}) instead of ({ex}, {ey})");
+}
+
+#[test]
+fn the_landmarks_and_the_planned_point_are_shown_while_dragging_an_end() {
+    let mut t = T::new();
+    t.add_rect(300.0, 100.0, 120.0, 80.0);
+    let ellipse = add_shape(&mut t, BoxGeom::Ellipse, 400.0, 100.0, 200.0, 100.0);
+    let preview = |t: &mut T, at: Pt| t.app().anchor_preview(&ellipse, at);
+    let (marks, plan) = preview(&mut t, Pt::new(503.0, 106.0)).expect("a preview over the shape");
+    assert_eq!(marks.len(), 4, "the four sides of an ellipse");
+    assert!(plan.is_some_and(|p| p.dist(Pt::new(500.0, 100.0)) < 1e-6), "the planned point is the landmark: {plan:?}");
+    let (_, plan) = preview(&mut t, Pt::new(500.0, 150.0)).unwrap();
+    assert_eq!(plan, None, "nothing is planned in the middle (automatic)");
+}
+
+/* ------------------------------------------------ review follow-ups: clicks, grid, preview */
+
+fn selected_arrow_end(t: &mut T) -> (Id, Pt) {
+    let a = add_shape(t, BoxGeom::Rect, 100.0, 100.0, 120.0, 80.0);
+    let b = add_shape(t, BoxGeom::Rect, 500.0, 100.0, 120.0, 80.0);
+    let id = t.app().ed.connect(&a, &b);
+    t.app().sel = vec![id.clone()];
+    t.h.step();
+    let page = t.app().ed.page().clone();
+    let Kind::Connector(c) = &page.get(&id).unwrap().kind else { unreachable!() };
+    (id, *page.connector_path(c).unwrap().last().unwrap())
+}
+
+#[test]
+fn a_click_on_the_end_handle_of_an_arrow_changes_nothing_and_leaves_nothing_to_undo() {
+    for jitter in [0.0, 1.0, 2.0] {
+        let mut t = T::new();
+        let (id, end) = selected_arrow_end(&mut t);
+        let before = t.app().ed.doc.clone();
+        let undo_before = t.app().ed.can_undo();
+        // a click is a press and a release, with no or almost no move, on the shape the end is attached to
+        t.drag((end.x, end.y), (end.x - jitter, end.y - jitter));
+        assert_eq!(t.app().ed.doc, before, "jitter {jitter}: the click changed the board");
+        assert_eq!(t.app().ed.can_undo(), undo_before, "jitter {jitter}: the click made an undo step");
+        let Kind::Connector(c) = &t.app().ed.page().get(&id).unwrap().kind else { unreachable!() };
+        assert!(!c.end.is_fixed(), "jitter {jitter}: the end was fixed by a click");
+    }
+}
+
+#[test]
+fn the_start_anchor_is_read_where_the_pointer_was_pressed_not_on_the_grid() {
+    let mut t = T::new();
+    t.app().set_view(View { x: 0.0, y: 0.0, zoom: 1.0 });
+    t.app().snap = true;
+    let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+    t.add_rect(700.0, 100.0, 120.0, 80.0);
+    let page = t.app().ed.page().clone();
+    let object = page.get(&a).unwrap();
+    let pressed = Pt::new(330.0, 102.0);
+    let snapped = Pt::new(336.0, 96.0);
+    let expected = inkboard_core::connector::pick_anchor(object, pressed, 1.0);
+    assert_ne!(expected, inkboard_core::connector::pick_anchor(object, snapped, 1.0), "the test needs the grid to change the anchor");
+    t.tool(Tool::Arrow);
+    t.drag((pressed.x, pressed.y), (760.0, 140.0));
+    assert_eq!(only_connector(&mut t).start.anchor(), expected);
+}
+
+#[test]
+fn the_preview_aims_at_what_the_release_will_attach_to() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let mut t = T::new();
+        t.app().set_view(View { x: 100.0, y: 100.0, zoom });
+        let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+        let b = t.add_rect(700.0, 100.0, 120.0, 80.0);
+        t.tool(Tool::Arrow);
+        let press = t.at(360.0, 140.0);
+        t.mv(press);
+        t.button(press, true, Modifiers::NONE);
+        let over_start = t.at(380.0, 150.0);
+        t.mv(over_start);
+        let further = t.at(390.0, 150.0);
+        t.mv(further);
+        assert_eq!(t.app().aimed_target(Pt::new(390.0, 150.0)), None, "zoom {zoom}: the shape the arrow starts from is not a target");
+        assert_eq!(t.app().aimed_target(Pt::new(760.0, 140.0)), Some(b.clone()), "zoom {zoom}");
+        // the margin is the same size on the screen at every zoom, as on release
+        let edge = 4.0 / zoom;
+        assert_eq!(t.app().aimed_target(Pt::new(820.0 + edge * 0.5, 140.0)), Some(b.clone()), "zoom {zoom}: just outside");
+        assert_eq!(t.app().aimed_target(Pt::new(820.0 + edge * 3.0, 140.0)), None, "zoom {zoom}: too far");
+        t.button(further, false, Modifiers::NONE);
+        assert_ne!(a, b);
+    }
+}

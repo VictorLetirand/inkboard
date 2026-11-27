@@ -103,6 +103,31 @@ impl End {
             *side = new;
         }
     }
+    /// Where a bound end attaches on its target (a free end has no anchor: `Auto`).
+    #[must_use]
+    pub fn anchor(&self) -> Anchor {
+        match self {
+            End::Bound { anchor, .. } => *anchor,
+            End::Free { .. } => Anchor::Auto,
+        }
+    }
+    /// Sets the anchor of a bound end. A side, which would win over it, is removed; a free end is left alone.
+    pub fn set_anchor(&mut self, new: Anchor) {
+        if let End::Bound { anchor, side, .. } = self {
+            *anchor = new;
+            *side = None;
+        }
+    }
+    /// A bound end that attaches at a chosen place (a point or a side), not wherever the route finds it best.
+    #[must_use]
+    pub fn is_fixed(&self) -> bool {
+        matches!(self, End::Bound { anchor: Anchor::Frac { .. }, .. } | End::Bound { side: Some(_), .. })
+    }
+    /// A bound end of `target` attached at `anchor`.
+    #[must_use]
+    pub fn bound_at(target: Id, anchor: Anchor) -> End {
+        End::Bound { target, anchor, side: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -437,6 +462,75 @@ impl Side {
     }
 }
 
+/// Screen distance (points) from the outline of a shape within which an arrow end is fixed at that point of the outline.
+pub const OUTLINE_NEAR_PX: f64 = 10.0;
+/// Screen distance (points) from a landmark (middle of a side, corner of a rectangle) within which an arrow end snaps to it.
+pub const LANDMARK_PX: f64 = 14.0;
+/// On a small shape both distances shrink to this fraction of its smaller side, so that its middle stays reachable (automatic anchor).
+const SMALL_SHAPE_SHARE: f64 = 0.25;
+
+/// The landmarks of a shape, as fractions of its box: the middle of the four sides, and the corners of a rectangle; the vertices of a
+/// diamond or a triangle (and the middle of its base).
+#[must_use]
+pub fn landmarks(outline: Outline) -> Vec<(f64, f64)> {
+    let sides = [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)];
+    match outline {
+        Outline::Rect => sides.into_iter().chain([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]).collect(),
+        Outline::Ellipse | Outline::Diamond => sides.to_vec(),
+        Outline::Triangle => vec![(0.5, 0.0), (1.0, 1.0), (0.0, 1.0), (0.5, 1.0)],
+    }
+}
+
+/// Closest point of the segment `a`-`b` to `p`.
+fn closest_on_segment(p: Pt, a: Pt, b: Pt) -> Pt {
+    let ab = b - a;
+    let len2 = ab.x * ab.x + ab.y * ab.y;
+    if len2 < 1e-18 {
+        return a;
+    }
+    let t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2).clamp(0.0, 1.0);
+    a + ab * t
+}
+
+/// Where an arrow end released at `p` attaches on `o`, with `wpp` the world units per screen point (1 / zoom): near a landmark it is that
+/// landmark, near the outline it is that point of the real outline (as fractions of the box, so that it follows the move, the resize and the
+/// rotation of the shape), anywhere else (the middle of the shape) it is automatic. The distances are in screen points.
+#[must_use]
+pub fn pick_anchor(object: &Object, at: Pt, wpp: f64) -> Anchor {
+    let Some(frame) = object.frame() else { return Anchor::Auto };
+    if frame.w <= 0.0 || frame.h <= 0.0 || wpp <= 0.0 {
+        return Anchor::Auto;
+    }
+    let outline = outline_of(object);
+    let local = frame.to_local(at);
+    let cap = frame.w.min(frame.h) * SMALL_SHAPE_SHARE;
+    let near = (OUTLINE_NEAR_PX * wpp).min(cap);
+    let magnet = (LANDMARK_PX * wpp).min(cap * 1.4).max(near);
+    let fraction = |q: Pt| Anchor::Frac { fx: q.x / frame.w + 0.5, fy: q.y / frame.h + 0.5 };
+    let local_of = |(fx, fy): (f64, f64)| Pt::new((fx - 0.5) * frame.w, (fy - 0.5) * frame.h);
+    if let Some(best) = landmarks(outline).into_iter().map(local_of).filter(|m| m.dist(local) <= magnet).min_by(|a, b| a.dist(local).total_cmp(&b.dist(local)))
+    {
+        return fraction(best);
+    }
+    let (hw, hh) = (frame.w / 2.0, frame.h / 2.0);
+    let closest = match outline {
+        Outline::Ellipse => {
+            let radius = (local.x / hw).hypot(local.y / hh);
+            if radius < 1e-9 {
+                return Anchor::Auto;
+            }
+            local * (1.0 / radius)
+        }
+        polygon_outline => {
+            let poly = polygon_outline.polygon(frame.w, frame.h);
+            (0..poly.len())
+                .map(|i| closest_on_segment(local, poly[i], poly[(i + 1) % poly.len()]))
+                .min_by(|a, b| a.dist(local).total_cmp(&b.dist(local)))
+                .unwrap_or(Pt::ZERO)
+        }
+    };
+    if closest.dist(local) <= near { fraction(closest) } else { Anchor::Auto }
+}
 fn outline_of(o: &Object) -> Outline {
     match &o.kind {
         Kind::Box(b) => b.geom.outline(),
@@ -1293,5 +1387,118 @@ mod tests {
             p.objects.push(Object::new(Kind::Connector(c), Style::default()));
         }
         assert!((verticals(&path_of(&p, &ids[0]))[0] - 250.0).abs() < 1e-6);
+    }
+
+    /* ---------------------------------------------------------- choosing an anchor */
+
+    fn frac(a: Anchor) -> Option<(f64, f64)> {
+        if let Anchor::Frac { fx, fy } = a { Some((fx, fy)) } else { None }
+    }
+
+    fn pick(p: &Page, id: &Id, at: Pt, wpp: f64) -> Anchor {
+        pick_anchor(p.get(id).unwrap(), at, wpp)
+    }
+
+    #[test]
+    fn a_rectangle_gives_the_outline_a_landmark_or_the_automatic_anchor() {
+        let mut p = Page::new("t");
+        let r = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 200.0, 100.0);
+        // near the top side, away from any landmark: that point of the side
+        let (fx, fy) = frac(pick(&p, &r, Pt::new(60.0, 3.0), 1.0)).expect("fixed on the outline");
+        assert!((fx - 0.3).abs() < 1e-9 && fy.abs() < 1e-9, "{fx} {fy}");
+        // just outside the side counts as near it
+        assert!(frac(pick(&p, &r, Pt::new(60.0, -4.0), 1.0)).is_some());
+        // near the middle of a side: the landmark
+        assert_eq!(frac(pick(&p, &r, Pt::new(103.0, 4.0), 1.0)), Some((0.5, 0.0)));
+        // near a corner: the corner
+        assert_eq!(frac(pick(&p, &r, Pt::new(197.0, 96.0), 1.0)), Some((1.0, 1.0)));
+        // in the middle of the shape: automatic
+        assert_eq!(pick(&p, &r, Pt::new(100.0, 50.0), 1.0), Anchor::Auto);
+        assert_eq!(pick(&p, &r, Pt::new(60.0, 40.0), 1.0), Anchor::Auto);
+    }
+
+    #[test]
+    fn the_distance_is_measured_on_the_screen_so_the_zoom_does_not_matter() {
+        let mut p = Page::new("t");
+        let r = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 2000.0, 1000.0);
+        for zoom in [0.25, 1.0, 4.0] {
+            let wpp = 1.0 / zoom;
+            // 6 screen points from the top side, 40 % along it: fixed there; 30 points: automatic
+            let near = pick(&p, &r, Pt::new(800.0, 6.0 * wpp), wpp);
+            assert_eq!(frac(near).map(|(fx, _)| (fx * 1000.0).round()), Some(400.0), "zoom {zoom}");
+            assert_eq!(pick(&p, &r, Pt::new(800.0, 30.0 * wpp), wpp), Anchor::Auto, "zoom {zoom}");
+        }
+    }
+
+    #[test]
+    fn a_small_shape_keeps_its_centre_reachable() {
+        let mut p = Page::new("t");
+        let tiny = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 16.0, 16.0);
+        assert_eq!(pick(&p, &tiny, Pt::new(8.0, 8.0), 1.0), Anchor::Auto, "the centre of a 16 point shape");
+        let small = bx(&mut p, BoxGeom::Ellipse, 100.0, 0.0, 24.0, 24.0);
+        assert_eq!(pick(&p, &small, Pt::new(112.0, 12.0), 1.0), Anchor::Auto);
+        // the outline is still reachable
+        assert!(frac(pick(&p, &tiny, Pt::new(8.0, 0.5), 1.0)).is_some());
+    }
+
+    #[test]
+    fn the_saved_point_is_on_the_real_outline_of_every_shape() {
+        let mut p = Page::new("t");
+        let e = bx(&mut p, BoxGeom::Ellipse, 0.0, 0.0, 300.0, 120.0);
+        let d = bx(&mut p, BoxGeom::Diamond, 400.0, 0.0, 300.0, 120.0);
+        let t = bx(&mut p, BoxGeom::Triangle, 800.0, 0.0, 300.0, 120.0);
+        // a point 3 points inside the outline, at a place that is no landmark
+        let on = |id: &Id, at: Pt| {
+            let (fx, fy) = frac(pick(&p, id, at, 1.0)).expect("fixed");
+            let f = p.get(id).unwrap().frame().unwrap();
+            f.to_world(Pt::new((fx - 0.5) * f.w, (fy - 0.5) * f.h))
+        };
+        // ellipse: 45 degrees
+        let q = on(&e, Pt::new(150.0 + 150.0 * 0.66, 60.0 + 60.0 * 0.66));
+        let (x, y) = ((q.x - 150.0) / 150.0, (q.y - 60.0) / 60.0);
+        assert!((x * x + y * y - 1.0).abs() < 1e-6, "not on the ellipse: {q:?}");
+        // diamond: on the edge from the right vertex to the bottom vertex
+        let q = on(&d, Pt::new(550.0 + 150.0 * 0.42, 60.0 + 60.0 * 0.50));
+        assert!(((q.x - 550.0).abs() / 150.0 + (q.y - 60.0).abs() / 60.0 - 1.0).abs() < 1e-6, "not on the diamond: {q:?}");
+        // triangle: on the right slanted side
+        let q = on(&t, Pt::new(1022.0, 60.0));
+        assert!(((q.x - 950.0) / 150.0 - q.y / 120.0).abs() < 1e-6, "not on the triangle side: {q:?}");
+    }
+
+    #[test]
+    fn a_fixed_end_follows_the_move_the_resize_and_the_rotation_of_its_shape() {
+        let mut p = Page::new("t");
+        let a = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 200.0, 100.0);
+        let b = bx(&mut p, BoxGeom::Rect, 500.0, 300.0, 100.0, 100.0);
+        let anchor = pick(&p, &a, Pt::new(200.0 * 0.3, 3.0), 1.0);
+        let mut c = Connector::new(End::bound(a.clone()), End::bound(b));
+        c.start.set_anchor(anchor);
+        let end_of = |p: &Page| p.connector_path(&c).unwrap()[0];
+        assert!(end_of(&p).dist(Pt::new(60.0, 0.0)) < 1e-6);
+        p.objects.iter_mut().find(|o| o.id == a).unwrap().translate(Pt::new(50.0, 10.0));
+        assert!(end_of(&p).dist(Pt::new(110.0, 10.0)) < 1e-6, "moved: {:?}", end_of(&p));
+        p.objects.iter_mut().find(|o| o.id == a).unwrap().scale_about(Pt::new(50.0, 10.0), 2.0, 1.0);
+        let moved = end_of(&p);
+        assert!((moved.y - 10.0).abs() < 1e-6 && (moved.x - 50.0 - 2.0 * 60.0).abs() < 1e-6, "resized: {moved:?}");
+        let center = p.get(&a).unwrap().frame().unwrap().center();
+        p.objects.iter_mut().find(|o| o.id == a).unwrap().rotate_about(center, std::f64::consts::PI);
+        let turned = end_of(&p);
+        assert!((turned.y - (2.0 * center.y - 10.0)).abs() < 1e-6, "rotated: {turned:?}");
+    }
+
+    #[test]
+    fn fixing_an_end_removes_the_side_an_agent_had_set() {
+        let mut p = Page::new("t");
+        let a = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 200.0, 100.0);
+        let b = bx(&mut p, BoxGeom::Rect, 500.0, 0.0, 100.0, 100.0);
+        let mut c = Connector::new(End::bound(a), End::bound(b));
+        c.start.set_side(Some(AttachSide::Top));
+        assert_eq!(c.start.side(), Some(AttachSide::Top));
+        c.start.set_anchor(Anchor::Frac { fx: 0.2, fy: 0.0 });
+        assert_eq!(c.start.side(), None, "the side must not win over the chosen point");
+        // a free end has no anchor
+        let mut free = End::free(Pt::new(1.0, 2.0));
+        free.set_anchor(Anchor::Frac { fx: 0.2, fy: 0.0 });
+        assert_eq!(free, End::free(Pt::new(1.0, 2.0)));
     }
 }
