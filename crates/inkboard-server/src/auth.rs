@@ -11,6 +11,8 @@ use std::io::Read as _;
 use std::net::SocketAddr;
 use std::path::Path;
 
+/// The variable the password is read from when no file is named.
+pub const PASSWORD_ENV: &str = "INKBOARD_PASSWORD";
 pub const MIN_PASSWORD_CHARS: usize = 12;
 /// Longer than anyone types, and still within what the login form may send.
 pub const MAX_PASSWORD_BYTES: usize = 1024;

@@ -190,3 +190,54 @@ fn the_program_lists_restore_points_and_puts_one_back() {
     assert!(ok, "{said} {why}");
     assert_eq!(serial::load(&board).unwrap().name, "earlier");
 }
+
+#[test]
+fn the_program_refuses_a_home_page_it_cannot_protect_and_writes_nothing() {
+    let _turn = one_at_a_time();
+    let dir = with_boards("program-http", &["plan"]);
+    let files = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = files();
+    // outside the served folder
+    let secret = |name: &str, content: &str| {
+        let path = std::env::temp_dir().join(format!("inkboard-program-{}-{name}", std::process::id()));
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let good = secret("password", "correct horse battery\n");
+    let short = secret("short", "elevenchars\n");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_addr = taken.local_addr().unwrap().to_string();
+    let any = "127.0.0.1:0";
+
+    let without = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server"))
+        .arg("serve")
+        .arg(&dir.0)
+        .args(["--http", any, "--relay", "not-a-url"])
+        .env_remove("INKBOARD_PASSWORD")
+        .output()
+        .unwrap();
+    assert!(!without.status.success() && String::from_utf8_lossy(&without.stderr).contains("needs a password"));
+    assert!(refused!(dir.0, "--http", any, "--password-file", short).contains("12 characters"));
+    assert!(refused!(dir.0, "--http", "0.0.0.0:0", "--password-file", good).contains("--plain-http"));
+    assert!(refused!(dir.0, "--http", taken_addr, "--password-file", good).contains("cannot listen"));
+    assert!(refused!(dir.0, "--http", any, "--password-file", good, "--public-url", "http://boards.example").contains("https"));
+    // a refused start renews nothing either
+    assert!(refused!(dir.0, "--new-links", "plan", "--http", any, "--password-file", short).contains("12 characters"));
+    assert!(refused!(dir.board("plan"), "--http", any, "--password-file", good).contains("--http is for a folder"));
+    for alone in [["--password-file", "x"], ["--public-url", "https://x"], ["--allow-host", "x"], ["--max-import-mb", "3"]] {
+        assert!(refused!(dir.0, alone[0], alone[1]).contains("--http"), "{alone:?}");
+    }
+    assert!(refused!(dir.0, "--plain-http").contains("--http"));
+    assert_eq!(files(), before);
+
+    // accepted: it goes on to the network
+    let said = refused!(dir.0, "--http", any, "--password-file", good);
+    assert!(said.contains("not-a-url") && !said.contains("horse"), "{said}");
+    for file in [good, short] {
+        let _ = std::fs::remove_file(file);
+    }
+}

@@ -6,12 +6,14 @@ use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
 use inkboard_server::agent::{AgentLink, board_discovery, folder_discovery};
+use inkboard_server::auth::{PASSWORD_ENV, Password, Rules, listen_allowed};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
+use inkboard_server::http::{self, Settings, SystemClock, Timing};
 use inkboard_server::points;
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::transport::{Connection, Transport};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,6 +35,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant, reason = "one value, read once from the command line")]
 enum Command {
     /// Serves one board, or every board of a folder, until stopped (Ctrl+C, SIGTERM or closing the terminal). Whoever holds a link
     /// gets in, with its rights.
@@ -107,6 +110,26 @@ struct Serve {
     /// port on 127.0.0.1, which every account of the machine can reach: the token in that file is what protects it.
     #[arg(long)]
     agent: bool,
+    /// For a folder: a home page, behind a password, to list, create and import boards and renew their links [default address:
+    /// 127.0.0.1:8090].
+    #[arg(long, value_name = "ADDR:PORT", num_args = 0..=1, default_missing_value = "127.0.0.1:8090")]
+    http: Option<SocketAddr>,
+    /// File holding the password of the home page, 12 characters at least. Without it, the `INKBOARD_PASSWORD` variable is read.
+    #[arg(long, value_name = "FILE", requires = "http")]
+    password_file: Option<PathBuf>,
+    /// The https address browsers reach the home page at, through a proxy.
+    #[arg(long, value_name = "URL", requires = "http")]
+    public_url: Option<String>,
+    /// Lets the home page listen beyond this machine without https: the password, the session and the links can then be read on
+    /// the network.
+    #[arg(long, requires = "http")]
+    plain_http: bool,
+    /// Another name the home page answers to (a host name or address, with or without a port). May be repeated.
+    #[arg(long, value_name = "HOST", requires = "http")]
+    allow_host: Vec<String>,
+    /// Largest file the home page may import, in MB.
+    #[arg(long, value_name = "MB", requires = "http", default_value_t = 32, value_parser = clap::value_parser!(u16).range(1..=256))]
+    max_import_mb: u16,
 }
 
 impl Serve {
@@ -122,6 +145,37 @@ impl Serve {
             _ => bail!("name the board or the folder to serve"),
         }
     }
+}
+
+/// Everything about the home page that can be refused, checked before anything is written: the port is taken here.
+fn prepare_page(args: &Serve) -> Result<Option<(TcpListener, Settings)>> {
+    let Some(address) = args.http else { return Ok(None) };
+    listen_allowed(address, args.public_url.is_some(), args.plain_http)?;
+    let password = Password::read(args.password_file.as_deref(), std::env::var_os(PASSWORD_ENV))?;
+    let listener = TcpListener::bind(address).with_context(|| format!("cannot listen on {address}"))?;
+    let settings = Settings {
+        password,
+        rules: Rules::new(listener.local_addr()?, args.public_url.as_deref(), &args.allow_host)?,
+        max_import: usize::from(args.max_import_mb) << 20,
+        plain_warning: args.plain_http && args.public_url.is_none(),
+        timing: Timing::default(),
+        clock: Arc::new(SystemClock::default()),
+        log: Arc::new(say),
+    };
+    Ok(Some((listener, settings)))
+}
+
+/// Opens the home page, and says where it is.
+fn open_page(listener: TcpListener, settings: Settings) -> Result<(http::Page, http::Calls)> {
+    let address = listener.local_addr()?;
+    match settings.rules.public_origin() {
+        Some(public) => say(&format!("home page: {public}/ (listening on {address})")),
+        None => say(&format!("home page: http://{address}/")),
+    }
+    if settings.plain_warning {
+        say("WARNING: no https: whoever listens to the network can read the password of the home page, its sessions and the links");
+    }
+    http::start(listener, settings)
 }
 
 /// The listener as the session holds it: dropping it waits for the last messages to leave.
@@ -239,6 +293,9 @@ fn serve(args: &Serve) -> Result<()> {
 }
 
 fn serve_board(args: &Serve, path: &Path, new_links: &[String]) -> Result<()> {
+    if args.http.is_some() {
+        bail!("--http is for a folder; {} is not one", path.display());
+    }
     if args.all || args.max_boards.is_some() {
         bail!("--all and --max-boards are for a folder; {} is not one", path.display());
     }
@@ -335,6 +392,8 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         bail!("--create is for one board: put .inkboard files in the folder instead");
     }
     let revoke = revocation(args.all, new_links)?;
+    // first: a home page that cannot be protected starts nothing and writes nothing
+    let page = prepare_page(args)?;
     let mut folder = Folder::open(dir)?;
     if let Some(which) = &revoke {
         // a revocation holds even if this start fails afterwards
@@ -377,11 +436,18 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     {
         server.attach_agent(link);
     }
+    let page = page.map(|(listener, settings)| open_page(listener, settings)).transpose()?;
     while !stop.load(Ordering::SeqCst) {
         show(&mut server, args.show_links);
-        turn(|| server.step(now()));
+        turn(|| {
+            let mut log = page.as_ref().map_or_else(Vec::new, |(_, calls)| calls.serve(&mut server));
+            log.extend(server.step(now()));
+            log
+        });
         std::thread::sleep(TURN);
     }
+    // the port closes first: nothing more is asked while the boards are saved
+    drop(page);
 
     say("stopping");
     let (log, result) = server.shutdown(now());
