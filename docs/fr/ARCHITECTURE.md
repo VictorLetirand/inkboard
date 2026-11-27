@@ -73,7 +73,7 @@ pour le geste (`App::eraser_probe`, substituable dans les tests). C'est le seul 
 
 ## Partage en direct
 
-Le partage en direct est réparti sur quatre crates et l'application (détails : [SHARING.md](SHARING.md)).
+Le partage en direct est réparti sur plusieurs crates et l'application (détails : [SHARING.md](SHARING.md)).
 
 - `inkboard-session` : le protocole, indépendant du réseau et de l'interface ; il se compile en natif et pour `wasm32`. `proto` contient les messages versionnés, `codec` leur encodage,
   `crypto` le lien d'invitation et le chiffrement de bout en bout (ChaCha20-Poly1305, une clé pour le lien d'édition et une pour le lien en lecture seule, par-dessus le chiffrement propre au transport).
@@ -81,6 +81,7 @@ Le partage en direct est réparti sur quatre crates et l'application (détails :
 - `inkboard-net` : le transport, `inkboard_session::transport` au-dessus d'iroh (QUIC, chemin direct ou relais ; relais publics n0 par défaut, liste personnalisée, ou aucun), et son équivalent navigateur (côté invité seulement, via un relais).
 - `inkboard-crowd` : tests de charge avec des invités simulés, chacun étant le vrai `Client` avec une liaison dégradée (latence, perte, gel) ; le côté hôte est dans `inkboard-app` (`tests_crowd`).
 - `inkboard-host` : le gestionnaire d'hôte (accord, permissions, quotas, relais, annulation par auteur). Il n'a pas d'interface : son appelant possède l'`Editor`, accepte les arrivants, appelle `poll` avec une horloge et fournit les textes traduits (`HostConfig::text`).
+- `inkboard-server` : l'hôte mené par une simple boucle, sans personne devant : liens conservés d'un démarrage à l'autre, enregistrement, un tableau ([SERVER.md](SERVER.md)).
 - L'application fait avancer l'hôte à chaque image (`session_host.rs` réexporte la crate et ajoute ce qui lui est propre) ; le côté invité vit dans `inkboard-app` (`session_guest.rs`).
 
 ### Pourquoi egui ?

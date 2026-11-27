@@ -2766,6 +2766,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkboard-server"
+version = "0.2.0-rc.5"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "inkboard-core",
+ "inkboard-host",
+ "inkboard-net",
+ "inkboard-session",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "inkboard-session"
 version = "0.2.0-rc.5"
 dependencies = [

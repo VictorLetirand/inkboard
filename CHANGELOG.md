@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+### Added
+
+- **A board server without a screen:** `inkboard-server serve plan.inkboard` shares a board from a machine that has none, saves it as guests work, and keeps its links across restarts. Anyone who holds a link gets in with its rights. Built from the source or with Docker; see [docs/SERVER.md](docs/SERVER.md).
+
 ### Changed
 
 - **Live sharing protocol v7:** update every app that hosts or joins a session. From this version on, a neighbouring version joins read-only instead of being refused, with a message telling the guest to update Inkboard (or reload the page) to edit.

@@ -74,7 +74,7 @@ for the gesture (`App::eraser_probe`, substitutable in tests). It is the only cr
 
 ## Live sharing
 
-Live sharing is split across four crates and the application (details: [SHARING.md](SHARING.md)).
+Live sharing is split across several crates and the application (details: [SHARING.md](SHARING.md)).
 
 - `inkboard-session`: the protocol, independent of the network and of the interface; it builds natively and for `wasm32`. `proto` holds the versioned messages, `codec` their encoding,
   `crypto` the invitation link and the end-to-end encryption (ChaCha20-Poly1305, one key for the edit link and one for the read-only link, on top of the transport's own encryption).
@@ -82,6 +82,7 @@ Live sharing is split across four crates and the application (details: [SHARING.
 - `inkboard-net`: the transport, `inkboard_session::transport` over iroh (QUIC, direct path or relay; public n0 relays by default, a custom list, or none), and its browser counterpart (guest side only, through a relay).
 - `inkboard-crowd`: load tests with simulated guests, each one the real `Client` with a degraded link (latency, loss, freeze); the host side is in `inkboard-app` (`tests_crowd`).
 - `inkboard-host`: the host manager (consent, permissions, quotas, relaying, undo per author). It has no user interface: its caller owns the `Editor`, accepts newcomers and calls `poll` with a clock, and gives the translated texts (`HostConfig::text`).
+- `inkboard-server`: the host driven by a plain loop, with nobody in front of it: links kept across restarts, saving, one board ([SERVER.md](SERVER.md)).
 - The application drives the host from its frames (`session_host.rs` re-exports the crate and adds what is its own); the guest side lives in `inkboard-app` (`session_guest.rs`).
 
 ### Why egui?

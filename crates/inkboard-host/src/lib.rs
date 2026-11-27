@@ -23,7 +23,9 @@ use inkboard_core::history::{Author, AuthorHistories};
 use inkboard_core::model::{Asset, AssetId, Document, Id, Kind, Object, Page};
 use inkboard_session::assets::hash_hex;
 use inkboard_session::codec::{Codec, read_hello};
-use inkboard_session::crypto::{Entropy, FrameCipher, HostKeys, Link, OsEntropy, SecureChannel, SeededEntropy, SessionKey, verify_join_proof};
+/// The two keys of a session's links: part of what a caller may keep (see [`HostConfig::keys`]).
+pub use inkboard_session::crypto::HostKeys;
+use inkboard_session::crypto::{Entropy, FrameCipher, Link, OsEntropy, SecureChannel, SeededEntropy, SessionKey, verify_join_proof};
 use inkboard_session::limits::{Limits, Quota, RateLimiter, Violation, check_message, check_message_size, check_page_count};
 use inkboard_session::proto::{
     AgentEvent as WireAgent, AssetChunk, AssetInfo, ByeReason, Compat, DocMeta, Message, PROTO_VERSION, ParticipantId, ParticipantInfo, Presence, RefuseReason,
