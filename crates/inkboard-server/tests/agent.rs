@@ -237,7 +237,7 @@ fn what_is_not_served_in_the_folder_is_an_error_and_never_left_to_file_mode() {
         dir.path("second"),
         dir.path(".hidden"),
         dir.0.join("sub/deep.inkboard").display().to_string(),
-        dir.path("absent"),
+        dir.path("nothing-here"),
         dir.0.join("no/such.inkboard").display().to_string(),
     ];
     for path in inside {
@@ -249,7 +249,7 @@ fn what_is_not_served_in_the_folder_is_an_error_and_never_left_to_file_mode() {
     for (path, bytes) in untouched {
         assert_eq!(std::fs::read(&path).unwrap(), bytes, "{}", path.display());
     }
-    assert!(!dir.board("absent").exists());
+    assert!(!dir.board("nothing-here").exists());
 
     let outside = Dir::new("strict-outside", &["elsewhere"]);
     assert!(matches!(run.call("add_shape", &json!({"path": outside.path("elsewhere"), "geom": "rect"})), Reply::OtherFile));

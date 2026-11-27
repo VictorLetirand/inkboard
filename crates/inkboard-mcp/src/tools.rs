@@ -20,6 +20,7 @@ mod frame;
 mod icons;
 mod render;
 mod richtext;
+mod served;
 
 type Res<T> = Result<T, String>;
 
@@ -648,18 +649,33 @@ pub fn call(srv: &Server, name: &str, a: &Value) -> Res<String> {
         return Err(format!("unknown tool: {name}"));
     }
     let mut a = a.clone();
+    // before anything: no folder is made on the way to a refusal
+    for key in ["path", "output", "source"] {
+        if let Some(p) = os(&a, key) {
+            served::refuse_reserved(Path::new(p))?;
+        }
+    }
     // paths are resolved (and confined to the root) here, never in the application
     for key in ["path", "output"] {
         if let Some(p) = os(&a, key) {
             let abs = if key == "output" && (name == "export" || name == "render") { resolve_new(srv, p)? } else { resolve(srv, p)? };
+            // again where it leads under the root
+            served::refuse_reserved(&abs)?;
             a[key] = json!(abs.display().to_string());
         }
+    }
+    // written by whoever runs the tool, so looked at here
+    if matches!(name, "export" | "render")
+        && let Some(out) = os(&a, "output")
+    {
+        served::refuse_served(Path::new(out))?;
     }
     if name == "add_image"
         && let Some(src) = os(&a, "source").map(str::to_owned)
     {
         // the file is read here (confined to the root); only the data is passed to the application
         let abs = resolve(srv, &src)?;
+        served::refuse_reserved(&abs)?;
         let meta = std::fs::metadata(&abs).map_err(|e| format!("reading {}: {e}", abs.display()))?;
         if usize::try_from(meta.len()).map_or(true, |n| n > IMAGE_MAX_BYTES) {
             return Err(format!("image too large ({} MiB, maximum {})", meta.len() >> 20, IMAGE_MAX_BYTES >> 20));
@@ -676,28 +692,44 @@ pub fn call(srv: &Server, name: &str, a: &Value) -> Res<String> {
     }
     if name == "create_board" {
         let path = PathBuf::from(s(&a, "path")?);
-        if path.exists() && !edit::bool_arg(&a, "overwrite")?.unwrap_or(false) {
+        let overwrite = edit::bool_arg(&a, "overwrite")?.unwrap_or(false);
+        let doc = Document::new(os(&a, "name").unwrap_or("Board"));
+        let created = json!({"path": path.display().to_string(), "pages": 1}).to_string();
+        if served::create_beside_server(&path, overwrite, || inkboard_core::serial::to_json(&doc, false))? {
+            return Ok(created);
+        }
+        if path.exists() && !overwrite {
             return Err(format!(
                 "{} already exists: use the existing board (describe_board), or pass \"overwrite\": true to replace it with a fresh empty board",
                 path.display()
             ));
         }
-        let doc = Document::new(os(&a, "name").unwrap_or("Board"));
         save(&doc, &path)?;
-        return Ok(json!({"path": path.display().to_string(), "pages": 1}).to_string());
+        return Ok(created);
     }
     let Some(path) = os(&a, "path").map(PathBuf::from) else {
         return Err("missing \"path\" parameter: no board is open in the application (or it is closed); give the .inkboard file".into());
     };
+    let writes = !READ_ONLY.contains(&name) && !ext_is_read_only(name) && name != "save_board";
+    if writes {
+        served::refuse_served(&path)?;
+    }
     let mut ed = Editor::new(load(&path)?);
     let mut tracker = srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&path);
     let r = apply_tracked(&mut ed, name, &a, &mut tracker);
     if let Some(t) = tracker {
         srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone(), t);
     }
-    let r = r?;
-    if !READ_ONLY.contains(&name) && !ext_is_read_only(name) && name != "save_board" {
+    let mut r = r?;
+    if writes {
+        // again: a server may have taken it meanwhile
+        served::refuse_served(&path)?;
         save(&ed.doc, &path)?;
+    } else if served::is_served(&path)
+        && let Some(map) = r.as_object_mut()
+    {
+        // read from the file, since the server was not asked: still written by whoever holds a link
+        map.insert("untrusted_text".into(), json!(crate::live::UNTRUSTED_TEXT));
     }
     Ok(r.to_string())
 }

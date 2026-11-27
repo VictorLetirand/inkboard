@@ -47,7 +47,7 @@ const HOW_TO_END: &str =
     "To end them, stop the server and start it again with --new-links followed by the name of this board, or with --new-links --all for every board.";
 
 const NEEDS_PATH: &str = "missing \"path\": this server serves a folder, give the .inkboard file of the board";
-const NOT_SERVED: &str = "this path is in the served folder but is not served: refused names, boards over --max-boards, files of sub-folders and absent \
+const NOT_SERVED: &str = "this path is in the served folder but is not served: refused names, boards over --max-boards, files of sub-folders and missing \
     files are not (a board just created is served within 5 seconds)";
 pub(crate) const RELATIVE: &str = "\"path\" must be absolute (run inkboard-mcp with --root)";
 pub(crate) const GONE: &str = "this board's file was removed from the folder";
