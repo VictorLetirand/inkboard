@@ -11,12 +11,13 @@ use crate::Server;
 use crate::tools::{Snapshot, apply_tracked};
 use inkboard_core::{Editor, Id};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Longest request the serving side reads.
 const MAX_REQUEST_BYTES: u64 = 16 << 20;
@@ -42,10 +43,17 @@ pub fn discovery_path() -> PathBuf {
 }
 
 /// Port and token published by the application.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Info {
     pub port: u16,
     pub token: String,
+}
+
+/// Never shows the token.
+impl std::fmt::Debug for Info {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Info").field("port", &self.port).finish_non_exhaustive()
+    }
 }
 
 #[must_use]
@@ -139,6 +147,25 @@ pub struct Settings {
     pub still_running: &'static str,
     /// Nobody will take requests any more.
     pub closing: &'static str,
+    /// Protections against the other accounts of the machine, for a process nobody sits in front of.
+    pub guard: Option<Guard>,
+}
+
+/// What a guarded listener bounds. It also replaces the discovery file instead of writing into it, so that a link planted there
+/// is not followed.
+#[derive(Clone, Copy, Debug)]
+pub struct Guard {
+    /// Connections that may be sending their request at once; one more ends the oldest of them.
+    pub max_waiting: usize,
+    /// How long a connection has to send its whole request.
+    pub request_within: Duration,
+    /// Wrong tokens answered at once; each one after these waits for `penalty` first.
+    pub free_wrong_tokens: u64,
+    pub penalty: Duration,
+    /// Connections that may be waiting out a penalty; others with a wrong token are then closed without an answer.
+    pub max_penalized: usize,
+    /// How the penalty is waited out (tests count the calls instead of waiting).
+    pub pause: fn(Duration),
 }
 
 /// A local server (127.0.0.1, ephemeral port, secret token) published in a discovery file, removed when dropped.
@@ -147,6 +174,16 @@ pub struct Listener {
     token: String,
     file: PathBuf,
     port: u16,
+    counts: Arc<Counts>,
+}
+
+/// What the connections of a listener count between them.
+#[derive(Debug, Default)]
+struct Counts {
+    /// Requests refused for their token.
+    refused: AtomicU64,
+    /// Connections waiting out a penalty.
+    penalized: AtomicUsize,
 }
 
 /// Never shows the token.
@@ -168,16 +205,37 @@ impl Listener {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        write_private(&file, &json!({"port": port, "token": token, "pid": std::process::id()}).to_string())?;
+        let publish = if settings.guard.is_some() { replace_private } else { write_private };
+        publish(&file, &json!({"port": port, "token": token, "pid": std::process::id()}).to_string())?;
         let (tx, rx) = mpsc::channel();
         let (t, wake) = (token.clone(), Arc::new(wake));
+        let counts = Arc::new(Counts::default());
+        let shared = counts.clone();
         std::thread::spawn(move || {
+            // the connections still sending their request, oldest first: each drops its flag once it has
+            let mut waiting: VecDeque<Arc<AtomicBool>> = VecDeque::new();
             for stream in listener.incoming().flatten() {
-                let (tx, wake, t, settings) = (tx.clone(), wake.clone(), t.clone(), settings.clone());
-                std::thread::spawn(move || serve(&stream, &tx, wake.as_ref(), &t, &settings));
+                let evicted = Arc::new(AtomicBool::new(false));
+                if let Some(guard) = &settings.guard {
+                    waiting.retain(|flag| Arc::strong_count(flag) > 1);
+                    while waiting.len() >= guard.max_waiting.max(1) {
+                        if let Some(oldest) = waiting.pop_front() {
+                            oldest.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    waiting.push_back(evicted.clone());
+                }
+                let (tx, wake, t, settings, counts) = (tx.clone(), wake.clone(), t.clone(), settings.clone(), shared.clone());
+                std::thread::spawn(move || serve(&stream, evicted, &tx, wake.as_ref(), &t, &settings, &counts));
             }
         });
-        Ok(Self { rx, token, file, port })
+        Ok(Self { rx, token, file, port, counts })
+    }
+
+    /// Requests refused for their token since the start.
+    #[must_use]
+    pub fn refused(&self) -> u64 {
+        self.counts.refused.load(Ordering::SeqCst)
     }
 
     /// The next waiting request, without waiting for one.
@@ -210,6 +268,24 @@ fn write_private(file: &Path, content: &str) -> std::io::Result<()> {
     f.write_all(content.as_bytes())
 }
 
+/// [`write_private`] through a new file renamed over `file`: whatever was there, a link included, is replaced, not written into.
+fn replace_private(file: &Path, content: &str) -> std::io::Result<()> {
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&tmp)?;
+    f.write_all(content.as_bytes())?;
+    drop(f);
+    std::fs::rename(&tmp, file).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 /// Compares in a time that does not depend on where the two differ.
 fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -220,15 +296,68 @@ fn respond(mut s: &TcpStream, v: &Value) {
     let _ = s.flush();
 }
 
-fn serve(stream: &TcpStream, tx: &mpsc::Sender<Request>, wake: &(dyn Fn() + Send + Sync), token: &str, settings: &Settings) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let mut line = String::new();
-    // a request fits on one line
-    if BufReader::new(stream.take(MAX_REQUEST_BYTES)).read_line(&mut line).is_err() {
-        return;
+/// The request line, `None` when the connection is to be dropped without an answer. Unguarded, each read has 10 seconds; guarded,
+/// the whole line has `request_within`, and the connection gives up when another needs its place.
+fn read_request(mut stream: &TcpStream, guard: Option<&Guard>, evicted: &AtomicBool) -> Option<String> {
+    let Some(guard) = guard else {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut line = String::new();
+        // a request fits on one line
+        BufReader::new(stream.take(MAX_REQUEST_BYTES)).read_line(&mut line).ok()?;
+        return Some(line);
+    };
+    let started = Instant::now();
+    // short reads: the time and the eviction are looked at between them
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let max = usize::try_from(MAX_REQUEST_BYTES).unwrap_or(usize::MAX);
+    let (mut line, mut chunk) = (Vec::new(), vec![0u8; 16 << 10]);
+    while line.len() < max {
+        let room = chunk.len().min(max - line.len());
+        match stream.read(&mut chunk[..room]) {
+            Ok(0) => break,
+            Ok(n) => {
+                line.extend_from_slice(&chunk[..n]);
+                if chunk[..n].contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+            Err(_) => return None,
+        }
+        if evicted.load(Ordering::SeqCst) || started.elapsed() >= guard.request_within {
+            return None;
+        }
     }
+    String::from_utf8(line).ok()
+}
+
+fn serve(
+    stream: &TcpStream,
+    evicted: Arc<AtomicBool>,
+    tx: &mpsc::Sender<Request>,
+    wake: &(dyn Fn() + Send + Sync),
+    token: &str,
+    settings: &Settings,
+    counts: &Counts,
+) {
+    let line = read_request(stream, settings.guard.as_ref(), &evicted);
+    // the request is in: this connection no longer takes a waiting place
+    drop(evicted);
+    let Some(line) = line else { return };
     let Ok(req) = serde_json::from_str::<Value>(&line) else { return respond(stream, &json!({"ok": false, "error": "invalid request"})) };
     if !req.get("token").and_then(Value::as_str).is_some_and(|t| same_token(t, token)) {
+        let wrong = counts.refused.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(guard) = &settings.guard
+            && wrong > guard.free_wrong_tokens
+        {
+            if counts.penalized.fetch_add(1, Ordering::SeqCst) >= guard.max_penalized {
+                counts.penalized.fetch_sub(1, Ordering::SeqCst);
+                return;
+            }
+            (guard.pause)(guard.penalty);
+            counts.penalized.fetch_sub(1, Ordering::SeqCst);
+        }
         return respond(stream, &json!({"ok": false, "error": "token refused"}));
     }
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -338,7 +467,11 @@ pub fn touches_local_files(tool: &str, args: &Value) -> bool {
         "export" => true,
         "add_image" => args.get("source").is_some() || args.get("data_base64").is_some(),
         "batch" => args.get("operations").and_then(Value::as_array).is_some_and(|ops| {
-            ops.iter().any(|op| op.get("tool").and_then(Value::as_str).is_some_and(|name| touches_local_files(name, op.get("args").unwrap_or(&Value::Null))))
+            ops.iter().any(|op| {
+                // `batch` takes the names some clients show, `inkboard_<name>`, for `<name>`
+                let name = op.get("tool").and_then(Value::as_str).map(|n| n.strip_prefix("inkboard_").unwrap_or(n));
+                name.is_some_and(|n| touches_local_files(n, op.get("args").unwrap_or(&Value::Null)))
+            })
         }),
         _ => false,
     }

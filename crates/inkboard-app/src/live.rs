@@ -35,7 +35,7 @@ pub(crate) fn new_token() -> std::io::Result<String> {
 impl LiveServer {
     /// Opens the server and publishes `{port, token, pid}` in `file` (discovery file read by `inkboard-mcp`).
     pub fn start(ctx: eframe::egui::Context, file: PathBuf) -> std::io::Result<Self> {
-        let settings = Settings { answer_within: Duration::from_secs(30), not_run: BUSY, still_running: BUSY, closing: "application is closing" };
+        let settings = Settings { answer_within: Duration::from_secs(30), not_run: BUSY, still_running: BUSY, closing: "application is closing", guard: None };
         Listener::start(file, new_token()?, settings, move || ctx.request_repaint()).map(Self)
     }
 }
