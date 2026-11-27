@@ -6,10 +6,10 @@ Un objet (forme, note, texte, tableau, image...) peut **pointer vers une autre p
 
 ## Utiliser les liens
 
-- **Poser un lien :** clic droit sur l'objet, *Lier à une page…*, puis choisir l'une des **autres** pages du tableau (le lien actuel, s'il y en a un, est coché). C'est une étape d'annulation.
+- **Poser un lien :** clic droit sur l'objet, *Lier à une page…*, puis choisir l'une des **autres** pages du tableau (le lien actuel, s'il y en a un, est surligné). C'est une étape d'annulation.
 - **Le retirer :** clic droit sur l'objet, *Retirer le lien* (annulable aussi).
 - **Le suivre :** cliquer sur la petite pastille fléchée juste à l'extérieur du coin supérieur droit de l'objet (elle ne cache donc jamais l'objet ni sa poignée de redimensionnement). La pastille garde la même taille à tous les zooms et n'est pas affichée pour un objet qui ne fait que quelques pixels de large à l'écran : zoomez pour la voir. Cliquer dessus ne déplace ni ne sélectionne jamais l'objet. Une page jamais affichée est cadrée sur la fenêtre.
-- **Revenir :** *Retour*, dans la carte du titre (en haut à gauche), ramène à la page d'origine. Les liens s'enchaînent : *Retour* remonte d'un niveau à la fois, et ignore une page supprimée entre-temps.
+- **Revenir :** *Retour*, un petit bouton en haut à droite sous les autres cartes (sous la barre de recherche quand elle est ouverte), ramène à la page d'origine. Les liens s'enchaînent : *Retour* remonte d'un niveau à la fois, et ignore une page supprimée entre-temps.
 - Suivre un lien ne change que la page affichée : rien n'est ajouté à l'annulation, le tableau n'est pas modifié, et cela marche pour un invité en lecture seule. Le texte en cours de saisie est validé d'abord, et le suivi de la vue d'un autre participant s'arrête.
 
 ## Règles

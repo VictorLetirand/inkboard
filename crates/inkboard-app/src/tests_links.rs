@@ -368,38 +368,105 @@ fn the_back_stack_is_emptied_when_the_board_is_replaced() {
     std::fs::remove_file(&other).ok();
     assert!(b.t.app().links.back.is_empty(), "opening a file kept the stack");
 }
-#[test]
-fn the_title_card_with_the_back_button_fits_at_1024_and_420_wide() {
-    for size in [(1024.0, 700.0), (420.0, 700.0)] {
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(size.0, size.1)).build_eframe(|cc| {
-            let mut app = crate::app::App::build(cc, None, None, false);
-            app.system_image = || None;
-            app
-        });
-        h.step();
-        h.step();
-        let mut t = T { h };
-        t.app().last_autosave = crate::platform::Instant::now() + std::time::Duration::from_hours(24);
-        let current = t.app().ed.current.clone();
-        t.app().links.back.push(current);
-        for _ in 0..3 {
-            t.h.step();
-        }
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size.0, size.1));
-        let area = |t: &T, name: &str| t.h.ctx.memory(|m| m.area_rect(egui::Id::new(name))).unwrap_or_else(|| panic!("{name} not shown"));
-        let (title, tools) = (area(&t, "title"), area(&t, "tools"));
-        assert!(screen.expand(0.5).contains_rect(title), "{size:?}: the title card leaves the window: {title:?}");
-        let overlap = title.intersect(tools);
-        assert!(!(overlap.width() > 0.5 && overlap.height() > 0.5), "{size:?}: the title card {title:?} covers the tools {tools:?}");
-        assert!(set_text_marker(&mut t), "the Back button is shown");
+/// An application in a window of the given width (height 800) in the given language, with a long board name that is unsaved, and a page to go back to.
+fn sweep_app(width: f32, french: bool) -> T {
+    use crate::i18n::{Lang, set_for_thread};
+    set_for_thread(french.then_some(Lang::Fr));
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(width, 800.0)).build_eframe(|cc| {
+        let mut app = crate::app::App::build(cc, None, None, false);
+        app.system_image = || None;
+        app
+    });
+    h.step();
+    h.step();
+    let mut t = T { h };
+    t.app().last_autosave = crate::platform::Instant::now() + std::time::Duration::from_hours(24);
+    t.app().ed.set_name("A rather long name for a board that is not saved yet");
+    let current = t.app().ed.current.clone();
+    t.app().links.back.push(current);
+    for _ in 0..4 {
+        t.h.step();
     }
+    t
 }
 
-fn set_text_marker(t: &mut T) -> bool {
+fn card(t: &T, name: &str) -> Option<egui::Rect> {
+    t.h.ctx.memory(|m| m.area_rect(egui::Id::new(name)))
+}
+
+fn crosses(a: egui::Rect, b: egui::Rect) -> bool {
+    let i = a.intersect(b);
+    i.width() > 0.5 && i.height() > 0.5
+}
+
+#[test]
+fn the_back_button_is_visible_and_covers_nothing_at_every_width_in_both_languages() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut failures = Vec::new();
+    let mut width = 360.0;
+    while width <= 1920.0 {
+        for french in [false, true] {
+            for search_open in [false, true] {
+                let mut t = sweep_app(width, french);
+                if search_open {
+                    t.key_mod(Modifiers::COMMAND, egui::Key::F);
+                    for _ in 0..4 {
+                        t.h.step();
+                    }
+                }
+                let label = if french { "Retour" } else { "Back" };
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0));
+                let who = format!("{width} px, {}{}", if french { "fr" } else { "en" }, if search_open { ", search open" } else { "" });
+                let Some(back) = card(&t, "back") else {
+                    failures.push(format!("{who}: no Back card"));
+                    continue;
+                };
+                if !screen.expand(0.5).contains_rect(back) {
+                    failures.push(format!("{who}: Back leaves the window: {back:?}"));
+                }
+                for other in ["tools", "title", "find_bar"] {
+                    if let Some(rect) = card(&t, other)
+                        && (other != "find_bar" || search_open)
+                        && crosses(back, rect)
+                    {
+                        failures.push(format!("{who}: Back {back:?} crosses {other} {rect:?}"));
+                    }
+                }
+                // the button itself is on screen and can be pressed
+                match t.h.query_by_label(label) {
+                    Some(node) => {
+                        let b = node.accesskit_node().bounding_box().expect("box");
+                        let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                        if !screen.expand(0.5).contains_rect(rect) || !back.expand(0.5).contains_rect(rect) {
+                            failures.push(format!("{who}: the button {rect:?} is not inside its card {back:?}"));
+                        }
+                    }
+                    None => failures.push(format!("{who}: no button labelled {label}")),
+                }
+                crate::i18n::set_for_thread(None);
+            }
+        }
+        width += 20.0;
+    }
+    crate::i18n::set_for_thread(None);
+    assert!(failures.is_empty(), "{} problems, for example:\n{}", failures.len(), failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn clicking_the_back_button_goes_back() {
     use egui_kittest::kittest::Queryable;
-    t.h.query_by_label("Back").is_some()
+    let mut b = board();
+    b.t.app().follow_link(&b.source.clone());
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    assert_eq!(b.t.app().ed.current, b.detail);
+    b.t.h.get_by_label("Back").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    assert_eq!(b.t.app().ed.current, b.first, "the Back button did not go back");
 }
-
 #[test]
 fn setting_a_link_back_and_forth_keeps_the_file_round_trip() {
     let mut b = board();

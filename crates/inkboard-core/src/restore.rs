@@ -124,7 +124,7 @@ pub fn points(root: &Path, key: &str) -> std::io::Result<Vec<Point>> {
         }
         if let Some(point) = item.file_name().to_str().and_then(|name| point_at(&dir, name)) {
             // an empty file is a name reserved by a writer that is still at work (or was killed): not a point yet
-            if item.metadata()?.len() > 0 {
+            if item.metadata().is_ok_and(|m| m.len() > 0) {
                 found.push(point);
             }
         }

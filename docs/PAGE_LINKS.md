@@ -6,10 +6,10 @@ An object (shape, note, text, table, image...) can **point to another page**: a 
 
 ## Using links
 
-- **Set a link:** right-click the object, *Link to page…*, then pick one of the **other** pages of the board (the current link, if any, is ticked). It is one undo step.
+- **Set a link:** right-click the object, *Link to page…*, then pick one of the **other** pages of the board (the current link, if any, is highlighted). It is one undo step.
 - **Remove it:** right-click the object, *Remove link* (undoable too).
 - **Follow it:** click the small arrow badge just outside the top right corner of the object (so it never hides the object or its resize handle). The badge keeps the same size at any zoom and is not shown for an object that is only a few pixels wide on the screen: zoom in to see it. Clicking it never moves or selects the object. A page that was never shown is fitted to the window.
-- **Go back:** *Back*, in the title card (top left), returns to the page you came from. Links can be chained: *Back* goes up one level at a time, and skips a page that was deleted in the meantime.
+- **Go back:** *Back*, a small button at the top right under the other cards (under the search bar when it is open), returns to the page you came from. Links can be chained: *Back* goes up one level at a time, and skips a page that was deleted in the meantime.
 - Following a link only changes the page you look at: it adds nothing to undo, it does not modify the board, and it works for a read-only guest. It validates the text you were typing first, and stops following another participant's view.
 
 ## Rules

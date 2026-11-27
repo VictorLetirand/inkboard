@@ -38,10 +38,31 @@ pub fn show(app: &mut App, ctx: &Context) {
     title_card(app, ctx);
     tool_card(app, ctx, narrow);
     panel::show(app, ctx, narrow);
+    back_card(app, ctx);
     pages_card(app, ctx);
     zoom_card(app, ctx);
     help_card(app, ctx);
     crate::library::show(app, ctx);
+}
+
+/* ---------------------------------------------------------------- retour */
+
+/// "Back" after following a page link: its own card at the top right, under the title and tool cards (whatever the window width, the
+/// tool bar is centered and the title card grows with the name), and under the search bar when that is open.
+fn back_card(app: &mut App, ctx: &Context) {
+    if !app.can_go_back() {
+        return;
+    }
+    let bottom = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name))).map_or(0.0, |r| r.bottom());
+    let mut top = bottom("title").max(bottom("tools")).max(52.0) + 8.0;
+    if app.search.is_some() {
+        top = bottom("find_bar").max(top + 48.0) + 8.0;
+    }
+    theme::floating(ctx, "back", Align2::RIGHT_TOP, vec2(-12.0, top), 4, |ui| {
+        if ui.button(t("Back")).clicked() {
+            app.link_back();
+        }
+    });
 }
 
 /* ---------------------------------------------------------------- titre */
@@ -65,9 +86,6 @@ fn title_card(app: &mut App, ctx: &Context) {
                 ui.label(egui::RichText::new(text).size(11.0).color(p.tx));
             } else {
                 ui.label(egui::RichText::new(text).size(11.0).color(p.mute));
-            }
-            if app.can_go_back() && ui.button(t("Back")).clicked() {
-                app.link_back();
             }
             ui.add_space(6.0);
         });
