@@ -770,3 +770,107 @@ fn the_page_list_of_sixty_pages_scrolls_and_every_page_can_be_reached() {
     }
     assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, Some(last), "the last page of the list cannot be chosen");
 }
+
+/* ------------------------------------------------ a guest that announces protocol 7 */
+
+struct FakeNet(inkboard_session::sim::SimNet);
+
+impl crate::session_host::SessionNet for FakeNet {
+    fn start(&mut self) -> Result<(Box<dyn crate::session_host::HostTransport>, crate::session_host::HostAddress), String> {
+        Ok((Box::new(self.0.transport("host")), crate::session_host::HostAddress { host: "host".to_owned(), relays: Vec::new() }))
+    }
+}
+
+/// A guest of the shared session whose first message says it speaks protocol 7 (an older build).
+struct OldGuest {
+    client: inkboard_session::Client,
+    conn: Option<inkboard_session::sim::SimConn>,
+    chan: inkboard_session::crypto::SecureChannel,
+    transport: inkboard_session::sim::SimTransport,
+}
+
+impl OldGuest {
+    fn new(net: &inkboard_session::sim::SimNet, ticket: &inkboard_session::crypto::Ticket) -> Self {
+        use inkboard_session::crypto::{FrameCipher, SecureChannel, SeededEntropy, Side, join_proof};
+        let cfg = inkboard_session::ClientConfig::new("Old", ticket.role, join_proof(&ticket.key, "Old", ticket.role));
+        let chan =
+            SecureChannel::new(FrameCipher::new(&ticket.key, Side::Guest), Box::new(inkboard_session::JsonCodec), Box::new(SeededEntropy::new(7)), 1 << 22);
+        Self { client: inkboard_session::Client::new(cfg), conn: None, chan, transport: net.transport("guest-old") }
+    }
+
+    fn connect(&mut self) {
+        use inkboard_session::transport::Transport;
+        self.conn = Some(self.transport.connect("host").unwrap());
+        self.client.connect(0);
+    }
+
+    fn pump(&mut self) {
+        use inkboard_session::proto::Message;
+        use inkboard_session::transport::Connection;
+        if let Some(conn) = self.conn.as_mut() {
+            while let Some(frame) = conn.recv() {
+                if let Ok(msg) = self.chan.open(&frame) {
+                    let _ = self.client.handle(msg, 0);
+                }
+            }
+        }
+        self.client.tick(0);
+        for message in self.client.take_outbox() {
+            let message = match message {
+                Message::Hello(mut hello) => {
+                    hello.proto = 7;
+                    Message::Hello(hello)
+                }
+                other => other,
+            };
+            if let (Some(conn), Ok(frame)) = (self.conn.as_mut(), self.chan.seal(&message)) {
+                let _ = conn.send(&frame);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guest_announcing_protocol_7_gets_the_board_cannot_change_it_and_a_link_stays_linked() {
+    use inkboard_session::proto::Role;
+    use inkboard_session::sim::{NetConfig, SimNet};
+    let net = SimNet::new(11, NetConfig::ideal());
+    let mut b = board();
+    b.t.app().share.net = Some(Box::new(FakeNet(net.clone())));
+    crate::share_ui::start(b.t.app());
+    assert!(b.t.app().share.is_running(), "setup: the session did not start");
+    let ticket = {
+        let app = b.t.app();
+        let addr = app.share.addr.clone().unwrap();
+        inkboard_session::crypto::Link::parse(&app.share.host.as_ref().unwrap().link(Role::Edit, &addr).unwrap()).unwrap().ticket
+    };
+    let mut guest = OldGuest::new(&net, &ticket);
+    guest.connect();
+    let round = |t: &mut T, g: &mut OldGuest, n: usize| {
+        for _ in 0..n {
+            t.h.step();
+            g.pump();
+        }
+    };
+    round(&mut b.t, &mut guest, 4);
+    let request = b.t.app().share.host.as_ref().unwrap().pending().first().expect("the old guest knocks").request;
+    // the host says yes to an editor: the older protocol still only gets to look
+    b.t.app().share.host.as_mut().unwrap().accept(request, Role::Edit);
+    round(&mut b.t, &mut guest, 8);
+    assert!(guest.client.is_live(), "the guest of protocol 7 was not admitted");
+    assert_eq!(guest.client.role(), Role::View, "a guest of protocol 7 must be read-only");
+    // it received the board, with the linked object
+    assert_eq!(guest.client.doc().pages.len(), b.t.app().ed.doc.pages.len(), "the guest did not receive the pages");
+    assert!(guest.client.doc().pages[0].get(&b.source).is_some(), "the guest did not receive the linked object");
+
+    // it tries to change the board (here: to put the linked object back without its link): the host refuses and keeps the link
+    let host_before = b.t.app().ed.doc.clone();
+    let mut copy = guest.client.doc().pages[0].get(&b.source).unwrap().clone();
+    copy.link = None;
+    let first = b.first.clone();
+    let sent = guest.client.edit(vec![inkboard_session::WireOp::Put { page: first, object: Box::new(copy) }], 0);
+    round(&mut b.t, &mut guest, 8);
+    let kept = b.t.app().ed.doc.pages[0].get(&b.source).expect("the object is still on the host").link.clone();
+    assert_eq!(kept, Some(b.detail.clone()), "the guest of protocol 7 removed the link on the host (edit accepted: {sent:?})");
+    assert_eq!(b.t.app().ed.doc.pages, host_before.pages, "the host's board changed");
+}
