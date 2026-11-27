@@ -6,6 +6,7 @@ use crate::tests::T;
 use eframe::egui::{self, Modifiers, vec2};
 use inkboard_core::text::RichText;
 use inkboard_core::*;
+use inkboard_core::{Connector, End, Style};
 
 struct Board {
     t: T,
@@ -616,4 +617,156 @@ fn other_formats_do_not_carry_the_link() {
         assert!(a.len() > 20, "{name}: setup, the export is empty");
         assert_eq!(a, b, "{name} exports the link");
     }
+}
+
+fn canvas(t: &mut T) -> egui::Rect {
+    t.app().canvas_rect
+}
+
+#[test]
+fn alt_click_ignores_the_badge_and_selects_what_is_under_it() {
+    let mut b = board();
+    let source = b.source.clone();
+    // another object lies under the badge (the badge is drawn over it)
+    let under = b.t.add_rect(322.0, 120.0, 40.0, 40.0);
+    b.t.app().sel.clear();
+    b.t.h.step();
+    let at = badge(&mut b.t, &source).center();
+    b.t.h.input_mut().modifiers = Modifiers::ALT;
+    b.t.mv(at);
+    b.t.button(at, true, Modifiers::ALT);
+    b.t.button(at, false, Modifiers::ALT);
+    b.t.h.input_mut().modifiers = Modifiers::NONE;
+    b.t.h.step();
+    assert_eq!(b.t.app().ed.current, b.first, "Alt+click followed the link");
+    // Alt on an object is the application's own gesture (it works on a copy of the object): what matters is that it acted on the object under
+    // the badge, at the same place, and not on the badge
+    let selected = b.t.app().sel.clone();
+    assert_eq!(selected.len(), 1, "nothing was selected under the badge");
+    let (picked, expected) = (b.t.frame(&selected[0]), b.t.frame(&under));
+    assert_eq!(
+        (picked.x, picked.y, picked.w, picked.h),
+        (expected.x, expected.y, expected.w, expected.h),
+        "Alt+click did not act on the object under the badge"
+    );
+    // without Alt the same click follows the link
+    b.t.app().sel.clear();
+    click_badge(&mut b.t, &source);
+    assert_eq!(b.t.app().ed.current, b.detail);
+}
+
+#[test]
+fn a_badge_near_the_top_or_right_edge_folds_into_the_view_without_covering_its_object() {
+    let mut b = board();
+    let source = b.source.clone();
+    for (label, near_top, near_right) in [("top", true, false), ("right", false, true), ("corner", true, true)] {
+        let canvas = canvas(&mut b.t);
+        // the object (world 200..320 x 150..220) is 10 px from the chosen edge(s) of the canvas
+        // (the top edge is hidden behind the tool bar up to x = 1060: the object then sits to the right of it)
+        let x = if near_right {
+            f64::from(canvas.width()) - 10.0 - 320.0
+        } else if near_top {
+            780.0
+        } else {
+            300.0
+        };
+        let y = if near_top { 10.0 - 150.0 } else { 300.0 };
+        b.t.app().set_view(View { x, y, zoom: 1.0 });
+        b.t.h.step();
+        let rect = badge(&mut b.t, &source);
+        let object = object_rect(&mut b.t, &source);
+        assert!(canvas.contains_rect(rect), "{label}: the badge leaves the view: {rect:?} in {canvas:?}");
+        assert!(!rect.intersects(object), "{label}: the badge covers its object: {rect:?} over {object:?}");
+        let at = rect.center();
+        b.t.mv(at);
+        b.t.button(at, true, Modifiers::NONE);
+        b.t.button(at, false, Modifiers::NONE);
+        b.t.h.step();
+        assert_eq!(b.t.app().ed.current, b.detail, "{label}: the folded badge does not work");
+        b.t.app().ed.current = b.first.clone();
+        b.t.app().links.back.clear();
+        b.t.h.step();
+    }
+}
+
+#[test]
+fn the_badge_of_a_linked_connector_follows_the_connector_bounds() {
+    let mut b = board();
+    let (a, c) = (b.t.add_rect(600.0, 300.0, 60.0, 40.0), b.t.add_rect(900.0, 500.0, 60.0, 40.0));
+    let connector = Object::new(Kind::Connector(Connector::new(End::bound(a), End::bound(c))), Style::default());
+    let id = b.t.app().ed.insert(connector);
+    assert!(b.t.app().ed.set_link(&id, Some(b.detail.clone())));
+    b.t.h.step();
+    b.t.h.step();
+    let rect = badge(&mut b.t, &id);
+    let cam = cam(&mut b.t);
+    let page = b.t.app().ed.page().clone();
+    let bounds = page.bounds(page.get(&id).unwrap());
+    let object = cam.rect_s(bounds);
+    assert!((rect.left() - (object.right() + 3.0)).abs() < 0.5 && (rect.bottom() - (object.top() - 3.0)).abs() < 0.5, "{rect:?} vs {object:?}");
+}
+
+#[test]
+fn the_back_stack_is_emptied_by_a_new_board() {
+    // "New board" deletes the safety copy of the data folder: it only runs in a child process whose data folder is a throw-away one
+    crate::tests_ui::isolated_in("tests_links", "the_back_stack_is_emptied_by_a_new_board", |_| {
+        let mut b = board();
+        b.t.app().follow_link(&b.source.clone());
+        assert!(b.t.app().can_go_back(), "setup");
+        b.t.app().new_document();
+        assert!(b.t.app().links.back.is_empty(), "the new board kept the pages of the old one to go back to");
+        assert!(!b.t.app().can_go_back());
+    });
+}
+
+#[test]
+fn the_back_stack_is_emptied_by_opening_a_restore_point() {
+    let dir = std::env::temp_dir().join(format!("inkboard-links-restore-{}", Id::new()));
+    let mut b = board();
+    b.t.app().restore.dir = Some(dir.clone());
+    b.t.app().create_restore_point();
+    let point = inkboard_core::restore::points(&dir, &inkboard_core::restore::board_key(None)).unwrap().remove(0);
+    b.t.app().follow_link(&b.source.clone());
+    assert!(b.t.app().can_go_back(), "setup");
+    b.t.app().open_restore_point(&point);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(b.t.app().links.back.is_empty(), "opening a restore point kept the pages to go back to");
+}
+
+#[test]
+fn the_page_list_of_sixty_pages_scrolls_and_every_page_can_be_reached() {
+    use egui_kittest::kittest::Queryable;
+    let mut b = board();
+    let mut last = b.detail.clone();
+    for i in 0..60 {
+        last = b.t.app().ed.add_page(&format!("Chapter {i}"));
+    }
+    b.t.app().ed.current = b.first.clone();
+    let plain = b.t.objects()[1].id.clone();
+    b.t.h.step();
+    let at = b.t.at(560.0, 185.0);
+    right_click(&mut b.t, at);
+    b.t.h.get_by_label_contains("Link to page").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    let screen_height = b.t.app().canvas_size.1 + 100.0;
+    let first = b.t.h.get_by_label("Chapter 0");
+    let top = {
+        use egui_kittest::kittest::NodeT;
+        first.accesskit_node().bounding_box().expect("box").y0 as f32
+    };
+    assert!(top >= 0.0 && top < screen_height, "the first entry is not on screen");
+    // the wheel over the list moves it: the last page becomes reachable
+    let over = clickable(&b.t).into_iter().find(|r| (r.height() - 30.0).abs() < 1.0).expect("a list entry").center();
+    b.t.mv(over);
+    for _ in 0..40 {
+        b.t.h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -10.0), modifiers: Modifiers::NONE });
+        b.t.h.step();
+    }
+    b.t.h.get_by_label("Chapter 59").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, Some(last), "the last page of the list cannot be chosen");
 }

@@ -760,7 +760,7 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
         let w = cam.w(sp);
         // a press on the badge of a linked object opens its page: it starts no move, no selection and no drawing
         let now = ctx.input(|i| i.time);
-        let eligible = pressed && inside && !middle && !app.space_down && app.drag.is_none() && matches!(app.tool, Tool::Select | Tool::Hand);
+        let eligible = pressed && inside && !middle && !alt && !app.space_down && app.drag.is_none() && matches!(app.tool, Tool::Select | Tool::Hand);
         let badge_press = if eligible { crate::links_ui::press(app, cam, sp, now) } else { None };
         let on_badge = badge_press.is_some();
         if let Some(press) = badge_press {

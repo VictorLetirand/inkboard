@@ -41,26 +41,43 @@ pub struct Badge {
     pub inactive: bool,
 }
 
+/// Where the badge of an object goes: just outside its top right corner, or, when that is not inside the view (the object is near the top
+/// or the right edge), the first place around it that is, so that it never covers the object.
+fn badge_place(object: egui::Rect, view: egui::Rect) -> egui::Rect {
+    let at = |x: f32, y: f32| egui::Rect::from_min_size(egui::pos2(x, y), vec2(BADGE, BADGE));
+    let candidates = [
+        at(object.right() + GAP, object.top() - GAP - BADGE),
+        at(object.right() - BADGE, object.top() - GAP - BADGE),
+        at(object.right() + GAP, object.top()),
+        at(object.right() - BADGE, object.bottom() + GAP),
+        at(object.left() - GAP - BADGE, object.top() - GAP - BADGE),
+        at(object.left() - GAP - BADGE, object.top()),
+    ];
+    candidates.into_iter().find(|c| view.contains_rect(*c) && !c.intersects(object)).unwrap_or_else(|| at(object.right() + GAP, object.top() - GAP - BADGE))
+}
+
 /// The badges to show: none in a presentation or a screenshot, none for objects on hidden layers, objects too small on the screen, or
-/// objects out of the view (their badge is not even computed).
+/// objects out of the view (their badge is not even computed). The bounds of a linked connector use the identifier index of the frame.
 pub fn badge_rects(app: &App, cam: &Cam) -> Vec<Badge> {
     if app.presenting || app.screenshot.is_some() {
         return Vec::new();
     }
     let page = app.ed.page();
-    let view = app.canvas_rect.expand(BADGE + GAP);
+    let view = app.canvas_rect;
     let pages: std::collections::HashSet<&Id> = app.ed.doc.pages.iter().map(|p| &p.id).collect();
+    let ids = &app.caches.ids;
+    let lookup = |id: &Id| ids.get(id).and_then(|i| page.objects.get(*i)).filter(|o| o.id == *id).or_else(|| page.get(id));
     page.objects
         .iter()
         .filter(|o| o.link.is_some() && page.is_visible(o))
         .filter_map(|o| {
             let target = o.link.as_ref()?;
-            let object = cam.rect_s(page.bounds(o));
+            let object = cam.rect_s(page.bounds_with(o, &lookup));
             if object.width().max(object.height()) < MIN_OBJECT_SIDE {
                 return None;
             }
-            let rect = egui::Rect::from_min_size(egui::pos2(object.right() + GAP, object.top() - GAP - BADGE), vec2(BADGE, BADGE));
-            if !view.intersects(rect) {
+            let rect = badge_place(object, view);
+            if !view.expand(BADGE + GAP).intersects(rect) {
                 return None;
             }
             let broken = !pages.contains(target);
