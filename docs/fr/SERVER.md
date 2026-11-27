@@ -230,7 +230,7 @@ La page parle HTTP en clair. Elle n'écoute que sur la machine, sauf si vous dit
 
 - **Un proxy inverse en HTTPS** (recommandé) : `--public-url https://boards.example`. Le cookie est alors `Secure`, et les actions ne
   sont acceptées que depuis cette adresse. Le proxy doit transmettre l'en-tête `Host` tel quel (nginx :
-  `proxy_set_header Host $host;`), servir la page à la racine de son nom (pas de sous-chemin), et c'est là que se met HSTS.
+  `proxy_set_header Host $host;` et `proxy_http_version 1.1;`), servir la page à la racine de son nom (pas de sous-chemin), et c'est là que se met HSTS.
 - **HTTP en clair sur un réseau auquel vous acceptez de l'exposer :** `--plain-http`, par exemple
   `--http 192.168.1.5:8090 --plain-http`. **Qui écoute ce réseau lit le mot de passe, la session et les liens.** Le serveur le dit au
   démarrage et sur chaque page.

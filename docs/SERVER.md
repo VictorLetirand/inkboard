@@ -217,7 +217,7 @@ password file is inside it.
 The page speaks plain HTTP. It listens on this machine only unless you say how it is protected:
 
 - **A reverse proxy with HTTPS** (recommended): `--public-url https://boards.example`. The cookie is then `Secure`, and actions are
-  only accepted from that address. The proxy must pass the `Host` header on unchanged (nginx: `proxy_set_header Host $host;`), serve
+  only accepted from that address. The proxy must pass the `Host` header on unchanged (nginx: `proxy_set_header Host $host;` and `proxy_http_version 1.1;`), serve
   the page at the root of its name (no sub-path), and is the place for HSTS.
 - **Plain HTTP on a network you accept to expose it to:** `--plain-http`, for example
   `--http 192.168.1.5:8090 --plain-http`. **Whoever listens to that network reads the password, the session and the links.** The server
