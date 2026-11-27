@@ -445,6 +445,7 @@ impl App {
     pub fn new_document(&mut self) {
         self.ed.reset(Document::default());
         self.restore.reset_tracking();
+        self.links.clear();
         self.path = None;
         self.sel.clear();
         self.textures.clear();
@@ -480,6 +481,7 @@ impl App {
                 }
                 self.ed.reset(doc);
                 self.restore.reset_tracking();
+                self.links.clear();
                 self.sel.clear();
                 self.textures.clear();
                 self.fit_pending = true;
@@ -713,6 +715,7 @@ impl App {
             doc.pages[0].objects = objs;
             self.ed.reset(doc);
             self.restore.reset_tracking();
+            self.links.clear();
             self.path = None;
             self.sel.clear();
             self.fit_pending = true;

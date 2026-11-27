@@ -258,31 +258,116 @@ fn copies_and_duplicates_keep_the_link() {
     assert_eq!(crate::links_ui::badge_rects(b.t.app(), &cam).len(), 2);
 }
 
+fn object_rect(t: &mut T, id: &Id) -> egui::Rect {
+    let cam = cam(t);
+    let bounds = t.app().ed.page().bounds_of(std::slice::from_ref(id)).expect("bounds");
+    cam.rect_s(bounds)
+}
+
 #[test]
-fn the_badge_stays_on_screen_on_a_small_object_and_at_low_zoom() {
+fn the_badge_sits_outside_its_object_keeps_its_size_and_hides_when_the_object_is_tiny() {
     let mut b = board();
     let source = b.source.clone();
-    for zoom in [1.0, 0.25, 0.05, 4.0] {
+    for zoom in [1.0, 0.25, 2.0] {
         let view = b.t.app().ed.page().view;
         b.t.app().set_view(View { zoom, ..view });
         b.t.h.step();
         let rect = badge(&mut b.t, &source);
         assert!((rect.width() - crate::links_ui::BADGE).abs() < 0.01, "the badge changes size with the zoom: {rect:?}");
+        let object = object_rect(&mut b.t, &source);
+        assert!(!rect.intersects(object), "the badge covers its object at zoom {zoom}: {rect:?} over {object:?}");
+        assert!(rect.left() >= object.right() && rect.bottom() <= object.top(), "the badge is not at the top right, outside: {rect:?} vs {object:?}");
     }
-    // a tiny object: the badge is centered on its corner and does not hide it
-    let tiny = b.t.add_rect(900.0, 400.0, 6.0, 6.0);
-    assert!(b.t.app().ed.set_link(&tiny, Some(b.detail.clone())));
-    b.t.app().set_view(View { x: 300.0, y: 150.0, zoom: 1.0 });
+    // so small on the screen that the object would be all there is to see: no badge until the zoom makes it larger
+    let view = b.t.app().ed.page().view;
+    b.t.app().set_view(View { zoom: 0.05, ..view });
     b.t.h.step();
-    let rect = badge(&mut b.t, &tiny);
-    let object = {
-        let cam = cam(&mut b.t);
-        let bounds = b.t.app().ed.page().bounds_of(std::slice::from_ref(&tiny)).expect("bounds");
-        cam.rect_s(bounds)
-    };
-    assert!(rect.center().x >= object.right() - 0.01 && rect.center().y <= object.top() + 0.01, "{rect:?} vs {object:?}");
+    let cam = cam(&mut b.t);
+    assert!(crate::links_ui::badge_rects(b.t.app(), &cam).is_empty(), "a badge on an object of a few pixels");
 }
 
+#[test]
+fn a_small_linked_object_can_still_be_selected_and_moved() {
+    let mut b = board();
+    let tiny = b.t.add_rect(900.0, 400.0, 8.0, 8.0);
+    assert!(b.t.app().ed.set_link(&tiny, Some(b.detail.clone())));
+    b.t.app().sel.clear();
+    b.t.h.step();
+    b.t.click((904.0, 404.0));
+    assert_eq!(b.t.app().ed.current, b.first, "the click on the object followed its link");
+    assert_eq!(b.t.app().sel, vec![tiny.clone()], "the object cannot be selected");
+    b.t.app().sel.clear();
+    b.t.drag((904.0, 404.0), (954.0, 404.0));
+    assert_eq!(b.t.app().ed.current, b.first);
+    assert!((b.t.frame(&tiny).x - 950.0).abs() < 1.0, "the object cannot be moved: {:?}", b.t.frame(&tiny));
+}
+
+#[test]
+fn a_press_on_a_resize_handle_is_not_a_press_on_the_badge() {
+    let mut b = board();
+    let source = b.source.clone();
+    b.t.app().sel = vec![source.clone()];
+    b.t.h.step();
+    let before = b.t.frame(&source);
+    // the north-east handle is at the corner: dragging it resizes the object
+    b.t.drag((320.0, 150.0), (360.0, 130.0));
+    assert_eq!(b.t.app().ed.current, b.first, "dragging the handle opened the page");
+    let after = b.t.frame(&source);
+    assert!(after.w > before.w + 20.0, "the handle did not resize the object: {before:?} -> {after:?}");
+}
+
+#[test]
+fn badges_out_of_the_view_are_not_built() {
+    let mut b = board();
+    let mut far = Vec::new();
+    for i in 0..200 {
+        let id = b.t.add_rect(5_000.0 + f64::from(i) * 300.0, 6_000.0, 40.0, 40.0);
+        far.push(id.clone());
+        assert!(b.t.app().ed.set_link(&id, Some(b.detail.clone())));
+    }
+    b.t.h.step();
+    let cam = cam(&mut b.t);
+    let badges = crate::links_ui::badge_rects(b.t.app(), &cam);
+    assert_eq!(badges.len(), 1, "badges of objects far outside the view were built");
+    assert_eq!(badges[0].object, b.source);
+}
+
+#[test]
+fn a_link_to_the_page_it_is_on_gives_an_inactive_badge() {
+    let mut b = board();
+    let plain = b.t.objects()[1].id.clone();
+    // pasting an object on its own target page gives this (the editor itself refuses to set it)
+    let first = b.first.clone();
+    b.t.app().ed.update(&plain, |o| o.link = Some(first));
+    b.t.h.step();
+    let cam = cam(&mut b.t);
+    let badge = crate::links_ui::badge_rects(b.t.app(), &cam).into_iter().find(|x| x.object == plain).expect("badge");
+    assert!(badge.inactive && !badge.broken, "{badge:?}");
+    assert!(b.t.app().link_tooltip(&plain).contains("page it is on"), "{}", b.t.app().link_tooltip(&plain));
+    let stack = b.t.app().links.back.len();
+    click_badge(&mut b.t, &plain);
+    assert_eq!((b.t.app().ed.current.clone(), b.t.app().links.back.len()), (b.first.clone(), stack), "an inactive badge was followed");
+    assert!(b.t.app().sel.is_empty(), "an inactive badge selected something");
+}
+
+#[test]
+fn the_back_stack_is_emptied_when_the_board_is_replaced() {
+    let mut b = board();
+    b.t.app().follow_link(&b.source.clone());
+    assert!(b.t.app().can_go_back());
+    b.t.app().import_mermaid("flowchart TD\n  A --> B", true).unwrap();
+    b.t.h.step();
+    assert!(b.t.app().links.back.is_empty(), "the stack still holds pages of the board that was replaced");
+    assert!(!b.t.app().can_go_back());
+
+    let mut b = board();
+    let other = std::env::temp_dir().join(format!("inkboard-links-{}.inkboard", Id::new()));
+    inkboard_core::serial::save(&Document::new("other"), &other).unwrap();
+    b.t.app().follow_link(&b.source.clone());
+    b.t.app().open_path(&other);
+    std::fs::remove_file(&other).ok();
+    assert!(b.t.app().links.back.is_empty(), "opening a file kept the stack");
+}
 #[test]
 fn the_title_card_with_the_back_button_fits_at_1024_and_420_wide() {
     for size in [(1024.0, 700.0), (420.0, 700.0)] {
@@ -370,22 +455,14 @@ fn the_context_menu_links_to_another_page_and_removes_the_link() {
     let at = b.t.at(560.0, 185.0);
     right_click(&mut b.t, at);
     assert_eq!(b.t.app().sel, vec![plain.clone()], "the right click selected the object");
-    // the sub-menu button is a real button; its entries (one per other page) appear to its right
-    let button = b.t.h.get_by_label_contains("Link to page");
-    let button_rect = {
-        use egui_kittest::kittest::NodeT;
-        let r = button.accesskit_node().bounding_box().expect("box");
-        egui::Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32))
-    };
-    button.click();
+    b.t.h.get_by_label_contains("Link to page").click();
     for _ in 0..3 {
         b.t.h.step();
     }
-    let entry = clickable(&b.t)
-        .into_iter()
-        .find(|r| r.left() >= button_rect.right() - 2.0 && (r.height() - 32.0).abs() < 1.0 && (r.top() - button_rect.top()).abs() < 40.0)
-        .expect("an entry for the page Detail");
-    click_at(&mut b.t, entry.center());
+    b.t.h.get_by_label("Detail").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
     assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, Some(b.detail.clone()), "the menu did not set the link");
 
     right_click(&mut b.t, at);
@@ -404,4 +481,72 @@ fn the_context_menu_links_to_another_page_and_removes_the_link() {
     assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, None, "the menu did not remove the link");
     assert!(b.t.app().ed.undo(), "removing the link is undoable");
     assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, Some(b.detail));
+}
+
+#[test]
+fn the_link_menu_targets_the_object_under_the_click_inside_a_group() {
+    use egui_kittest::kittest::Queryable;
+    let mut b = board();
+    let plain = b.t.objects()[1].id.clone();
+    let source = b.source.clone();
+    b.t.app().ed.group(&[source.clone(), plain.clone()]);
+    b.t.h.step();
+    let at = b.t.at(560.0, 185.0);
+    right_click(&mut b.t, at);
+    assert_eq!(b.t.app().sel.len(), 2, "setup: the whole group is selected");
+    b.t.h.get_by_label_contains("Link to page").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    b.t.h.get_by_label("Detail").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    assert_eq!(b.t.app().ed.page().get(&plain).unwrap().link, Some(b.detail.clone()), "the object under the click was not linked");
+    assert_eq!(b.t.app().ed.page().get(&source).unwrap().link, Some(b.detail.clone()), "the other member lost its link");
+}
+
+#[test]
+fn page_names_in_the_link_menu_are_not_translated() {
+    use crate::i18n::{Lang, set_for_thread};
+    use egui_kittest::kittest::Queryable;
+    set_for_thread(Some(Lang::Fr));
+    let mut b = board();
+    let detail = b.detail.clone();
+    // a page named like one of the application's own texts
+    b.t.app().ed.doc.pages.iter_mut().find(|p| p.id == detail).expect("page").name = "Undo".to_owned();
+    let at = b.t.at(560.0, 185.0);
+    right_click(&mut b.t, at);
+    b.t.h.get_by_label_contains("Lier").click();
+    for _ in 0..3 {
+        b.t.h.step();
+    }
+    let found = b.t.h.query_by_label("Undo").is_some();
+    set_for_thread(None);
+    assert!(found, "the page name was translated or is not in the menu");
+}
+
+#[test]
+fn other_formats_do_not_carry_the_link() {
+    // what docs/PAGE_LINKS.md says: draw.io, Excalidraw and JSON Canvas exports lose the links (they are the same with and without them)
+    let mut b = board();
+    let linked = b.t.app().ed.doc.clone();
+    let mut plain = linked.clone();
+    for o in &mut plain.pages[0].objects {
+        o.link = None;
+    }
+    assert_ne!(linked, plain, "setup: the board has a link");
+    let m = inkboard_core::ApproxMeasurer;
+    let export = |doc: &Document| {
+        [
+            inkboard_formats::drawio::export(doc, &m),
+            inkboard_formats::excalidraw::export(doc, &doc.pages[0], &m),
+            inkboard_formats::jsoncanvas::export(&doc.pages[0]).0,
+        ]
+    };
+    let (with_link, without_link) = (export(&linked), export(&plain));
+    for (name, (a, b)) in ["draw.io", "Excalidraw", "JSON Canvas"].iter().zip(with_link.iter().zip(&without_link)) {
+        assert!(a.len() > 20, "{name}: setup, the export is empty");
+        assert_eq!(a, b, "{name} exports the link");
+    }
 }

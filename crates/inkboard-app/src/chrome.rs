@@ -744,16 +744,23 @@ fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
     ui.add_enabled_ui(editable, |ui| {
         egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
             theme::menu_style(ui);
-            ui.set_width(200.0);
+            ui.set_width(220.0);
             if others.is_empty() {
                 ui.label(egui::RichText::new(t("No other page")).size(13.0));
             }
-            for (page, name) in others {
-                if theme::menu_item(ui, Some("arrow"), &name, "", current.as_ref() == Some(&page), true) {
-                    app.link_object(id, Some(page));
-                    ui.close();
+            // many pages scroll; the names are the user's own text, never looked up in the translations
+            let max_height = ui.ctx().content_rect().height() * 0.5;
+            egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                for (page, name) in others {
+                    let entry = egui::Button::new(egui::RichText::new(name).size(13.0))
+                        .selected(current.as_ref() == Some(&page))
+                        .min_size(vec2(ui.available_width(), 30.0));
+                    if ui.add(entry).clicked() {
+                        app.link_object(id, Some(page));
+                        ui.close();
+                    }
                 }
-            }
+            });
         });
     });
     if current.is_some() && mi_if(ui, "trash", "Remove link", "", editable) {
@@ -805,8 +812,11 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
         }
     }
     table_menu(app, ui, &sel);
-    if let [id] = sel.as_slice() {
-        link_items(app, ui, id);
+    // the object under the right click (a member of a group is selected with the others), or the single selected object
+    let tolerance = 6.0 / app.ed.page().view.zoom;
+    let under = app.pick_at(app.ctx_pos, tolerance).map(|i| app.ed.page().objects[i].id.clone()).filter(|id| sel.contains(id));
+    if let Some(id) = under.or_else(|| if let [only] = sel.as_slice() { Some(only.clone()) } else { None }) {
+        link_items(app, ui, &id);
     }
     theme::menu_sep(ui);
     for (icon, label, o) in [

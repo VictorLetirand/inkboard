@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 pub const KEEP: usize = 20;
 /// Sub-folder shared by the boards that were never saved.
 pub const UNTITLED: &str = "untitled";
+/// A point dated more than this after the one just written is taken for one made while the clock was ahead (and is purged first);
+/// a point another process wrote a moment ago is not. Also the age after which an empty reserved file is swept.
+pub const MARGIN_SECS: u64 = 300;
 
 const MANUAL_PREFIX: &str = "manual-";
 const AUTO_PREFIX: &str = "auto-";
@@ -120,11 +123,27 @@ pub fn points(root: &Path, key: &str) -> std::io::Result<Vec<Point>> {
             continue;
         }
         if let Some(point) = item.file_name().to_str().and_then(|name| point_at(&dir, name)) {
-            found.push(point);
+            // an empty file is a name reserved by a writer that is still at work (or was killed): not a point yet
+            if item.metadata()?.len() > 0 {
+                found.push(point);
+            }
         }
     }
     found.sort_by_key(|p| std::cmp::Reverse((p.time, p.seq)));
     Ok(found)
+}
+
+/// Removes the empty files left by writers killed between reserving their name and renaming their file: those whose name is at least
+/// [`MARGIN_SECS`] older than `now`. Younger ones may still be written.
+fn sweep_stale(root: &Path, key: &str, now: u64) {
+    let dir = board_dir(root, key);
+    let Ok(read) = std::fs::read_dir(&dir) else { return };
+    for item in read.flatten() {
+        let stale = item.file_name().to_str().and_then(|name| point_at(&dir, name)).is_some_and(|p| p.time + MARGIN_SECS <= now);
+        if stale && item.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
 }
 
 /// Like [`points`], each with the name and page count of its board, or the reason it cannot be read (corrupt, too recent).
@@ -250,6 +269,7 @@ pub fn create_sparing(root: &Path, key: &str, doc: &Document, kind: Kind, now: u
         let _ = std::fs::remove_file(&point.path);
         return Err(e);
     }
+    sweep_stale(root, key, now);
     let _ = purge_sparing(root, key, Some(&point), spare);
     Ok(point)
 }
@@ -264,7 +284,7 @@ pub fn purge(root: &Path, key: &str) -> std::io::Result<usize> {
 }
 
 /// [`purge`], sparing `new` and `opened` (each counted among the [`KEEP`] of its kind) wherever they fall in the order.
-/// When `new` is given, the points dated after it (a clock that was ahead) go first, the furthest in the future first, then the oldest.
+/// When `new` is given, the points dated more than [`MARGIN_SECS`] after it (a clock that was ahead) go first, the furthest in the future first, then the oldest.
 fn purge_sparing(root: &Path, key: &str, new: Option<&Point>, opened: Option<&Point>) -> std::io::Result<usize> {
     let all = points(root, key)?;
     let spared = |p: &Point| new.is_some_and(|n| n.path == p.path) || opened.is_some_and(|o| o.path == p.path);
@@ -274,7 +294,7 @@ fn purge_sparing(root: &Path, key: &str, new: Option<&Point>, opened: Option<&Po
         let (kept_anyway, others): (Vec<&Point>, Vec<&Point>) = all.iter().filter(|p| p.kind == kind).partition(|p| spared(p));
         let excess = others.len().saturating_sub(KEEP.saturating_sub(kept_anyway.len()));
         // `others` is newest first: the points after `new` come first in it, the oldest are at its end
-        let (later, earlier): (Vec<&Point>, Vec<&Point>) = others.into_iter().partition(|p| new.is_some_and(|n| (p.time, p.seq) > (n.time, n.seq)));
+        let (later, earlier): (Vec<&Point>, Vec<&Point>) = others.into_iter().partition(|p| new.is_some_and(|n| p.time > n.time.saturating_add(MARGIN_SECS)));
         for point in later.into_iter().chain(earlier.into_iter().rev()).take(excess) {
             match std::fs::remove_file(&point.path) {
                 Ok(()) => removed += 1,
@@ -539,5 +559,49 @@ mod tests {
         std::fs::create_dir_all(board.join(file_name(Kind::Manual, 10, 0).replace(".json", ".tmp-save"))).unwrap();
         assert!(create(&dir.0, "k", &Document::new("a"), Kind::Manual, 10).is_err());
         assert!(points(&dir.0, "k").unwrap().is_empty(), "the reserved name was left behind");
+    }
+
+    #[test]
+    fn an_empty_reserved_point_is_not_counted_and_a_stale_one_is_removed() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        let board = board_dir(&dir.0, "k");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Manual, 10_000 + t).unwrap();
+        }
+        // a writer killed between reserving its name and renaming its file leaves an empty point
+        let stale = board.join(file_name(Kind::Manual, 1_000, 0));
+        let fresh = board.join(file_name(Kind::Manual, 10_000 + 5_000, 7));
+        std::fs::write(&stale, "").unwrap();
+        std::fs::write(&fresh, "").unwrap();
+        assert_eq!(points(&dir.0, "k").unwrap().len(), KEEP, "an empty point counts");
+        assert!(list(&dir.0, "k").unwrap().iter().all(|e| e.summary.is_ok()), "an empty point is listed as damaged");
+        // the next creation keeps the 20 real points (and itself), and sweeps the old empty file only
+        let point = create(&dir.0, "k", &doc, Kind::Manual, 15_100).unwrap();
+        assert!(point.path.exists());
+        let real = points(&dir.0, "k").unwrap();
+        assert_eq!(real.len(), KEEP);
+        assert!(
+            real.iter().any(|p| p.time == 10_019),
+            "a real point went to make room for an empty one: {:?}",
+            real.iter().map(|p| p.time).collect::<Vec<_>>()
+        );
+        assert!(!stale.exists(), "an empty point older than a few minutes stays");
+        assert!(fresh.exists(), "a reservation that may still be written was removed");
+    }
+
+    #[test]
+    fn a_point_written_a_moment_later_by_another_process_is_not_future() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Manual, 1_000 + t).unwrap();
+        }
+        // the new point is in the middle of the others, a few seconds apart: the oldest goes, not the latest
+        let point = create(&dir.0, "k", &doc, Kind::Manual, 1_010).unwrap();
+        let times: Vec<u64> = points(&dir.0, "k").unwrap().iter().map(|p| p.time).collect();
+        assert!(point.path.exists());
+        assert!(times.contains(&1_019), "a point written just after was treated as dated in the future: {times:?}");
+        assert!(!times.contains(&1_000), "{times:?}");
     }
 }

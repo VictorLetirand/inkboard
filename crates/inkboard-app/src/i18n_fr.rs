@@ -400,6 +400,7 @@ pub const FR: &[(&str, &str)] = &[
     ("Go to page \"{}\"", "Aller à la page « {} »"),
     ("The linked page was deleted", "La page liée a été supprimée"),
     ("Back", "Retour"),
+    ("This link points to the page it is on", "Ce lien pointe vers la page où se trouve l'objet"),
     ("The link was not changed: the object is locked or read-only.", "Le lien n'a pas été modifié : l'objet est verrouillé ou en lecture seule."),
     ("Select all", "Tout sélectionner"),
     ("Send backward", "Reculer"),

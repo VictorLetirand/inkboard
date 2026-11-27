@@ -84,7 +84,7 @@ pub enum Drag {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum HandleKind {
+pub(crate) enum HandleKind {
     Resize(Handle),
     Rotate,
     Start,
@@ -228,7 +228,7 @@ impl App {
         v
     }
 
-    fn hit_handle(&self, cam: &Cam, p: Pos2) -> Option<HandleKind> {
+    pub(crate) fn hit_handle(&self, cam: &Cam, p: Pos2) -> Option<HandleKind> {
         self.handles(cam).into_iter().filter(|(_, hp)| hp.distance(p) <= 10.0).min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))).map(|h| h.0)
     }
 

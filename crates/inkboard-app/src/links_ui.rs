@@ -9,6 +9,10 @@ use inkboard_core::{Id, View};
 
 /// Side of the badge, in screen points: it keeps its size at any zoom.
 pub const BADGE: f32 = 22.0;
+/// Space between the top right corner of the object and its badge, which sits outside the object (the resize handle is on the corner).
+const GAP: f32 = 3.0;
+/// An object whose larger side is below this on the screen has no badge (it would hide the object, and badges would pile up).
+const MIN_OBJECT_SIDE: f32 = 8.0;
 /// A second press this soon after a jump belongs to the same double click: it must not act on the page just opened.
 const SAME_GESTURE_SECS: f64 = 0.4;
 
@@ -20,33 +24,53 @@ pub struct Links {
     last_jump: f64,
 }
 
+impl Links {
+    /// Forgets the pages to go back to: the board they belonged to was replaced.
+    pub fn clear(&mut self) {
+        self.back.clear();
+    }
+}
+
 /// The badge of one linked object, in screen points.
 #[derive(Clone, Debug)]
 pub struct Badge {
     pub object: Id,
     pub rect: egui::Rect,
     pub broken: bool,
+    /// Nothing to follow: the page is gone, or it is the one the object is on.
+    pub inactive: bool,
 }
 
-/// The badges to show: none in a presentation or a screenshot, none for objects on hidden layers.
+/// The badges to show: none in a presentation or a screenshot, none for objects on hidden layers, objects too small on the screen, or
+/// objects out of the view (their badge is not even computed).
 pub fn badge_rects(app: &App, cam: &Cam) -> Vec<Badge> {
     if app.presenting || app.screenshot.is_some() {
         return Vec::new();
     }
     let page = app.ed.page();
+    let view = app.canvas_rect.expand(BADGE + GAP);
+    let pages: std::collections::HashSet<&Id> = app.ed.doc.pages.iter().map(|p| &p.id).collect();
     page.objects
         .iter()
-        .filter(|o| page.is_visible(o))
+        .filter(|o| o.link.is_some() && page.is_visible(o))
         .filter_map(|o| {
             let target = o.link.as_ref()?;
-            let corner = cam.rect_s(page.bounds(o)).right_top();
-            Some(Badge { object: o.id.clone(), rect: egui::Rect::from_center_size(corner, vec2(BADGE, BADGE)), broken: app.ed.doc.page(target).is_none() })
+            let object = cam.rect_s(page.bounds(o));
+            if object.width().max(object.height()) < MIN_OBJECT_SIDE {
+                return None;
+            }
+            let rect = egui::Rect::from_min_size(egui::pos2(object.right() + GAP, object.top() - GAP - BADGE), vec2(BADGE, BADGE));
+            if !view.intersects(rect) {
+                return None;
+            }
+            let broken = !pages.contains(target);
+            Some(Badge { object: o.id.clone(), rect, broken, inactive: broken || *target == app.ed.current })
         })
         .collect()
 }
-
 impl App {
     /// The page this object leads to no longer exists (the link is kept: undoing the deletion repairs it).
+    #[cfg(test)]
     pub fn link_is_broken(&self, object: &Id) -> bool {
         self.ed.page().get(object).and_then(|o| o.link.as_ref()).is_some_and(|target| self.ed.doc.page(target).is_none())
     }
@@ -54,8 +78,9 @@ impl App {
     /// Tooltip of a badge.
     pub fn link_tooltip(&self, object: &Id) -> String {
         match self.ed.page().get(object).and_then(|o| o.link.as_ref()).and_then(|target| self.ed.doc.page(target)) {
-            Some(page) if !self.link_is_broken(object) => tr!("Go to page \"{}\"", page.name),
-            _ => t("The linked page was deleted"),
+            Some(page) if page.id == self.ed.current => t("This link points to the page it is on"),
+            Some(page) => tr!("Go to page \"{}\"", page.name),
+            None => t("The linked page was deleted"),
         }
     }
 
@@ -136,8 +161,12 @@ pub fn press(app: &mut App, cam: &Cam, at: egui::Pos2, now: f64) -> Option<Press
     if now - app.links.last_jump < SAME_GESTURE_SECS {
         return Some(Press::Swallow);
     }
+    // a resize or rotate handle under the pointer is the handle, not the badge
+    if app.tool == crate::tools::Tool::Select && app.hit_handle(cam, at).is_some() {
+        return None;
+    }
     let hit = badge_rects(app, cam).into_iter().rev().find(|b| b.rect.contains(at))?;
-    if hit.broken {
+    if hit.inactive {
         return Some(Press::Swallow);
     }
     app.links.last_jump = now;
@@ -153,15 +182,19 @@ pub fn just_jumped(app: &App, now: f64) -> bool {
 pub fn paint(app: &App, ui: &egui::Ui, painter: &egui::Painter, cam: &Cam) {
     let palette = crate::theme::current(ui.ctx());
     for badge in badge_rects(app, cam) {
-        let fill = if badge.broken { palette.mute } else { palette.ac };
+        let fill = if badge.inactive { palette.mute } else { palette.ac };
         painter.rect_filled(badge.rect, 6.0, fill);
         painter.rect_stroke(badge.rect, 6.0, egui::Stroke::new(1.5_f32, egui::Color32::WHITE), egui::StrokeKind::Inside);
-        crate::icons::paint(painter, "arrow", badge.rect.shrink(4.0), egui::Color32::WHITE);
+        // a cross instead of the arrow when the page is gone
+        crate::icons::paint(painter, if badge.broken { "close" } else { "arrow" }, badge.rect.shrink(4.0), egui::Color32::WHITE);
         let id = egui::Id::new(("link-badge", &badge.object.0));
         let response = ui.interact(badge.rect, id, Sense::hover());
-        if response.hovered() && !badge.broken {
+        if response.hovered() && !badge.inactive {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        response.on_hover_text(app.link_tooltip(&badge.object));
+        // the text is only built for the badge under the pointer
+        response.on_hover_ui(|ui| {
+            ui.label(app.link_tooltip(&badge.object));
+        });
     }
 }
