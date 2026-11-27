@@ -138,7 +138,16 @@ fn save_state(app: &App) -> String {
 
 fn tool_card(app: &mut App, ctx: &Context, narrow: bool) {
     let view_only = app.view_only();
-    let (anchor, offset) = if narrow { (Align2::LEFT_TOP, vec2(12.0, 62.0)) } else { (Align2::CENTER_TOP, vec2(0.0, 12.0)) };
+    let (anchor, offset) = if narrow {
+        (Align2::LEFT_TOP, vec2(12.0, 62.0))
+    } else {
+        // centered, unless the title card (which grows with the language) is in the way: then just right of it
+        let rect = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)));
+        let title_right = rect("title").map_or(330.0, |r| r.right());
+        let tools_width = rect("tools").map_or(724.0, |r| r.width());
+        let centered_left = (ctx.content_rect().width() - tools_width) / 2.0;
+        (Align2::CENTER_TOP, vec2((title_right + 12.0 - centered_left).max(0.0), 12.0))
+    };
     theme::floating(ctx, "tools", anchor, offset, 4, |ui| {
         if narrow && ctx.content_rect().width() < TOOLS_ROW_WIDTH {
             // a phone is narrower than the row of tools (about 760 px): it scrolls sideways (a drag) instead of losing the last tools
@@ -935,5 +944,72 @@ mod pages_tests {
         assert_eq!(pages_level(&n, full(50, 60.0)), PagesLevel::Full);
         let long = [400.0; 50];
         assert_eq!(pages_level(&long, 1500.0), PagesLevel::Compact);
+    }
+}
+
+#[cfg(test)]
+mod top_row_tests {
+    use crate::i18n::{Lang, set_for_thread};
+    use crate::tests::T;
+    use eframe::egui::{self, vec2};
+
+    /// An application in a window of the given width and 700 px high, with a long unsaved board name.
+    fn app(width: f32, french: bool) -> T {
+        set_for_thread(french.then_some(Lang::Fr));
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(width, 700.0)).build_eframe(|cc| {
+            let mut app = crate::app::App::build(cc, None, None, false);
+            app.system_image = || None;
+            app
+        });
+        h.step();
+        h.step();
+        let mut t = T { h };
+        t.app().last_autosave = crate::platform::Instant::now() + std::time::Duration::from_hours(24);
+        t.app().ed.set_name("A rather long name for a board that is not saved yet");
+        for _ in 0..4 {
+            t.h.step();
+        }
+        t
+    }
+
+    fn card(t: &T, name: &str) -> egui::Rect {
+        t.h.ctx.memory(|m| m.area_rect(egui::Id::new(name))).unwrap_or_else(|| panic!("card {name} not shown"))
+    }
+
+    #[test]
+    fn the_title_card_and_the_tool_bar_never_cross_at_any_width() {
+        let mut failures = Vec::new();
+        let mut width = 360.0;
+        while width <= 2560.0 {
+            for french in [false, true] {
+                let t = app(width, french);
+                let (title, tools) = (card(&t, "title"), card(&t, "tools"));
+                let i = title.intersect(tools);
+                if i.width() > 0.5 && i.height() > 0.5 {
+                    failures.push(format!("{width} px, {}: title {title:?} crosses tools {tools:?}", if french { "fr" } else { "en" }));
+                }
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0));
+                if !screen.expand(0.5).contains_rect(tools) && width >= 820.0 {
+                    failures.push(format!("{width} px: the tool bar leaves the window: {tools:?}"));
+                }
+                set_for_thread(None);
+            }
+            width += 20.0;
+        }
+        set_for_thread(None);
+        assert!(failures.is_empty(), "{} problems, for example:\n{}", failures.len(), failures.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
+    }
+
+    /// The reference layout of a 1024 x 700 window (measured before the top row was reworked): it must stay as it is, to the pixel.
+    #[test]
+    fn the_layout_of_a_1024_by_700_window_does_not_move() {
+        for (french, title_right) in [(false, 295.5), (true, 325.8)] {
+            let t = app(1024.0, french);
+            let (title, tools) = (card(&t, "title"), card(&t, "tools"));
+            let near = |a: egui::Rect, b: egui::Rect| (a.min - b.min).length() < 0.06 && (a.max - b.max).length() < 0.06;
+            assert!(near(title, egui::Rect::from_min_max(egui::pos2(12.0, 12.0), egui::pos2(title_right, 56.0))), "title card {title:?}");
+            assert!(near(tools, egui::Rect::from_min_max(egui::pos2(12.0, 62.0), egui::pos2(736.0, 106.0))), "tool bar {tools:?}");
+            set_for_thread(None);
+        }
     }
 }
