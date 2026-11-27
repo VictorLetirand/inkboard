@@ -2,6 +2,7 @@
 //! the rights of that link. The transport and the clock are given by the caller, so that everything here runs on a simulated network.
 
 pub mod agent;
+pub mod auth;
 pub mod folder;
 pub mod points;
 pub mod router;
