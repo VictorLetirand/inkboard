@@ -790,6 +790,7 @@ impl FolderServer {
         if !matches!(BoardState::load(&serve, id), Ok(Some(BoardState { missing_since: Some(_), .. }))) {
             return Ok(());
         }
+        plain_or_absent(&beside(path, ".lock"))?;
         let _lock = lock(path)?;
         if let Some(mut state) = BoardState::load(&serve, id)? {
             state.missing_since = None;
@@ -807,6 +808,7 @@ impl FolderServer {
             self.absent.remove(id);
             return Ok(());
         }
+        plain_or_absent(&beside(path, ".lock"))?;
         let _lock = lock(path)?;
         let Some(mut state) = BoardState::load(&serve, id)? else { return Ok(()) };
         let time_of_day = self.options.wall.seconds();
@@ -827,10 +829,13 @@ impl FolderServer {
         self.absent.remove(id);
         log.push(format!("[{id}] gone for {} minutes: its former links are ended", ABSENCE_MS / 60_000));
         let links = beside(path, ".links");
-        match std::fs::remove_file(&links) {
-            Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("cannot remove {}", links.display())),
-            _ => Ok(()),
+        if let Err(e) = std::fs::remove_file(&links)
+            && e.kind() != ErrorKind::NotFound
+        {
+            // the state is gone: nothing looks at this board again before its file comes back
+            log.push(format!("[{id}] ERROR: cannot remove {} (its links no longer work): {e}", links.display()));
         }
+        Ok(())
     }
 
     /// Takes a board of the folder: its lock, its keys (made when it has none) and its links. The document is not read yet.

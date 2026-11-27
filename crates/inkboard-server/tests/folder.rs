@@ -1641,3 +1641,20 @@ fn a_board_removed_while_its_new_content_is_written_is_not_brought_back() {
     assert!(write_board_if(&Document::new("new"), &board, || true).unwrap().is_some());
     assert_eq!(on_disk(&board).name, "new");
 }
+
+#[test]
+fn a_links_file_that_cannot_be_removed_is_said_plainly() {
+    let dir = with_boards("gone-links", &["plan"]);
+    let mut run = Wall::new().serve(&dir);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(MINUTE);
+    let links = beside(&dir.board("plan"), ".links");
+    std::fs::remove_file(&links).unwrap();
+    std::fs::create_dir(&links).unwrap();
+    run.wait(ABSENCE_MS);
+    assert!(!beside(&dir.board("plan"), ".serve").exists());
+    assert_eq!(run.said("former links are ended"), 1, "{:?}", run.log);
+    assert_eq!(run.said("[plan] ERROR: cannot remove"), 1, "{:?}", run.log);
+    // nothing tries again: it must not be promised
+    assert_eq!(run.said("try again"), 0, "{:?}", run.log);
+}
