@@ -253,3 +253,86 @@ fn the_program_refuses_a_home_page_it_cannot_protect_and_writes_nothing() {
         let _ = std::fs::remove_file(file);
     }
 }
+
+#[test]
+fn the_program_makes_a_token_and_refuses_to_open_the_remote_agent_without_a_good_one() {
+    let _turn = one_at_a_time();
+    let made = |n: u8| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server")).arg("mcp-token").output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{n}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let (first, second) = (made(1), made(2));
+    let (first, second) = (first.trim_end(), second.trim_end());
+    assert_eq!(first.len(), 64, "32 bytes as text: {first}");
+    assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(first, second, "a new one each time");
+
+    let dir = with_boards("program-mcp", &["plan"]);
+    let files = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = files();
+    let file = |name: &str, content: &str| {
+        let path = std::env::temp_dir().join(format!("inkboard-program-{}-{name}", std::process::id()));
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let password = file("mcp-password", "correct horse battery\n");
+    let good = file("mcp-token", &format!("{first}\n"));
+    let short = file("mcp-short", "0123456789abcdef0123456789abcde\n");
+    let same = file("mcp-same", "correct horse battery and more characters\n");
+    let any = "127.0.0.1:0";
+    let base = |extra: &[&std::ffi::OsStr]| {
+        let mut args: Vec<&std::ffi::OsStr> = vec![dir.0.as_ref(), "--http".as_ref(), any.as_ref(), "--password-file".as_ref(), password.as_ref()];
+        args.extend_from_slice(extra);
+        refused(&args)
+    };
+    assert!(base(&["--mcp-http".as_ref()]).contains("--mcp-token-file"), "no token file");
+    assert!(base(&["--mcp-http".as_ref(), "--mcp-token-file".as_ref(), short.as_ref()]).contains("32 characters"));
+    let missing = dir.0.join("no-token");
+    assert!(base(&["--mcp-http".as_ref(), "--mcp-token-file".as_ref(), missing.as_ref()]).contains("cannot read the token file"));
+    // the same password in both files: refused
+    let equal_password = file("mcp-equal-password", &format!("{}\n", "x".repeat(40)));
+    let equal_token = file("mcp-equal-token", &format!("{}\n", "x".repeat(40)));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server"))
+        .arg("serve")
+        .arg(&dir.0)
+        .args(["--http", any, "--relay", "not-a-url", "--mcp-http", "--password-file"])
+        .arg(&equal_password)
+        .arg("--mcp-token-file")
+        .arg(&equal_token)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("must not be the password") && !said.contains(&"x".repeat(40)), "{said}");
+    // beyond this machine: the rules of the page
+    let beyond = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server"))
+        .arg("serve")
+        .arg(&dir.0)
+        .args(["--http", "0.0.0.0:0", "--relay", "not-a-url", "--mcp-http", "--mcp-token-file"])
+        .arg(&good)
+        .arg("--password-file")
+        .arg(&password)
+        .output()
+        .unwrap();
+    assert!(!beyond.status.success() && String::from_utf8_lossy(&beyond.stderr).contains("--plain-http"));
+    // the options of the agent need the page, and each other
+    for alone in [["--mcp-http", ""], ["--mcp-read-only", ""], ["--mcp-token-file", "x"]] {
+        let args: Vec<&std::ffi::OsStr> =
+            if alone[1].is_empty() { vec![dir.0.as_ref(), alone[0].as_ref()] } else { vec![dir.0.as_ref(), alone[0].as_ref(), alone[1].as_ref()] };
+        assert!(refused(&args).contains("--http") || refused(&args).contains("--mcp-http"), "{alone:?}");
+    }
+    assert!(base(&["--mcp-token-file".as_ref(), good.as_ref()]).contains("--mcp-http"));
+    assert!(base(&["--mcp-read-only".as_ref()]).contains("--mcp-http"));
+    assert_eq!(files(), before, "a refused start wrote nothing");
+    // accepted: it goes on to the network
+    let said = base(&["--mcp-http".as_ref(), "--mcp-token-file".as_ref(), good.as_ref(), "--mcp-read-only".as_ref()]);
+    assert!(said.contains("not-a-url") && !said.contains(first), "{said}");
+    for path in [password, good, short, same, equal_password, equal_token] {
+        let _ = std::fs::remove_file(path);
+    }
+}

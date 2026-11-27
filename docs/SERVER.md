@@ -177,6 +177,9 @@ listed for it.
 | `--allow-host <name>` | another name the home page answers to |
 | `--web-dir <folder>` | built web client to serve at `/app/` |
 | `--max-import-mb <n>` | largest file the home page imports (default 32, at most 256) |
+| `--mcp-http` | folder only: [a remote agent](#a-remote-agent---mcp-http) at `/mcp` of the home page |
+| `--mcp-token-file <file>` | its token (32 characters or more, not the password of the page) |
+| `--mcp-read-only` | the remote agent may only look and render |
 
 ## The home page (`--http`)
 
@@ -272,6 +275,56 @@ It does **not** protect against:
 board's name. Never a password, a session, a link or anything of a board. Behind a proxy the address is the proxy's. Requests too
 malformed to be read are answered by the HTTP library itself, without the page's headers and without a line.
 
+## A remote agent (`--mcp-http`)
+
+An AI client on **another machine** can draw on the boards of a served folder through `/mcp` of the home page ([MCP](https://modelcontextprotocol.io)
+over HTTP, answers in JSON only). It needs `--http`, a folder, and a token. Without `--mcp-http`, `/mcp` does not exist (status 404, like
+any page that is not there).
+
+> **The token gives write access to every board of the folder.** Anyone who holds a link to a board can write on it, and a text written
+> by a guest may try to manipulate the agent (prompt injection): answers that show a board mark what guests wrote as untrusted, but the
+> client and its model decide what to do with it. Give the token to the one client you mean to, serve with `--mcp-read-only` when
+> drawing is not needed, and keep restore points in mind (below).
+
+```bash
+inkboard-server mcp-token > mcp-token.txt && chmod 600 mcp-token.txt        # 32 random bytes, as text
+inkboard-server serve boards/ --http --password-file password.txt \
+  --mcp-http --mcp-token-file mcp-token.txt                                  # add --mcp-read-only to only look
+```
+
+- **The token** is read once from the file (`--mcp-token-file`, there is no environment variable and no argument): 32 characters or
+  more, visible ASCII, and **not the password of the page** (the server refuses to start if they are equal). To change it, replace the
+  file and restart; to withdraw the access, restart without `--mcp-http`.
+- **Beyond this machine** the rules of the page apply: `--public-url https://...` behind a proxy with HTTPS (recommended, the token
+  travels in a header) or `--plain-http`; otherwise the server does not start, and nothing is written before that.
+- **Boards are named, never reached by a path.** `path` is `Plan` or `Plan.inkboard`; a separator, `..`, a drive letter or any other
+  extension is refused. The agent has no access to the files of the machine: no `export`, no `add_image`, no `render` with `output`
+  (`render` without it returns a picture), no `save_board` (the server saves). They are not listed, and refused if called.
+  `create_board` makes a new empty board by name and never replaces one. With `--mcp-read-only` only the tools that look are listed
+  and accepted.
+- **Same protections as the local agent**: the call runs where `--agent`'s do, a restore point is written before the first change of a
+  session and before anything is deleted ([restore points](#restore-points)), and what guests wrote is marked untrusted. `--agent` and
+  `--mcp-http` are independent and can both be on.
+- **Protocol.** `POST /mcp` with `Authorization: Bearer <token>` and `Content-Type: application/json`: `initialize`,
+  `notifications/initialized`, `ping`, `tools/list`, `tools/call`; any other method is "method not found". No batch, no event stream
+  (`GET` and `DELETE` give 405), no session, nothing kept open.
+- **What protects it.** The token on every request, compared in constant time (else 401, with no detail). No cookie is read, and a
+  request that carries an `Origin` header (that is, from a web page) is refused with 403: no browser can call it. The `Host` check of the
+  page applies. Failed tries are limited like the page's, with **their own count**: closing `/mcp` does not close the page, nor the
+  reverse. The body is read after the token is accepted, 8 MiB at most. One call runs at a time, through the queue the page uses; a
+  second one gets "busy" (503) rather than waiting; the guests are never held by a slow connection.
+- **Log.** `mcp: <tool> on <board>: ok` or `refused`, and the refused tries of the token. Never a token, an argument or a text.
+
+Configuring a client (the exact form depends on the client; it must send the header on every request):
+
+```json
+{ "mcpServers": { "inkboard": {
+    "type": "http", "url": "https://boards.example/mcp",
+    "headers": { "Authorization": "Bearer <the content of mcp-token.txt>" } } } }
+```
+
+With Docker, add the options and the token file to the command of [the home page](#with-docker), for example
+`-v "$PWD/mcp-token.txt:/run/secrets/inkboard_mcp_token:ro"` and `--mcp-http --mcp-token-file /run/secrets/inkboard_mcp_token`.
 ## A link is access
 
 **Anyone who holds a link gets in, with the rights of that link** (edit or read-only). No approval, no password. Give links to people

@@ -100,6 +100,70 @@ impl Password {
     }
 }
 
+/* ------------------------------------------------------------------------------------------------------------- agent token */
+
+/// Characters a token has at least: 32 random bytes in hexadecimal are 64.
+pub const MIN_TOKEN_CHARS: usize = 32;
+
+/// The bearer token of the remote agent (`--mcp-token-file`): only its SHA-256 is kept. It is not the password of the home page, and
+/// nothing that opens the page opens the agent.
+pub struct McpToken(SessionKey);
+
+impl fmt::Debug for McpToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("McpToken")
+    }
+}
+
+impl McpToken {
+    /// # Errors
+    /// When it is too short or too long, holds a character that cannot be sent in a header, or is the password of the home page. The
+    /// message never quotes it.
+    pub fn new(text: &str, password: &Password) -> Result<Self> {
+        if text.chars().count() < MIN_TOKEN_CHARS {
+            bail!("the token must have {MIN_TOKEN_CHARS} characters at least (`inkboard-server mcp-token` makes one)");
+        }
+        if text.len() > MAX_PASSWORD_BYTES {
+            bail!("the token is longer than {MAX_PASSWORD_BYTES} bytes");
+        }
+        if !text.bytes().all(|b| b.is_ascii_graphic()) {
+            bail!("the token may hold only visible ASCII characters, without spaces or line breaks");
+        }
+        if password.matches(text) {
+            bail!("the token of the agent must not be the password of the home page");
+        }
+        Ok(Self(digest(text.as_bytes())))
+    }
+
+    /// Read once, from `file` (its end of line left out).
+    ///
+    /// # Errors
+    /// When the file cannot be read or [`McpToken::new`] refuses what it holds.
+    pub fn read(file: &Path, password: &Password) -> Result<Self> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)
+            .and_then(|f| f.take(MAX_PASSWORD_BYTES as u64 + 8).read_to_end(&mut bytes))
+            .with_context(|| format!("cannot read the token file {}", file.display()))?;
+        let text = String::from_utf8(bytes).map_err(|_| anyhow!("the token file {} is not UTF-8 text", file.display()))?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        Self::new(text, password).with_context(|| format!("the token file {}", file.display()))
+    }
+
+    #[must_use]
+    pub fn matches(&self, presented: &str) -> bool {
+        self.0 == digest(presented.as_bytes())
+    }
+}
+
+/// The token in `Authorization: Bearer <token>`: one value, the scheme in any case, one space.
+#[must_use]
+pub fn bearer<'a>(values: &[&'a str]) -> Option<&'a str> {
+    let [value] = values else { return None };
+    let (scheme, token) = value.split_once(' ')?;
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() && !token.contains(' ')).then_some(token)
+}
 /* ----------------------------------------------------------------------------------------------------------------- tries */
 
 /// What a try to log in may do now.
@@ -191,7 +255,10 @@ impl fmt::Debug for Sessions {
 }
 
 /// 32 random bytes, in hexadecimal.
-fn random_token(entropy: &mut dyn Entropy) -> Result<String> {
+///
+/// # Errors
+/// When the system gives no randomness.
+pub fn random_token(entropy: &mut dyn Entropy) -> Result<String> {
     let mut bytes = [0u8; 32];
     entropy.fill(&mut bytes)?;
     Ok(bytes.iter().fold(String::with_capacity(64), |mut out, byte| {

@@ -180,6 +180,7 @@ impl Site {
             timing: Timing::default(),
             clock: clock.clone(),
             log: Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned())),
+            mcp: None,
         };
         change(&mut settings);
         let (page, calls) = http::start(listener, settings).unwrap();

@@ -146,7 +146,7 @@ impl BoardAgent {
 }
 
 /// Whether the call may change the board.
-fn changes(tool: &str, args: &Value) -> bool {
+pub(crate) fn changes(tool: &str, args: &Value) -> bool {
     known(tool) && !is_look_tool(tool) && tool != "save_board" && !(tool == "manage_pages" && args["action"] == "list")
 }
 
@@ -174,9 +174,61 @@ pub(crate) fn show(host: &mut inkboard_host::SessionHost, board: &mut BoardAgent
 }
 
 /// Whether `tool` is one `inkboard-mcp` has: nothing else of a request goes into the log.
-fn known(tool: &str) -> bool {
+pub(crate) fn known(tool: &str) -> bool {
     static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
     NAMES.get_or_init(|| inkboard_mcp::tools::list().iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).collect()).contains(tool)
+}
+
+/* ------------------------------------------------------------------------------------------------------ the remote agent */
+
+/// What the remote agent never gets: it has no file system, and a server saves by itself.
+const NEVER_REMOTE: [&str; 3] = ["export", "save_board", "add_image"];
+
+/// Whether `key` is a way to name a file of the machine, anywhere in `args`.
+fn names_a_file(args: &Value) -> bool {
+    match args {
+        Value::Object(map) => {
+            map.iter().any(|(key, value)| (matches!(key.as_str(), "output" | "source" | "data_base64") && !value.is_null()) || names_a_file(value))
+        }
+        Value::Array(items) => items.iter().any(names_a_file),
+        _ => false,
+    }
+}
+
+/// Whether `tools/list` shows `tool` to the remote agent: nothing that names a file, and in read-only mode only the tools that look.
+fn remote_listed(tool: &str, read_only: bool) -> bool {
+    known(tool) && !NEVER_REMOTE.contains(&tool) && (!read_only || is_look_tool(tool))
+}
+
+/// Whether the remote agent may make this call: only with a tool it is shown, without a way to name a file, and for a `batch` only with
+/// operations it could call on their own.
+#[must_use]
+pub(crate) fn remote_allowed(tool: &str, args: &Value, read_only: bool) -> bool {
+    if !remote_listed(tool, read_only) || names_a_file(args) {
+        return false;
+    }
+    tool != "batch"
+        || args["operations"].as_array().is_some_and(|operations| {
+            operations.iter().all(|operation| {
+                let name = operation["tool"].as_str().unwrap_or_default();
+                remote_allowed(name.strip_prefix("inkboard_").unwrap_or(name), &operation["args"], false)
+            })
+        })
+}
+
+/// `tools/list` for the remote agent: the tools it may call, and for `render` without the way to write a file.
+#[must_use]
+pub(crate) fn remote_tools(read_only: bool) -> Vec<Value> {
+    inkboard_mcp::tools::list()
+        .into_iter()
+        .filter(|tool| tool["name"].as_str().is_some_and(|name| remote_listed(name, read_only)))
+        .map(|mut tool| {
+            if let Some(properties) = tool.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
+                properties.remove("output");
+            }
+            tool
+        })
+        .collect()
 }
 
 /// A line of the log: the tool and the board, never an argument, a text or a token.

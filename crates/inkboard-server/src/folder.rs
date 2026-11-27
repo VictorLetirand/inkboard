@@ -439,6 +439,24 @@ pub enum Request {
     Links(String),
     /// A new board holding a document sent to the server.
     Import(String, Imported),
+    /// A call of the remote agent (`--mcp-http`).
+    Tool(RemoteCall),
+}
+
+/// A call of the remote agent, as it came: whether it is allowed and which board it is for are looked at by the loop that owns them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RemoteCall {
+    pub tool: String,
+    pub args: serde_json::Value,
+    /// The server was started with `--mcp-read-only`.
+    pub read_only: bool,
+}
+
+/// Never shows the arguments: they hold what the agent writes.
+impl fmt::Debug for RemoteCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteCall").field("read_only", &self.read_only).finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,6 +464,8 @@ pub enum Reply {
     Boards(Vec<BoardInfo>),
     Links(Vec<BoardLink>),
     Done,
+    /// The answer to a call of the remote agent: what the tool gave, or why it was refused or failed.
+    Tool(Result<serde_json::Value, String>),
 }
 
 /// A board sent to the server, already read and written again: only what this server understands of it is kept. Reading is done by
@@ -494,6 +514,8 @@ pub struct FolderServer {
     /// `.links` files written since the caller last asked.
     written: Vec<(String, PathBuf)>,
     next_scan: u64,
+    /// The time of the last turn, for the calls that come from the home page's thread.
+    now: u64,
     /// Where the calls of an agent come from.
     link: Option<AgentLink>,
 }
@@ -612,6 +634,7 @@ impl FolderServer {
             present: HashSet::new(),
             written: Vec::new(),
             next_scan: 0,
+            now: 0,
             link: None,
         };
         let mut log = Vec::new();
@@ -643,6 +666,7 @@ impl FolderServer {
     /// or anything of a board's content.
     pub fn step(&mut self, now: u64) -> Vec<String> {
         let mut log = Vec::new();
+        self.now = now;
         if now >= self.next_scan {
             self.scan(now, &mut log);
         }
@@ -759,6 +783,52 @@ impl FolderServer {
         (reply, log)
     }
 
+    /// A call of the remote agent. It runs as the local agent's does, with the same refusals, restore points and marks on what guests
+    /// wrote; what differs is that the agent names a board, never a path. The only line for the log says the tool (when it is one
+    /// of ours), the board (when it exists) and whether it was done: no argument, text or token.
+    fn remote_call(&mut self, call: &RemoteCall, log: &mut Vec<String>) -> Result<serde_json::Value, String> {
+        let mut board = "(none)".to_owned();
+        let outcome = self.remote_run(call, &mut board, log);
+        let tool = if crate::agent::known(&call.tool) { call.tool.as_str() } else { "unknown tool" };
+        log.push(format!("mcp: {tool} on {board}: {}", if outcome.is_ok() { "ok" } else { "refused" }));
+        outcome
+    }
+
+    fn remote_run(&mut self, call: &RemoteCall, shown: &mut String, log: &mut Vec<String>) -> Result<serde_json::Value, String> {
+        const NOT_ALLOWED: &str = "this tool is not available to the remote agent";
+        if !crate::agent::remote_allowed(&call.tool, &call.args, call.read_only) {
+            return Err(NOT_ALLOWED.to_owned());
+        }
+        let name = call.args.get("path").and_then(serde_json::Value::as_str).ok_or("missing \"path\": the name of the board")?;
+        // a name, never a path: what is left after the extension must be a valid board identifier, which has no separator, no
+        // drive letter and no leading dot
+        let id = name.strip_suffix(".inkboard").unwrap_or(name);
+        check_id(id).map_err(|why| format!("\"path\" is the name of a board of the served folder, not a path ({why})"))?;
+        // nor a name that looks like one of the files this server keeps beside the boards
+        if ["inkboard", "serve", "links", "lock", "tmp", "json"].iter().any(|end| id.to_lowercase().ends_with(&format!(".{end}"))) {
+            return Err("\"path\" is the name of a board, without an extension other than .inkboard".to_owned());
+        }
+        if call.tool == "create_board" {
+            if call.args.get("overwrite").is_some_and(|v| !matches!(v, serde_json::Value::Bool(false) | serde_json::Value::Null)) {
+                return Err("nothing is overwritten in a served folder".to_owned());
+            }
+            id.clone_into(shown);
+            self.create(id, log).map_err(|why| format!("{why:#}"))?;
+            return Ok(serde_json::json!({"path": id, "pages": 1}));
+        }
+        let entry = self.boards.get(id).ok_or("no board of that name is served")?;
+        id.clone_into(shown);
+        let path = std::path::absolute(&entry.path).map_err(|_| "the board cannot be found".to_owned())?;
+        let mut args = call.args.clone();
+        args["path"] = serde_json::json!(path.display().to_string());
+        // the lines of the local agent are not the remote one's: a single line was made above
+        match self.agent_call(&call.tool, &args, self.now) {
+            (AgentReply::Ok(value), _) => Ok(value),
+            (AgentReply::Err(why), _) => Err(why),
+            (AgentReply::OtherFile, _) => Err(NOT_ALLOWED.to_owned()),
+        }
+    }
+
     /// Answers a request to the registry. The lines for the log go to `log`.
     ///
     /// # Errors
@@ -770,6 +840,7 @@ impl FolderServer {
             Request::NewLinks(id) => self.renew(&id, log).map(|()| Reply::Done),
             Request::Links(id) => self.links(&id).map(Reply::Links),
             Request::Import(id, board) => self.new_board(&id, &board.0, log).map(|()| Reply::Done),
+            Request::Tool(call) => Ok(Reply::Tool(self.remote_call(&call, log))),
         }
     }
 

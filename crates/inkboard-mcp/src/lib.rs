@@ -76,7 +76,8 @@ fn err(id: &Value, code: i64, message: &str) -> Value {
 
 /// MCP content of a tool result: one text block, except when the result is a JSON object with the reserved key `_image`
 /// (`{"mime", "data_base64"}`): the content is then an image block followed by a text block holding the rest of the object.
-fn content_blocks(text: &str) -> Value {
+#[must_use]
+pub fn content_blocks(text: &str) -> Value {
     if text.contains("\"_image\"")
         && let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(text)
         && let Some(img) = m.remove("_image")

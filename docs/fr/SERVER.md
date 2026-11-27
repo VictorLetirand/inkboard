@@ -186,6 +186,9 @@ renommage d'un dossier ou d'un tableau, ses anciens points restent sur le disque
 | `--allow-host <nom>` | un autre nom auquel la page répond |
 | `--web-dir <dossier>` | client web construit à servir sous `/app/` |
 | `--max-import-mb <n>` | plus gros fichier importé par la page (défaut 32, 256 au plus) |
+| `--mcp-http` | dossier seulement : [un agent à distance](#un-agent-à-distance---mcp-http) sur `/mcp` de la page d'accueil |
+| `--mcp-token-file <fichier>` | son jeton (32 caractères au moins, différent du mot de passe de la page) |
+| `--mcp-read-only` | l'agent à distance peut seulement regarder et rendre |
 
 ## La page d'accueil (`--http`)
 
@@ -285,6 +288,57 @@ de plus, avec le nom du tableau. Jamais de mot de passe, de session, de lien ni 
 celle du proxy. Les requêtes trop mal formées pour être lues reçoivent une réponse de la bibliothèque HTTP elle-même, sans les
 en-têtes de la page et sans ligne au journal.
 
+## Un agent à distance (`--mcp-http`)
+
+Un client IA sur **une autre machine** peut dessiner sur les tableaux d'un dossier servi par `/mcp` de la page d'accueil
+([MCP](https://modelcontextprotocol.io) sur HTTP, réponses en JSON seulement). Il faut `--http`, un dossier et un jeton. Sans
+`--mcp-http`, `/mcp` n'existe pas (statut 404, comme toute page absente).
+
+> **Le jeton donne l'écriture sur tous les tableaux du dossier.** Quiconque a un lien d'un tableau peut y écrire, et un texte écrit par
+> un invité peut chercher à manipuler l'agent (injection d'instructions) : les réponses qui montrent un tableau marquent ce que les
+> invités ont écrit comme non fiable, mais c'est le client et son modèle qui décident quoi en faire. Ne donnez le jeton qu'au client
+> voulu, servez avec `--mcp-read-only` quand il n'a pas besoin de dessiner, et pensez aux points de restauration (plus haut).
+
+```bash
+inkboard-server mcp-token > mcp-token.txt && chmod 600 mcp-token.txt        # 32 octets aléatoires, en texte
+inkboard-server serve boards/ --http --password-file password.txt \
+  --mcp-http --mcp-token-file mcp-token.txt                                  # ajoutez --mcp-read-only pour seulement regarder
+```
+
+- **Le jeton** est lu une fois dans le fichier (`--mcp-token-file` : ni variable d'environnement ni argument) : 32 caractères au moins,
+  ASCII visible, et **différent du mot de passe de la page** (le serveur refuse de démarrer s'ils sont égaux). Pour le changer,
+  remplacez le fichier et redémarrez ; pour retirer l'accès, redémarrez sans `--mcp-http`.
+- **Hors de la machine**, les règles de la page s'appliquent : `--public-url https://...` derrière un proxy HTTPS (recommandé, le jeton
+  voyage dans un en-tête) ou `--plain-http` ; sinon le serveur ne démarre pas, et rien n'est écrit avant.
+- **Les tableaux sont nommés, jamais atteints par un chemin.** `path` vaut `Plan` ou `Plan.inkboard` ; un séparateur, `..`, une lettre
+  de lecteur ou une autre extension sont refusés. L'agent n'a aucun accès aux fichiers de la machine : ni `export`, ni `add_image`, ni
+  `render` avec `output` (sans lui, `render` rend une image), ni `save_board` (le serveur enregistre). Ces outils ne sont pas listés,
+  et refusés s'ils sont appelés. `create_board` crée un tableau vide par son nom et n'en remplace jamais. Avec `--mcp-read-only`, seuls
+  les outils qui regardent sont listés et acceptés.
+- **Mêmes protections que l'agent local** : l'appel s'exécute là où ceux de `--agent` s'exécutent, un point de restauration est écrit
+  avant le premier changement d'une session et avant toute suppression ([points de restauration](#points-de-restauration)), et ce que
+  les invités ont écrit est marqué non fiable. `--agent` et `--mcp-http` sont indépendants et peuvent coexister.
+- **Protocole.** `POST /mcp` avec `Authorization: Bearer <jeton>` et `Content-Type: application/json` : `initialize`,
+  `notifications/initialized`, `ping`, `tools/list`, `tools/call` ; toute autre méthode est « method not found ». Pas de lot, pas de
+  flux d'évènements (`GET` et `DELETE` donnent 405), pas de session, rien de gardé ouvert.
+- **Ce qui le protège.** Le jeton à chaque requête, comparé en temps constant (sinon 401, sans détail). Aucun cookie n'est lu, et une
+  requête qui porte un en-tête `Origin` (donc venue d'une page web) est refusée en 403 : aucun navigateur ne peut l'appeler. La
+  vérification de `Host` de la page s'applique. Les échecs sont limités comme ceux de la page, avec **leur propre compteur** : bloquer
+  `/mcp` ne bloque pas la page, ni l'inverse. Le corps est lu après l'acceptation du jeton, 8 Mio au plus. Un appel s'exécute à la fois,
+  par la file que la page utilise ; un second reçoit « occupé » (503) au lieu d'attendre ; les invités ne sont jamais retenus par une
+  connexion lente.
+- **Journal.** `mcp: <outil> on <tableau>: ok` ou `refused`, et les essais refusés du jeton. Jamais un jeton, un argument ou un texte.
+
+Configurer un client (la forme exacte dépend du client ; il doit envoyer l'en-tête à chaque requête) :
+
+```json
+{ "mcpServers": { "inkboard": {
+    "type": "http", "url": "https://boards.example/mcp",
+    "headers": { "Authorization": "Bearer <le contenu de mcp-token.txt>" } } } }
+```
+
+Avec Docker, ajoutez les options et le fichier de jeton à la commande de [la page d'accueil](#avec-docker), par exemple
+`-v "$PWD/mcp-token.txt:/run/secrets/inkboard_mcp_token:ro"` et `--mcp-http --mcp-token-file /run/secrets/inkboard_mcp_token`.
 ## Un lien vaut accès
 
 **Quiconque a un lien entre, avec les droits de ce lien** (modification ou lecture seule). Ni approbation ni mot de passe. Ne donnez les

@@ -6,13 +6,14 @@ use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
 use inkboard_server::agent::{AgentLink, board_discovery, folder_discovery};
-use inkboard_server::auth::{PASSWORD_ENV, Password, Rules, listen_allowed};
+use inkboard_server::auth::{McpToken, PASSWORD_ENV, Password, Rules, listen_allowed, random_token};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
-use inkboard_server::http::{self, Settings, SystemClock, Timing};
+use inkboard_server::http::{self, Mcp, Settings, SystemClock, Timing};
 use inkboard_server::points;
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::web::WebDir;
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
+use inkboard_session::crypto::OsEntropy;
 use inkboard_session::transport::{Connection, Transport};
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
@@ -43,6 +44,8 @@ enum Command {
     Serve(Serve),
     /// Lists the restore points of a board served with --agent, or puts one back (stop the server first).
     Restore(RestoreArgs),
+    /// Writes a new token for `--mcp-token-file` on the standard output: 32 random bytes of the system, as text.
+    McpToken,
 }
 
 #[derive(clap::Args)]
@@ -134,6 +137,18 @@ struct Serve {
     /// Largest file the home page may import, in MB.
     #[arg(long, value_name = "MB", requires = "http", default_value_t = 32, value_parser = clap::value_parser!(u16).range(1..=256))]
     max_import_mb: u16,
+    /// Lets an AI client on another machine draw on the boards of the folder through `/mcp` of the home page (MCP over HTTP). **The
+    /// token gives write access to every board of the folder**, and what guests write may try to steer the agent. Needs --http and
+    /// --mcp-token-file.
+    #[arg(long, requires = "http")]
+    mcp_http: bool,
+    /// File holding the token of the remote agent, 32 characters at least and not the password of the home page (`inkboard-server
+    /// mcp-token` makes one). Read once: to change it, restart.
+    #[arg(long, value_name = "FILE", requires = "mcp_http")]
+    mcp_token_file: Option<PathBuf>,
+    /// The remote agent may only look and render.
+    #[arg(long, requires = "mcp_http")]
+    mcp_read_only: bool,
 }
 
 impl Serve {
@@ -156,9 +171,15 @@ fn prepare_page(args: &Serve, folder: &Path) -> Result<Option<(TcpListener, Sett
     let Some(address) = args.http else { return Ok(None) };
     listen_allowed(address, args.public_url.is_some(), args.plain_http)?;
     let password = Password::read(args.password_file.as_deref(), std::env::var_os(PASSWORD_ENV))?;
+    let mcp = if args.mcp_http {
+        let file = args.mcp_token_file.as_deref().ok_or_else(|| anyhow!("--mcp-http needs --mcp-token-file (`inkboard-server mcp-token` makes a token)"))?;
+        Some(Mcp { token: McpToken::read(file, &password)?, read_only: args.mcp_read_only })
+    } else {
+        None
+    };
     let web = args.web_dir.as_deref().map(|dir| WebDir::open(dir, env!("CARGO_PKG_VERSION"))).transpose()?;
     // the client is served without the password: no secret may be in its folder
-    for secret in [Some(folder), args.password_file.as_deref()].into_iter().flatten() {
+    for secret in [Some(folder), args.password_file.as_deref(), args.mcp_token_file.as_deref()].into_iter().flatten() {
         if web.as_ref().is_some_and(|web| web.holds(secret)) {
             bail!("{} is inside --web-dir, from which everybody could download it", secret.display());
         }
@@ -173,6 +194,7 @@ fn prepare_page(args: &Serve, folder: &Path) -> Result<Option<(TcpListener, Sett
         timing: Timing::default(),
         clock: Arc::new(SystemClock::default()),
         log: Arc::new(say),
+        mcp,
     };
     Ok(Some((listener, settings)))
 }
@@ -183,6 +205,10 @@ fn open_page(listener: TcpListener, settings: Settings) -> Result<(http::Page, h
     match settings.rules.public_origin() {
         Some(public) => say(&format!("home page: {public}/ (listening on {address})")),
         None => say(&format!("home page: http://{address}/")),
+    }
+    if settings.mcp.is_some() {
+        let how = if settings.mcp.as_ref().is_some_and(|m| m.read_only) { "read-only" } else { "it can write on every board of the folder" };
+        say(&format!("remote agent: /mcp is open to whoever holds the token ({how})"));
     }
     if settings.plain_warning {
         say("WARNING: no https: whoever listens to the network can read the password of the home page, its sessions and the links");
@@ -477,5 +503,9 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Serve(args) => serve(&args),
         Command::Restore(args) => restore(&args),
+        Command::McpToken => {
+            println!("{}", random_token(&mut OsEntropy)?);
+            Ok(())
+        }
     }
 }
