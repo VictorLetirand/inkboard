@@ -15,8 +15,8 @@ inkboard-net = { path = "../inkboard-net" }
 inkboard-session = { path = "../inkboard-session" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-# Only to be told to stop (Ctrl+C, SIGTERM).
-tokio = { version = "1", default-features = false, features = ["rt", "signal"] }
+# Only to be told to stop (signals, console events).
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "signal"] }
 
 [dev-dependencies]
 base64 = "0.23.1"

@@ -13,7 +13,7 @@ usual links, from a browser or from the application, and the file is saved as th
 cargo run --release -p inkboard-server -- serve plan.inkboard --create
 ```
 
-The links are written to `plan.inkboard.links` (add `--show-links` to also print them). Stop with Ctrl+C or SIGTERM: guests are told,
+The links are written to `plan.inkboard.links` (add `--show-links` to also print them). Stop with Ctrl+C, SIGTERM or by closing the terminal (on Windows also Ctrl+Break): guests are told,
 the board is saved, the network is closed.
 
 With Docker:

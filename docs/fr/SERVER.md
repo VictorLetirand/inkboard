@@ -14,7 +14,7 @@ n'est là pour les accepter.
 cargo run --release -p inkboard-server -- serve plan.inkboard --create
 ```
 
-Les liens sont écrits dans `plan.inkboard.links` (`--show-links` les affiche aussi). Arrêt par Ctrl+C ou SIGTERM : les invités sont
+Les liens sont écrits dans `plan.inkboard.links` (`--show-links` les affiche aussi). Arrêt par Ctrl+C, SIGTERM ou en fermant le terminal (sous Windows, Ctrl+Break aussi) : les invités sont
 prévenus, le tableau est enregistré, le réseau est fermé.
 
 Avec Docker :

@@ -29,7 +29,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Serves one board until stopped (Ctrl+C or SIGTERM). Whoever holds a link gets in, with the rights of that link.
+    /// Serves one board until stopped (Ctrl+C, SIGTERM or closing the terminal). Whoever holds a link gets in, with its rights.
     Serve(Serve),
 }
 
@@ -110,24 +110,51 @@ fn links_text(server: &Server, addr: &HostAddress, web_page: &str) -> Result<Str
     Ok(out)
 }
 
+/// Resolves when the system asks the program to end: Ctrl+C, SIGTERM, or the terminal being closed. Registered at once, so that a
+/// request made before anybody waits is not missed.
+#[cfg(unix)]
+fn stop_requested() -> std::io::Result<impl Future<Output = ()> + Send> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
+        }
+    })
+}
+
+/// Resolves when the system asks the program to end: Ctrl+C, Ctrl+Break, the console window being closed, or the machine shutting
+/// down. Not a logoff, which Windows also reports when somebody else leaves. Registered at once, as above.
+#[cfg(windows)]
+fn stop_requested() -> std::io::Result<impl Future<Output = ()> + Send> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+    let mut interrupt = ctrl_c()?;
+    let mut brk = ctrl_break()?;
+    let mut close = ctrl_close()?;
+    let mut shutdown = ctrl_shutdown()?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+            _ = shutdown.recv() => {}
+        }
+    })
+}
+
 /// Sets `stop` when the program is asked to end. On its own thread, which is the only place that needs an async runtime.
 fn watch_for_stop(stop: Arc<AtomicBool>) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    #[cfg(unix)]
-    let mut terminate = {
+    let requested = {
         let _guard = runtime.enter();
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?
+        stop_requested()?
     };
     std::thread::Builder::new().name("inkboard-signals".to_owned()).spawn(move || {
-        runtime.block_on(async {
-            #[cfg(unix)]
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-            }
-            #[cfg(not(unix))]
-            let _ = tokio::signal::ctrl_c().await;
-        });
+        runtime.block_on(requested);
         stop.store(true, Ordering::SeqCst);
     })?;
     Ok(())
