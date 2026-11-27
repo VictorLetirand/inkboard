@@ -631,6 +631,7 @@ fn alt_click_ignores_the_badge_and_selects_what_is_under_it() {
     let under = b.t.add_rect(322.0, 120.0, 40.0, 40.0);
     b.t.app().sel.clear();
     b.t.h.step();
+    let objects_before = b.t.objects().len();
     let at = badge(&mut b.t, &source).center();
     b.t.h.input_mut().modifiers = Modifiers::ALT;
     b.t.mv(at);
@@ -639,16 +640,10 @@ fn alt_click_ignores_the_badge_and_selects_what_is_under_it() {
     b.t.h.input_mut().modifiers = Modifiers::NONE;
     b.t.h.step();
     assert_eq!(b.t.app().ed.current, b.first, "Alt+click followed the link");
-    // Alt on an object is the application's own gesture (it works on a copy of the object): what matters is that it acted on the object under
-    // the badge, at the same place, and not on the badge
-    let selected = b.t.app().sel.clone();
-    assert_eq!(selected.len(), 1, "nothing was selected under the badge");
-    let (picked, expected) = (b.t.frame(&selected[0]), b.t.frame(&under));
-    assert_eq!(
-        (picked.x, picked.y, picked.w, picked.h),
-        (expected.x, expected.y, expected.w, expected.h),
-        "Alt+click did not act on the object under the badge"
-    );
+    // the object under the badge is selected, and it is not duplicated (Alt on an object normally works on a copy of it)
+    assert_eq!(b.t.app().sel, vec![under.clone()], "Alt+click did not select the object under the badge");
+    assert_eq!(b.t.objects().len(), objects_before, "Alt+click on a badge duplicated an object");
+    assert!(b.t.app().drag.is_none(), "Alt+click on a badge started a gesture");
     // without Alt the same click follows the link
     b.t.app().sel.clear();
     click_badge(&mut b.t, &source);

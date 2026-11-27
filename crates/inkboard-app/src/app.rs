@@ -346,9 +346,14 @@ impl App {
         match std::fs::read(&kp) {
             Ok(bytes) => match Keymap::decode_text(&bytes).and_then(|text| Keymap::from_json(&text)) {
                 Ok((km, ignored)) => {
-                    self.keymap = km;
+                    let mut notes = Vec::new();
                     if ignored > 0 {
-                        self.toast(&tr!("Shortcuts: {} invalid entries ignored", ignored));
+                        notes.push(tr!("Shortcuts: {} invalid entries ignored", ignored));
+                    }
+                    notes.extend(km.abandoned_notice());
+                    self.keymap = km;
+                    if !notes.is_empty() {
+                        self.toast(&notes.join(" - "));
                     }
                 }
                 Err(e) => self.toast(&tr!("Shortcuts file ignored: {}", e)),

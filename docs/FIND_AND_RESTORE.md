@@ -10,7 +10,7 @@
 - **How:** upper and lower case do not matter, accents do (`ete` does not find `été`), and a part of a word is enough. Objects on hidden layers are skipped; locked objects are found.
 - **Moving between results:** **Enter** goes to the next one, **Shift+Enter** to the previous one (it wraps around), the arrow buttons do the same, **Esc** or the cross closes the bar. The counter shows `2 / 7`; "No results" is shown when nothing matches.
 - **A jump** changes page when needed, selects the object (the whole group if it is grouped) and centers it without zooming in further.
-- Searching never modifies the board (nothing is added to undo) and also works when you are a read-only guest. It is not available during a presentation.
+- Searching never modifies the board (nothing is added to undo). It is not available during a presentation. If your shortcut file already gives Ctrl+F to another command, that assignment is kept, you are told once at startup, and the search has no shortcut until you set one in *Keyboard shortcuts* (the menu entry always works).
 
 ## Restore points
 

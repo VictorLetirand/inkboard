@@ -10,7 +10,7 @@
 - **Comment :** la casse ne compte pas, les accents comptent (`ete` ne trouve pas `été`), un morceau de mot suffit. Les objets des calques masqués sont ignorés ; les objets verrouillés sont trouvés.
 - **Passer d'un résultat à l'autre :** **Entrée** va au suivant, **Maj+Entrée** au précédent (en boucle), les boutons fléchés font de même, **Échap** ou la croix ferme la barre. Le compteur affiche `2 / 7` ; « Aucun résultat » s'affiche si rien ne correspond.
 - **Un saut** change de page si besoin, sélectionne l'objet (tout le groupe s'il est groupé) et le centre sans zoomer davantage.
-- La recherche ne modifie jamais le tableau (rien n'est ajouté à l'annulation) et fonctionne aussi en tant qu'invité en lecture seule. Elle n'est pas disponible pendant une présentation.
+- La recherche ne modifie jamais le tableau (rien n'est ajouté à l'annulation). Elle n'est pas disponible pendant une présentation. Si votre fichier de raccourcis donne déjà Ctrl+F à une autre commande, cette attribution est conservée, un message l'indique une fois au démarrage, et la recherche reste sans raccourci tant que vous n'en réglez pas un dans *Raccourcis clavier* (l'entrée de menu fonctionne toujours).
 
 ## Points de restauration
 

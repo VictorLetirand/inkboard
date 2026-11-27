@@ -15,6 +15,9 @@ use std::time::Duration;
 /// Window width below which the toolbar moves under the title bar (`@media (max-width:1180px)`).
 pub const NARROW: f32 = 1180.0;
 
+/// Right edge of the widest the title card gets (unsaved, in French: 325.8 px), with a little margin.
+const TITLE_CARD_ROOM: f32 = 330.0;
+
 /// Window width below which the row of tools does not fit any more (it then scrolls sideways).
 const TOOLS_ROW_WIDTH: f32 = 820.0;
 
@@ -142,11 +145,11 @@ fn tool_card(app: &mut App, ctx: &Context, narrow: bool) {
         (Align2::LEFT_TOP, vec2(12.0, 62.0))
     } else {
         // centered, unless the title card (which grows with the language) is in the way: then just right of it
-        let rect = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)));
-        let title_right = rect("title").map_or(330.0, |r| r.right());
-        let tools_width = rect("tools").map_or(724.0, |r| r.width());
+        // The room reserved is that of the widest title card (unsaved, in French), not the card's width of the moment: the bar must not
+        // jump when a stroke makes the board "unsaved" or saving makes it "saved".
+        let tools_width = ctx.memory(|m| m.area_rect(egui::Id::new("tools"))).map_or(724.0, |r| r.width());
         let centered_left = (ctx.content_rect().width() - tools_width) / 2.0;
-        (Align2::CENTER_TOP, vec2((title_right + 12.0 - centered_left).max(0.0), 12.0))
+        (Align2::CENTER_TOP, vec2((TITLE_CARD_ROOM + 12.0 - centered_left).max(0.0), 12.0))
     };
     theme::floating(ctx, "tools", anchor, offset, 4, |ui| {
         if narrow && ctx.content_rect().width() < TOOLS_ROW_WIDTH {
@@ -1011,5 +1014,84 @@ mod top_row_tests {
             assert!(near(tools, egui::Rect::from_min_max(egui::pos2(12.0, 62.0), egui::pos2(736.0, 106.0))), "tool bar {tools:?}");
             set_for_thread(None);
         }
+    }
+
+    /// Window of the given width in a state of the title card: `clean` (nothing to say), `dirty` (unsaved) or `saved` (a file, no change).
+    fn app_in_state(width: f32, french: bool, state: &str) -> T {
+        let mut t = app(width, french);
+        match state {
+            "dirty" => {}
+            "clean" => t.app().saved_rev = t.app().ed.revision(),
+            _ => {
+                let file = std::env::temp_dir().join(format!("inkboard-top-row-{}.inkboard", inkboard_core::Id::new()));
+                t.app().save_to(&file);
+                std::fs::remove_file(&file).ok();
+            }
+        }
+        for _ in 0..4 {
+            t.h.step();
+        }
+        t
+    }
+
+    #[test]
+    fn the_tool_bar_does_not_move_when_the_title_card_changes_width() {
+        let mut failures = Vec::new();
+        for width in [1180.0, 1200.0, 1280.0, 1360.0, 1400.0, 1440.0] {
+            for french in [false, true] {
+                let rects: Vec<(String, egui::Rect)> = ["clean", "dirty", "saved"]
+                    .iter()
+                    .map(|state| {
+                        let t = app_in_state(width, french, state);
+                        let r = (state.to_string(), card(&t, "tools"));
+                        set_for_thread(None);
+                        r
+                    })
+                    .collect();
+                if rects.iter().any(|(_, r)| (r.min - rects[0].1.min).length() > 0.01) {
+                    failures.push(format!("{width} px, {}: {rects:?}", if french { "fr" } else { "en" }));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "the tool bar jumps with the state of the title card:\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn the_session_bar_never_crosses_the_title_card_or_the_tool_bar_at_any_width() {
+        let mut failures = Vec::new();
+        let mut width = 360.0;
+        while width <= 2560.0 {
+            for french in [false, true] {
+                for host in ["", "Victor's very long whiteboard of the quarterly review"] {
+                    set_for_thread(french.then_some(Lang::Fr));
+                    let mut t = app(width, french);
+                    t.app().join.force_banner = Some(host.to_owned());
+                    for _ in 0..5 {
+                        t.h.step();
+                    }
+                    let who = format!("{width} px, {}, host {host:?}", if french { "fr" } else { "en" });
+                    let Some(bar) = t.h.ctx.memory(|m| m.area_rect(egui::Id::new("guest-bar"))) else {
+                        failures.push(format!("{who}: no session bar"));
+                        continue;
+                    };
+                    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0));
+                    if bar.left() < -0.5 && width >= 560.0 {
+                        failures.push(format!("{who}: the bar leaves the window: {bar:?}"));
+                    }
+                    for name in ["title", "tools"] {
+                        let other = card(&t, name);
+                        let i = bar.intersect(other);
+                        if i.width() > 0.5 && i.height() > 0.5 {
+                            failures.push(format!("{who}: the bar {bar:?} crosses {name} {other:?}"));
+                        }
+                    }
+                    let _ = screen;
+                    set_for_thread(None);
+                }
+            }
+            width += 20.0;
+        }
+        set_for_thread(None);
+        assert!(failures.is_empty(), "{} problems, for example:\n{}", failures.len(), failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
     }
 }

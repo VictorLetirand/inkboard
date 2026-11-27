@@ -340,14 +340,22 @@ pub fn is_reserved(sc: Shortcut) -> bool {
         || (sc.ctrl && !sc.shift && !sc.alt && matches!(sc.key, Key::C | Key::X | Key::V))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Keymap {
     map: BTreeMap<Action, Vec<Shortcut>>,
+    /// Default shortcuts dropped when the file was read because the file gave them to another command (not part of the comparison).
+    abandoned: Vec<(Action, Shortcut)>,
+}
+
+impl PartialEq for Keymap {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
+    }
 }
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self { map: Action::ALL.into_iter().map(|a| (a, Keymap::default_for(a))).collect() }
+        Self { map: Action::ALL.into_iter().map(|a| (a, Keymap::default_for(a))).collect(), abandoned: Vec::new() }
     }
 }
 
@@ -399,6 +407,21 @@ impl Keymap {
             Action::ToolLaser => vec![S::key(Key::F)],
             Action::Present => vec![S::key(Key::F5)],
         }
+    }
+
+    /// Default shortcuts given up when the file was read (the file already gave them to another command).
+    pub fn abandoned(&self) -> &[(Action, Shortcut)] {
+        &self.abandoned
+    }
+
+    /// What to tell the user about [`Keymap::abandoned`], once, when the file is read.
+    pub fn abandoned_notice(&self) -> Option<String> {
+        let sentences: Vec<String> = self
+            .abandoned()
+            .iter()
+            .map(|(a, sc)| crate::i18n::tr!("{} is already used by another command: \"{}\" has no shortcut.", sc.label(), crate::i18n::t(a.label())))
+            .collect();
+        (!sentences.is_empty()).then(|| sentences.join(" "))
     }
 
     pub fn bindings(&self, a: Action) -> &[Shortcut] {
@@ -534,6 +557,7 @@ impl Keymap {
         let claimed: Vec<Shortcut> = given.iter().flat_map(|a| km.bindings(*a).to_vec()).collect();
         for a in Action::ALL.into_iter().filter(|a| !given.contains(a)) {
             if let Some(list) = km.map.get_mut(&a) {
+                km.abandoned.extend(list.iter().filter(|s| claimed.contains(s)).map(|s| (a, *s)));
                 list.retain(|s| !claimed.contains(s));
             }
         }
@@ -700,5 +724,24 @@ mod tests {
         assert_eq!(km.bindings(Action::Find), [Shortcut::ctrl(Key::G)]);
         let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"edit.find":[]}}"#).unwrap();
         assert!(km.bindings(Action::Find).is_empty(), "an explicit empty list removes the shortcut");
+    }
+
+    #[test]
+    fn an_abandoned_default_shortcut_is_reported_once_with_its_command() {
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert_eq!(km.abandoned(), [(Action::Find, Shortcut::ctrl(Key::F))]);
+        let notice = km.abandoned_notice().expect("the user must be told");
+        assert!(notice.contains("Ctrl+F") && notice.contains("Find in board"), "{notice}");
+        // nothing to say without a clash, for a default file, or when the file itself chose the search's shortcut
+        assert_eq!(Keymap::default().abandoned_notice(), None);
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["K"]}}"#).unwrap();
+        assert_eq!(km.abandoned_notice(), None);
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"edit.find":[],"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert_eq!(km.abandoned_notice(), None, "the search is in the file: nothing was abandoned behind the user's back");
+        // several at once give one message
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F","Ctrl+A"]}}"#).unwrap();
+        assert_eq!(km.abandoned().len(), 2);
+        let notice = km.abandoned_notice().unwrap();
+        assert!(notice.contains("Ctrl+F") && notice.contains("Ctrl+A"), "{notice}");
     }
 }

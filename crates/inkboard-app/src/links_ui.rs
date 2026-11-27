@@ -161,17 +161,27 @@ pub enum Press {
     Follow(Id),
     /// Do nothing: a broken badge, or the second press of the double click that just made a jump.
     Swallow,
+    /// Alt on a badge: select what is under it at this world point, without the copy that Alt makes of an object.
+    SelectUnder(inkboard_core::Pt),
 }
 
 impl Press {
     pub fn apply(self, app: &mut App) {
-        if let Press::Follow(object) = self {
-            app.follow_link(&object);
+        match self {
+            Press::Follow(object) => app.follow_link(&object),
+            Press::Swallow => {}
+            Press::SelectUnder(at) => {
+                let tolerance = 6.0 / app.ed.page().view.zoom;
+                match app.pick_at(at, tolerance).map(|i| app.ed.page().objects[i].id.clone()) {
+                    Some(id) => app.select_with_groups(&[id]),
+                    None => app.sel.clear(),
+                }
+            }
         }
     }
 }
 
-pub fn press(app: &mut App, cam: &Cam, at: egui::Pos2, now: f64) -> Option<Press> {
+pub fn press(app: &mut App, cam: &Cam, at: egui::Pos2, now: f64, alt: bool) -> Option<Press> {
     if app.presenting {
         return None;
     }
@@ -183,6 +193,9 @@ pub fn press(app: &mut App, cam: &Cam, at: egui::Pos2, now: f64) -> Option<Press
         return None;
     }
     let hit = badge_rects(app, cam).into_iter().rev().find(|b| b.rect.contains(at))?;
+    if alt {
+        return Some(Press::SelectUnder(cam.w(at)));
+    }
     if hit.inactive {
         return Some(Press::Swallow);
     }
