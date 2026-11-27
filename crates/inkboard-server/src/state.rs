@@ -2,6 +2,7 @@
 //! only serve it. A served folder has one network identity for all its boards ([`ServerState`]), and each board keeps only its own
 //! link keys ([`BoardState`]).
 
+use crate::folder::fold_id;
 use anyhow::{Context, Result, bail};
 use inkboard_host::HostKeys;
 use inkboard_session::crypto::{Entropy, KEY_LEN, OsEntropy, SessionKey};
@@ -53,6 +54,8 @@ impl std::fmt::Debug for State {
 /// The content of `<board>.serve` for a board of a served folder (version 2).
 #[derive(Clone, PartialEq, Eq)]
 pub struct BoardState {
+    /// The identifier of the board the file was made for, folded ([`fold_id`]): a copy taken to another board is refused.
+    pub board: String,
     /// Keys of the edit and read-only links.
     pub keys: HostKeys,
     /// Number of times the board was loaded so far.
@@ -99,6 +102,7 @@ struct Stored {
 #[serde(deny_unknown_fields)]
 struct StoredBoard {
     version: u32,
+    board: String,
     edit: String,
     view: String,
     starts: u32,
@@ -244,22 +248,30 @@ impl State {
 }
 
 impl BoardState {
-    /// A state with new keys.
+    /// A state with new keys for the board `id`.
     ///
     /// # Errors
     /// When the system gives no randomness.
-    pub fn fresh() -> Result<Self> {
-        Ok(Self { keys: HostKeys::generate(&mut OsEntropy)?, starts: 0 })
+    pub fn fresh(id: &str) -> Result<Self> {
+        Ok(Self { board: fold_id(id), keys: HostKeys::generate(&mut OsEntropy)?, starts: 0 })
     }
 
-    /// Reads `path`; `None` when there is no such file. A file that cannot be understood, or that `serve <file>` wrote, is an error:
-    /// replacing it would silently end links already given.
+    /// Reads `path`, the state file of the board `id`; `None` when there is no such file. A file that cannot be understood, that
+    /// `serve <file>` wrote, or that was made for another board (copied or renamed) is an error: replacing it would silently end
+    /// links already given, and using it would let the links of one board open another.
     ///
     /// # Errors
     /// When the file exists and cannot be used.
-    pub fn load(path: &Path) -> Result<Option<Self>> {
+    pub fn load(path: &Path, id: &str) -> Result<Option<Self>> {
         let Some(text) = read_if_there(path)? else { return Ok(None) };
-        Self::parse(&text).with_context(|| format!("{} was left as it is", path.display())).map(Some)
+        let state = Self::parse(&text).and_then(|state| {
+            // the name it records is not quoted: what a file says does not go to the log
+            if state.board != fold_id(id) {
+                bail!("it was made for a board of another name (copied or renamed): delete it to make new links for this one");
+            }
+            Ok(state)
+        });
+        state.with_context(|| format!("{} was left as it is", path.display())).map(Some)
     }
 
     fn parse(text: &str) -> Result<Self> {
@@ -274,7 +286,7 @@ impl BoardState {
         if keys.edit == keys.view {
             bail!("its two keys are the same");
         }
-        Ok(Self { keys, starts: s.starts })
+        Ok(Self { board: s.board, keys, starts: s.starts })
     }
 
     /// New link keys: the links given so far stop working.
@@ -301,8 +313,13 @@ impl BoardState {
     /// # Errors
     /// The I/O error; the previous file is then left as it was.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let stored =
-            StoredBoard { version: BOARD_VERSION, edit: to_hex(self.keys.edit.as_bytes()), view: to_hex(self.keys.view.as_bytes()), starts: self.starts };
+        let stored = StoredBoard {
+            version: BOARD_VERSION,
+            board: self.board.clone(),
+            edit: to_hex(self.keys.edit.as_bytes()),
+            view: to_hex(self.keys.view.as_bytes()),
+            starts: self.starts,
+        };
         save_private(&stored, path)
     }
 }

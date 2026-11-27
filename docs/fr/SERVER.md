@@ -67,8 +67,9 @@ place. `--max-guests` et les quotas des invités valent pour chaque tableau. Au 
 d'avoir dit quel tableau elles demandent, 5 secondes chacune.
 
 **Tableaux refusés.** Un seul serveur sert un dossier, et un tableau servi par `serve <fichier>` ne l'est pas en même temps par le
-dossier, ni l'inverse. Un fichier `.serve` copié d'un tableau à un autre fait refuser le second (dans l'ordre des noms). Un fichier
-`.serve` écrit par `serve <fichier>` n'est pas repris : le tableau n'est pas servi et le fichier reste tel quel ; supprimez-le pour créer
+dossier, ni l'inverse. Un fichier `.serve` note le tableau pour lequel il a été créé : copié vers un autre tableau, ou renommé avec le
+sien, il est refusé et le journal dit de le supprimer pour créer de nouveaux liens. Deux tableaux dont les fichiers contiennent les
+mêmes clés ne sont jamais servis tous les deux. Un fichier `.serve` écrit par `serve <fichier>` n'est pas repris : le tableau n'est pas servi et le fichier reste tel quel ; supprimez-le pour créer
 de nouveaux liens. De même, `serve <fichier>` refuse le fichier `.serve` d'un dossier.
 
 **Nouveaux liens.** Arrêtez le serveur, puis relancez-le avec `--new-links <nom>` (à répéter pour plusieurs tableaux) ou

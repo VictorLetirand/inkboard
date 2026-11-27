@@ -177,12 +177,12 @@ fn identifiers_that_differ_by_case_only_are_the_same() {
 fn a_board_of_a_folder_keeps_two_keys_and_a_count_and_never_shows_them() {
     let dir = Dir::new("board-state");
     let path = beside(&dir.board("plan"), ".serve");
-    assert_eq!(BoardState::load(&path).unwrap(), None);
-    let mut state = BoardState::fresh().unwrap();
+    assert_eq!(BoardState::load(&path, "plan").unwrap(), None);
+    let mut state = BoardState::fresh("plan").unwrap();
     let first = state.next_start().unwrap();
     assert!(state.next_start().unwrap() > first);
     state.save(&path).unwrap();
-    assert_eq!(BoardState::load(&path).unwrap(), Some(state.clone()));
+    assert_eq!(BoardState::load(&path, "plan").unwrap(), Some(state.clone()));
     let stored = std::fs::read_to_string(&path).unwrap();
     assert!(stored.contains("\"version\": 2") && !stored.contains("identity") && !stored.contains("relay"), "{stored}");
     let secrets = secrets(&stored);
@@ -195,10 +195,17 @@ fn a_board_of_a_folder_keeps_two_keys_and_a_count_and_never_shows_them() {
     let same_twice = stored.replace(secrets[1], secrets[0]);
     for damaged in ["", "{", "{\"version\": 2}", &stored.replace("\"version\": 2", "\"version\": 3"), &stored.replace(secrets[0], "zz"), &same_twice] {
         std::fs::write(&path, damaged).unwrap();
-        let error = format!("{:#}", BoardState::load(&path).unwrap_err());
+        let error = format!("{:#}", BoardState::load(&path, "plan").unwrap_err());
         assert!(secrets.iter().all(|s| !error.contains(s)), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged, "left as it was");
     }
+
+    // made for one board: another cannot use it; a name that differs by case only is the same board
+    state.save(&path).unwrap();
+    assert_eq!(BoardState::load(&path, "PLAN").unwrap(), Some(state));
+    let error = format!("{:#}", BoardState::load(&path, "plan 2").unwrap_err());
+    assert!(error.contains("another name") && error.contains("delete it") && error.contains("plan.inkboard.serve"), "{error}");
+    assert!(secrets.iter().all(|s| !error.contains(s)), "{error}");
 }
 
 #[test]
@@ -208,12 +215,12 @@ fn neither_mode_takes_over_the_state_of_the_other() {
 
     State::fresh().unwrap().save(&path).unwrap();
     let alone = std::fs::read_to_string(&path).unwrap();
-    let error = format!("{:#}", BoardState::load(&path).unwrap_err());
+    let error = format!("{:#}", BoardState::load(&path, "plan").unwrap_err());
     assert!(error.contains("serve <file>") && error.contains("delete it"), "{error}");
     assert!(secrets(&alone).iter().all(|s| !error.contains(s)), "{error}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), alone, "left as it was");
 
-    BoardState::fresh().unwrap().save(&path).unwrap();
+    BoardState::fresh("plan").unwrap().save(&path).unwrap();
     let folded = std::fs::read_to_string(&path).unwrap();
     let error = format!("{:#}", State::load_or_fresh(&path).unwrap_err());
     assert!(error.contains("served folder"), "{error}");
@@ -540,7 +547,7 @@ fn each_link_arrives_on_its_own_board_and_changes_and_files_stay_there() {
     assert_eq!(run.ids(), ["Mon sch\u{e9}ma", "Plan (v2)"]);
     assert!(run.loaded().is_empty(), "nothing is read before somebody comes");
     for id in run.ids() {
-        assert_eq!(BoardState::load(&beside(&dir.board(&id), ".serve")).unwrap().unwrap().starts, 0);
+        assert_eq!(BoardState::load(&beside(&dir.board(&id), ".serve"), &id).unwrap().unwrap().starts, 0);
     }
 
     let mut anna = run.join("Anna", &ticket(&dir, "Mon sch\u{e9}ma", Role::Edit));
@@ -599,7 +606,7 @@ fn a_first_frame_that_no_board_opens_loads_nothing() {
         assert_eq!(stranger.recv(), None, "{name}");
     }
     assert!(run.loaded().is_empty(), "{:?}", run.loaded());
-    assert_eq!(BoardState::load(&beside(&dir.board("plan"), ".serve")).unwrap().unwrap().starts, 0, "no numbers used");
+    assert_eq!(BoardState::load(&beside(&dir.board("plan"), ".serve"), "plan").unwrap().unwrap().starts, 0, "no numbers used");
 }
 
 #[test]
@@ -619,7 +626,10 @@ fn a_copied_serve_file_refuses_the_second_board() {
     Run::start(&dir).stop();
     // a copy named as file managers name them: its file name sorts before the original's
     make_board(&dir, "a - copy");
-    std::fs::copy(beside(&dir.board("a"), ".serve"), beside(&dir.board("a - copy"), ".serve")).unwrap();
+    // and edited to name the copy, so that only the keys tell
+    let edited = read(&beside(&dir.board("a"), ".serve")).replace("\"board\": \"a\"", "\"board\": \"a - copy\"");
+    assert!(edited.contains("a - copy"), "{}", edited.len());
+    std::fs::write(beside(&dir.board("a - copy"), ".serve"), edited).unwrap();
     let copy = read(&beside(&dir.board("a - copy"), ".serve"));
     let mut run = Run::start(&dir);
     run.pass(3 * SCAN_MS, &mut []);
@@ -632,6 +642,42 @@ fn a_copied_serve_file_refuses_the_second_board() {
     std::fs::remove_file(beside(&dir.board("a - copy"), ".serve")).unwrap();
     run.pass(SCAN_MS, &mut []);
     assert_eq!(run.ids(), ["a", "a - copy"]);
+}
+
+/// The state file says which board it was made for: wherever it is copied or renamed, its links do not follow.
+#[test]
+fn a_state_file_taken_to_another_board_is_refused_whatever_the_order_of_names() {
+    let dir = with_boards("bound", &["plan"]);
+    Run::start(&dir).stop();
+    let original = ticket(&dir, "plan", Role::Edit);
+    // a name that comes before the original's
+    make_board(&dir, "Copy of plan");
+    std::fs::copy(beside(&dir.board("plan"), ".serve"), beside(&dir.board("Copy of plan"), ".serve")).unwrap();
+    let copy = read(&beside(&dir.board("Copy of plan"), ".serve"));
+
+    let mut run = Run::start(&dir);
+    assert_eq!(run.ids(), ["plan"], "{:?}", run.log);
+    assert_eq!(run.said("[Copy of plan] not served"), 1, "{:?}", run.log);
+    assert_eq!(run.said("delete it to make new links"), 1, "{:?}", run.log);
+    let anna = run.join("Anna", &original);
+    assert_eq!(anna.client.doc().name, "plan");
+    run.stop();
+
+    // alone as well: the original is gone, and its links lead nowhere
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    std::fs::remove_file(beside(&dir.board("plan"), ".serve")).unwrap();
+    assert!(Folder::open(&dir.0).unwrap().new_links(&Revoke::Boards(vec!["Copy of plan".to_owned()])).is_err());
+    let mut run = Run::start(&dir);
+    assert!(run.ids().is_empty(), "{:?}", run.ids());
+    let stale = run.join("Stale", &original);
+    assert!(!stale.client.has_snapshot());
+    assert_eq!(read(&beside(&dir.board("Copy of plan"), ".serve")), copy, "left as it was");
+
+    // removing what the message names gives the board links of its own
+    std::fs::remove_file(beside(&dir.board("Copy of plan"), ".serve")).unwrap();
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["Copy of plan"]);
+    assert_ne!(ticket(&dir, "Copy of plan", Role::Edit).key, original.key);
 }
 
 #[test]
@@ -1007,7 +1053,7 @@ fn a_board_that_cannot_be_read_does_not_stop_the_others_nor_show_its_content() {
         }
         assert_eq!(run.said(&format!("[{id}] ERROR: not served")), 1, "{:?}", run.log);
         assert_eq!(&read(&dir.board(id)), content, "left alone");
-        assert_eq!(BoardState::load(&beside(&dir.board(id), ".serve")).unwrap().unwrap().starts, 0, "no numbers used");
+        assert_eq!(BoardState::load(&beside(&dir.board(id), ".serve"), id).unwrap().unwrap().starts, 0, "no numbers used");
     }
     assert_eq!(run.said("SECRETWORDS"), 0, "{:?}", run.log);
     assert_eq!(run.said("newer version (v999)"), 1, "{:?}", run.log);
@@ -1230,7 +1276,7 @@ fn the_program_keeps_serving_one_board_as_before() {
     assert!(refused!(board, "--new-links").contains("not-a-url"));
     assert_ne!(read(&serve), after);
 
-    BoardState::fresh().unwrap().save(&serve).unwrap();
+    BoardState::fresh("plan").unwrap().save(&serve).unwrap();
     let folded = read(&serve);
     assert!(refused!(board, "--new-links").contains("served folder"));
     assert_eq!(read(&serve), folded);

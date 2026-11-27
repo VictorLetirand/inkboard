@@ -63,8 +63,9 @@ place. `--max-guests` and the quotas of guests apply to each board. At most 64 c
 they want, for 5 seconds each.
 
 **Refused boards.** One server only serves a folder, and a board served by `serve <file>` is not served by the folder at the same time,
-nor the other way round. A `.serve` file copied from one board to another gets the second one (in the order of names) refused. A
-`.serve` file written by `serve <file>` is not taken over: the board is not served and the file is left as it is; delete it to make new
+nor the other way round. A `.serve` file records the board it was made for: copied to another board, or renamed along with its board,
+it is refused, and the log says to delete it so that new links are made. Two boards whose files hold the same keys are never both
+served. A `.serve` file written by `serve <file>` is not taken over: the board is not served and the file is left as it is; delete it to make new
 links. Conversely, `serve <file>` refuses the `.serve` file of a folder.
 
 **New links.** Stop the server, then start it with `--new-links <name>` (repeat it for several boards) or `--new-links --all`. Deleting a

@@ -293,7 +293,7 @@ impl Folder {
             bail!("there is no board of that name in {}", self.dir.display());
         }
         let lock = lock(&path)?;
-        let Some(mut state) = BoardState::load(&serve)? else { return Ok(None) };
+        let Some(mut state) = BoardState::load(&serve, id)? else { return Ok(None) };
         state.new_links()?;
         Ok(Some((path, state, lock)))
     }
@@ -595,7 +595,7 @@ impl FolderServer {
         let serve = beside(&path, ".serve");
         plain_or_absent(&serve)?;
         // left by a board of that name that was removed: a new board does not give its former guests a way in
-        if let Some(mut state) = BoardState::load(&serve)? {
+        if let Some(mut state) = BoardState::load(&serve, id)? {
             state.new_links()?;
             state.save(&serve)?;
         }
@@ -696,9 +696,9 @@ impl FolderServer {
         }
         let lock = lock(&path)?;
         let serve = beside(&path, ".serve");
-        let (state, fresh) = match BoardState::load(&serve)? {
+        let (state, fresh) = match BoardState::load(&serve, id)? {
             Some(state) => (state, false),
-            None => (BoardState::fresh()?, true),
+            None => (BoardState::fresh(id)?, true),
         };
         let keys = [&state.keys.edit, &state.keys.view];
         // a first frame must name one board only
