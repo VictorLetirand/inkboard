@@ -2512,3 +2512,22 @@ fn mermaid_export_names_the_file_and_tells_what_it_leaves_out() {
     assert_eq!(files[0].data.as_ref().err().map(String::as_str), Some(""), "an empty error means nothing to export");
     assert_eq!(App::mermaid_note(&Page::new("x")), None);
 }
+
+#[test]
+fn the_final_export_message_keeps_what_was_left_out() {
+    let mut t = T::new();
+    let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+    let b = t.add_rect(600.0, 100.0, 120.0, 80.0);
+    t.app().ed.connect(&a, &b);
+    t.app().ed.insert(Object::new_pen(vec![Pt::new(0.0, 0.0), Pt::new(9.0, 9.0)], false, Style::default()));
+    let req = crate::app::ExportReq { ext: "mmd", pages: vec![0], selection_only: false, scale: 2 };
+    let (_, dropped) = t.app().export_files(&req);
+    assert_eq!(dropped, 1);
+    t.app().report_export(&req, dropped, "Exported: plan.mmd");
+    let message = t.app().toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+    assert!(message.starts_with("Exported: plan.mmd"), "{message}");
+    assert!(message.to_lowercase().contains("freehand"), "the list of what was left out is missing: {message}");
+    // nothing left out: the message alone
+    t.app().report_export(&req, 0, "Exported: plan.mmd");
+    assert_eq!(t.app().toast.as_ref().map(|(m, _)| m.as_str()), Some("Exported: plan.mmd"));
+}

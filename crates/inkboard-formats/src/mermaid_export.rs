@@ -198,9 +198,15 @@ pub(crate) fn analyze(page: &Page) -> (Flowchart, Skipped, usize) {
     // titles: the free text near the top of a frame
     let mut texts: Vec<usize> = (0..boxes.len()).filter(|&i| boxes[i].1.geom == BoxGeom::Text).collect();
     texts.sort_by(|&a, &b| boxes[a].2.y.total_cmp(&boxes[b].2.y).then(boxes[a].2.x.total_cmp(&boxes[b].2.x)).then(a.cmp(&b)));
+    let linked: std::collections::HashSet<&Id> = visible
+        .iter()
+        .filter_map(|o| if let Kind::Connector(c) = &o.kind { Some([c.start.target(), c.end.target()]) } else { None })
+        .flatten()
+        .flatten()
+        .collect();
     let mut titled = vec![false; flow.subs.len()];
     let mut is_title = vec![false; boxes.len()];
-    for &t in &texts {
+    for &t in texts.iter().filter(|&&t| !linked.contains(&boxes[t].0.id)) {
         // a title may be wider than its frame: it belongs to the smallest frame that holds its top left corner
         let corner = Pt::new(boxes[t].2.x, boxes[t].2.y);
         let Some(f) = frames.iter().copied().filter(|&f| boxes[f].2.contains(corner)).min_by(|&a, &b| area(&boxes[a].2).total_cmp(&area(&boxes[b].2))) else {
@@ -251,12 +257,18 @@ pub(crate) fn analyze(page: &Page) -> (Flowchart, Skipped, usize) {
                     skipped.unlinked_arrows += 1;
                     continue;
                 };
+                // an arrow with a head at its start only is written forward
+                let (from, to, start, end) = if c.head_start != Arrowhead::None && c.head_end == Arrowhead::None {
+                    (to, from, false, true)
+                } else {
+                    (from, to, c.head_start != Arrowhead::None, c.head_end != Arrowhead::None)
+                };
                 flow.links.push(FlowLink {
                     from,
                     to,
                     label: c.label.as_ref().map(|l| normalize(&l.text.to_plain())).unwrap_or_default(),
-                    start: c.head_start != Arrowhead::None,
-                    end: c.head_end != Arrowhead::None,
+                    start,
+                    end,
                     stroke: if o.style.width >= THICK_FROM {
                         Stroke::Thick
                     } else if o.style.dash != Dash::Solid {
@@ -279,8 +291,13 @@ const TITLE_BAND: f64 = 60.0;
 /// Stroke width from which an arrow is a thick one (`==>`).
 const THICK_FROM: f64 = 4.0;
 
+/// A label written between the quotes; a text that is empty is written as a space, since `""` is not read the same everywhere.
+fn quoted(label: &str) -> String {
+    if label.is_empty() { " ".to_owned() } else { escape(label) }
+}
+
 fn node_text(i: usize, n: &FlowNode) -> String {
-    let label = escape(&n.label);
+    let label = quoted(&n.label);
     let (open, close) = match n.shape {
         NodeShape::Rect => ("[", "]"),
         NodeShape::Round => ("(", ")"),
@@ -313,7 +330,7 @@ fn link_text(l: &FlowLink) -> String {
 
 fn write_sub(flow: &Flowchart, k: usize, depth: usize, out: &mut Vec<String>) {
     let pad = "    ".repeat(depth);
-    out.push(format!("{pad}subgraph s{}[\"{}\"]", k + 1, escape(&flow.subs[k].title)));
+    out.push(format!("{pad}subgraph s{}[\"{}\"]", k + 1, quoted(&flow.subs[k].title)));
     for (i, n) in flow.nodes.iter().enumerate().filter(|(_, n)| n.sub == Some(k)) {
         out.push(format!("{pad}    {}", node_text(i, n)));
     }
@@ -488,6 +505,53 @@ mod tests {
         assert_eq!(export(&p2).text, out.text);
     }
 
+    #[test]
+    fn an_arrow_with_a_head_at_its_start_only_is_written_forward() {
+        let mut p = Page::new("p");
+        let a = shape(&mut p, BoxGeom::Rect, 0.0, 0.0, 120.0, 60.0, "A");
+        let b = shape(&mut p, BoxGeom::Rect, 300.0, 0.0, 120.0, 60.0, "B");
+        let id = link(&mut p, &a, &b, "back");
+        if let Some(Kind::Connector(c)) = p.objects.iter_mut().find(|o| o.id == id).map(|o| &mut o.kind) {
+            c.head_start = Arrowhead::Triangle;
+            c.head_end = Arrowhead::None;
+        }
+        let text = export(&p).text;
+        assert!(text.contains("n2 -->|\"back\"| n1"), "{text}");
+        assert!(!text.contains("<--"), "{text}");
+    }
+
+    #[test]
+    fn a_shape_without_text_and_a_frame_without_title_are_not_written_empty() {
+        let mut p = Page::new("p");
+        shape(&mut p, BoxGeom::Rect, 0.0, 0.0, 400.0, 300.0, "");
+        shape(&mut p, BoxGeom::Rect, 50.0, 100.0, 100.0, 60.0, "");
+        let text = export(&p).text;
+        assert!(!text.contains("\"\""), "{text}");
+        assert!(text.contains("subgraph s1[\" \"]") && text.contains("n1[\" \"]"), "{text}");
+        // and it comes back as the same two nodes, without text
+        let back = page_of(&text);
+        let (flow, _, _) = analyze(&back);
+        assert_eq!((flow.nodes.len(), flow.subs.len()), (1, 1));
+        assert!(flow.nodes[0].label.is_empty() && flow.subs[0].title.is_empty(), "{flow:?}");
+    }
+
+    #[test]
+    fn a_free_text_that_has_arrows_stays_a_node_even_near_the_top_of_a_frame() {
+        let mut p = Page::new("p");
+        shape(&mut p, BoxGeom::Rect, 0.0, 0.0, 500.0, 300.0, "");
+        let inside = shape(&mut p, BoxGeom::Rect, 50.0, 150.0, 100.0, 60.0, "Inside");
+        let note = shape(&mut p, BoxGeom::Text, 20.0, 10.0, 120.0, 30.0, "Linked note");
+        link(&mut p, &note, &inside, "");
+        let titled = {
+            let mut q = Page::new("q");
+            q.objects = p.objects.iter().filter(|o| !matches!(o.kind, Kind::Connector(_))).cloned().collect();
+            analyze(&q).0
+        };
+        assert_eq!(titled.subs[0].title, "Linked note", "without the arrow it is the title");
+        let (flow, _, _) = analyze(&p);
+        assert_eq!(flow.subs[0].title, "", "{flow:?}");
+        assert!(flow.nodes.iter().any(|n| n.label == "Linked note") && flow.links.len() == 1, "{flow:?}");
+    }
     mod properties {
         use super::*;
         use proptest::prelude::*;

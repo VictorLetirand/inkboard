@@ -672,14 +672,6 @@ impl App {
     /// (the web build downloads each file instead).
     pub fn run_export(&mut self, req: &ExportReq) {
         let (files, dropped) = self.export_files(req);
-        if dropped > 0 {
-            if req.ext == "mmd" {
-                let note = req.pages.first().and_then(|&i| self.ed.doc.pages.get(i)).and_then(Self::mermaid_note);
-                self.toast(&note.unwrap_or_default());
-            } else {
-                self.toast(&tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped));
-            }
-        }
         let ext = req.ext;
         let mime = match ext {
             "png" => "image/png",
@@ -696,12 +688,12 @@ impl App {
             };
             if platform::DOWNLOADS {
                 match platform::download(&f.name, mime, bytes) {
-                    Ok(()) => self.toast(&tr!("Downloaded: {}", f.name)),
+                    Ok(()) => self.report_export(req, dropped, &tr!("Downloaded: {}", f.name)),
                     Err(e) => self.toast(&tr!("Cannot export: {}", e)),
                 }
             } else if let Some(p) = platform::pick_save_path(&f.name, ext, &[ext]) {
                 match std::fs::write(&p, bytes) {
-                    Ok(()) => self.toast(&tr!("Exported: {}", p.display())),
+                    Ok(()) => self.report_export(req, dropped, &tr!("Exported: {}", p.display())),
                     Err(e) => self.toast(&tr!("Cannot export: {}", e)),
                 }
             }
@@ -736,7 +728,23 @@ impl App {
         if !problems.is_empty() {
             msg = format!("{msg} · {}", problems.join(" · "));
         }
-        self.toast(&msg);
+        if problems.is_empty() {
+            self.report_export(req, dropped, &msg);
+        } else {
+            self.toast(&msg);
+        }
+    }
+
+    /// The final message of a successful export, with what the format could not hold: said after the result, so that nothing covers it.
+    pub fn report_export(&mut self, req: &ExportReq, dropped: usize, done: &str) {
+        let note = if dropped == 0 {
+            None
+        } else if req.ext == "mmd" {
+            req.pages.first().and_then(|&i| self.ed.doc.pages.get(i)).and_then(Self::mermaid_note)
+        } else {
+            Some(tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped))
+        };
+        self.toast(&note.map_or_else(|| done.to_owned(), |n| format!("{done}. {n}")));
     }
 
     pub fn import_mermaid(&mut self, text: &str, new_board: bool) -> Result<(), String> {
