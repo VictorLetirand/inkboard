@@ -92,6 +92,7 @@ Mêmes icônes (jeu SVG du prototype), mêmes couleurs, mêmes boutons segmenté
 - **Menu Insérer** : bloc de code (police à chasse fixe, coloration syntaxique avec choix du langage), **formule LaTeX composée** (vraie typographie TeX, police STIX Two Math embarquée : fractions, racines, sommes, intégrales, matrices ; double-clic pour la modifier, couleur = couleur de trait, source conservée),
   pastilles de vote (outil dédié).
 - **Présentation** (F5) : plein écran sans interface, flèches / espace / Page↓ pour changer de page, Échap pour quitter ; **minuteur** (menu Affichage).
+- **Rechercher et restaurer** : **Ctrl+F** cherche le texte de toutes les pages (formes, notes, code, cellules de tableau, étiquettes de flèches, sources de formules) et saute de résultat en résultat ; *Créer un point de restauration* / *Points de restauration…* conservent des copies complètes d'un tableau, faites à la main ou automatiquement, qui s'ouvrent comme un nouveau tableau non enregistré sans rien écraser (pas dans le navigateur, ni dans une session partagée) - voir [rechercher et points de restauration](docs/fr/FIND_AND_RESTORE.md).
 - **Pointeur laser** (F) : une traînée rouge qui s'efface, pour montrer sans dessiner ; en présentation, F l'active.
 - **Exports** : draw.io, Excalidraw, JSON Canvas, SVG, PNG, **PDF vectoriel**.
 - **Agents (MCP)** : `inkboard-mcp --root <dossier>` expose 29 outils (formes, connecteurs liés, tableaux, code, formules, Mermaid, mise en page, export, icônes de la bibliothèque intégrée (28 800), `render` qui renvoie le tableau en image, `batch` pour enchaîner plusieurs opérations en un appel). **Ressources MCP** (tableau affiché, fichiers) avec notifications d'abonnement, outil `board_changes` (ce que vous avez modifié depuis le dernier regard de l'agent), insertion d'images. **Mode direct** : application ouverte, l'agent agit sur le tableau affiché (une étape d'annulation par appel, il voit votre sélection) ; sinon il modifie le fichier et l'application le recharge seule.
@@ -155,6 +156,7 @@ Cliquez sur **Partager** (en bas à droite) pour obtenir un lien ; les personnes
 
 ## Documentation
 
+- [Rechercher et points de restauration](docs/fr/FIND_AND_RESTORE.md)
 - [Architecture et décisions](docs/fr/ARCHITECTURE.md)
 - [Feuille de route et état des « plaintes » des utilisateurs](docs/fr/ROADMAP.md)
 

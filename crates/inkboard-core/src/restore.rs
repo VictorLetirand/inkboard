@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 pub const KEEP: usize = 20;
 /// Sub-folder shared by the boards that were never saved.
 pub const UNTITLED: &str = "untitled";
+/// A point dated more than this after the one just written is taken for one made while the clock was ahead (and is purged first);
+/// a point another process wrote a moment ago is not. Also the age after which an empty reserved file is swept.
+pub const MARGIN_SECS: u64 = 300;
 
 const MANUAL_PREFIX: &str = "manual-";
 const AUTO_PREFIX: &str = "auto-";
@@ -120,11 +123,27 @@ pub fn points(root: &Path, key: &str) -> std::io::Result<Vec<Point>> {
             continue;
         }
         if let Some(point) = item.file_name().to_str().and_then(|name| point_at(&dir, name)) {
-            found.push(point);
+            // an empty file is a name reserved by a writer that is still at work (or was killed): not a point yet
+            if item.metadata().is_ok_and(|m| m.len() > 0) {
+                found.push(point);
+            }
         }
     }
     found.sort_by_key(|p| std::cmp::Reverse((p.time, p.seq)));
     Ok(found)
+}
+
+/// Removes the empty files left by writers killed between reserving their name and renaming their file: those whose name is at least
+/// [`MARGIN_SECS`] older than `now`. Younger ones may still be written.
+fn sweep_stale(root: &Path, key: &str, now: u64) {
+    let dir = board_dir(root, key);
+    let Ok(read) = std::fs::read_dir(&dir) else { return };
+    for item in read.flatten() {
+        let stale = item.file_name().to_str().and_then(|name| point_at(&dir, name)).is_some_and(|p| p.time + MARGIN_SECS <= now);
+        if stale && item.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
 }
 
 /// Like [`points`], each with the name and page count of its board, or the reason it cannot be read (corrupt, too recent).
@@ -133,13 +152,68 @@ pub fn points(root: &Path, key: &str) -> std::io::Result<Vec<Point>> {
 ///
 /// The I/O error of reading an existing folder; an unreadable point is reported in its entry instead.
 pub fn list(root: &Path, key: &str) -> std::io::Result<Vec<Entry>> {
-    Ok(points(root, key)?
+    list_cached(root, key, &mut SummaryCache::default())
+}
+
+/// What was read about the points already listed, so that listing again reads only the new ones. A point file is never modified once
+/// written, so its size and modification time tell whether the summary is still good.
+#[derive(Debug, Default)]
+pub struct SummaryCache {
+    known: std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Summary)>,
+}
+
+/// [`list`] through a [`SummaryCache`]; only readable points are cached (a damaged one is read again, and shown again as damaged).
+///
+/// # Errors
+///
+/// The I/O error of reading an existing folder.
+pub fn list_cached(root: &Path, key: &str, cache: &mut SummaryCache) -> std::io::Result<Vec<Entry>> {
+    let listed = points(root, key)?;
+    cache.known.retain(|path, _| listed.iter().any(|p| &p.path == path));
+    Ok(listed
         .into_iter()
         .map(|point| {
-            let summary = serial::load(&point.path).map(|doc| Summary { name: doc.name, pages: doc.pages.len() });
+            let stamp = std::fs::metadata(&point.path).ok().map(|m| (m.len(), m.modified().ok()));
+            if let (Some((len, modified)), Some((cached_len, cached_modified, summary))) = (stamp, cache.known.get(&point.path))
+                && len == *cached_len
+                && modified == *cached_modified
+            {
+                return Entry { summary: Ok(summary.clone()), point };
+            }
+            let summary = summarize(&point.path);
+            if let (Ok(summary), Some((len, modified))) = (&summary, stamp) {
+                cache.known.insert(point.path.clone(), (len, modified, summary.clone()));
+            }
             Entry { point, summary }
         })
         .collect())
+}
+
+#[derive(serde::Deserialize)]
+struct LightEnvelope {
+    format: String,
+    version: u32,
+    document: LightDocument,
+}
+
+#[derive(serde::Deserialize)]
+struct LightDocument {
+    name: String,
+    pages: Vec<serde::de::IgnoredAny>,
+}
+
+/// The name and page count of a point, checked as far as the list needs: the file is scanned as JSON but the pages and the images
+/// are skipped, never built. A point that passes can still fail to open if its content is damaged deeper down: opening reports it.
+fn summarize(path: &Path) -> Result<Summary, LoadError> {
+    let text = std::fs::read_to_string(path)?;
+    let light: LightEnvelope = serde_json::from_str(serial::strip_bom(&text))?;
+    if !serial::is_native_format(&light.format) {
+        return Err(LoadError::WrongFormat(light.format));
+    }
+    if light.version > serial::VERSION {
+        return Err(LoadError::TooNew(light.version));
+    }
+    Ok(Summary { name: light.document.name, pages: light.document.pages.len() })
 }
 
 /// Reads the board of a point.
@@ -179,17 +253,23 @@ pub fn create_sparing(root: &Path, key: &str, doc: &Document, kind: Kind, now: u
     std::fs::create_dir_all(&dir)?;
     let mut seq = 0;
     let point = loop {
-        let name = file_name(kind, now, seq);
-        let path = dir.join(&name);
-        if !path.exists() {
-            break Point { path, kind, time: now, seq };
+        let path = dir.join(file_name(kind, now, seq));
+        // the name is reserved by creating the file: another process writing in the same second takes the next one
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => break Point { path, kind, time: now, seq },
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
         }
         seq += 1;
         if seq > 999 {
             return Err(LoadError::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "too many restore points in the same second")));
         }
     };
-    write_point(doc, &point.path)?;
+    if let Err(e) = write_point(doc, &point.path) {
+        let _ = std::fs::remove_file(&point.path);
+        return Err(e);
+    }
+    sweep_stale(root, key, now);
     let _ = purge_sparing(root, key, Some(&point), spare);
     Ok(point)
 }
@@ -204,7 +284,7 @@ pub fn purge(root: &Path, key: &str) -> std::io::Result<usize> {
 }
 
 /// [`purge`], sparing `new` and `opened` (each counted among the [`KEEP`] of its kind) wherever they fall in the order.
-/// When `new` is given, the points dated after it (a clock that was ahead) go first, the furthest in the future first, then the oldest.
+/// When `new` is given, the points dated more than [`MARGIN_SECS`] after it (a clock that was ahead) go first, the furthest in the future first, then the oldest.
 fn purge_sparing(root: &Path, key: &str, new: Option<&Point>, opened: Option<&Point>) -> std::io::Result<usize> {
     let all = points(root, key)?;
     let spared = |p: &Point| new.is_some_and(|n| n.path == p.path) || opened.is_some_and(|o| o.path == p.path);
@@ -214,7 +294,7 @@ fn purge_sparing(root: &Path, key: &str, new: Option<&Point>, opened: Option<&Po
         let (kept_anyway, others): (Vec<&Point>, Vec<&Point>) = all.iter().filter(|p| p.kind == kind).partition(|p| spared(p));
         let excess = others.len().saturating_sub(KEEP.saturating_sub(kept_anyway.len()));
         // `others` is newest first: the points after `new` come first in it, the oldest are at its end
-        let (later, earlier): (Vec<&Point>, Vec<&Point>) = others.into_iter().partition(|p| new.is_some_and(|n| (p.time, p.seq) > (n.time, n.seq)));
+        let (later, earlier): (Vec<&Point>, Vec<&Point>) = others.into_iter().partition(|p| new.is_some_and(|n| p.time > n.time.saturating_add(MARGIN_SECS)));
         for point in later.into_iter().chain(earlier.into_iter().rev()).take(excess) {
             match std::fs::remove_file(&point.path) {
                 Ok(()) => removed += 1,
@@ -417,5 +497,111 @@ mod tests {
         assert!(point.path.exists());
         assert!(times.contains(&6_000), "an old point went before the ones dated in the future: {times:?}");
         assert!(!times.contains(&6_019), "the furthest in the future should go first: {times:?}");
+    }
+
+    #[test]
+    fn processes_writing_in_the_same_second_never_share_a_name() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (root, doc) = (dir.0.clone(), doc.clone());
+                std::thread::spawn(move || (0..2).map(|_| create(&root, "k", &doc, Kind::Auto, 1_000).unwrap().path).collect::<Vec<_>>())
+            })
+            .collect();
+        let mut paths: Vec<PathBuf> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 16, "two writers chose the same name");
+        assert_eq!(points(&dir.0, "k").unwrap().len(), 16);
+        assert!(list(&dir.0, "k").unwrap().iter().all(|e| e.summary.is_ok()), "a point was overwritten or left half-written");
+    }
+
+    #[test]
+    fn the_list_reads_only_the_name_and_the_page_count() {
+        let dir = Dir::new();
+        let board = board_dir(&dir.0, "k");
+        std::fs::create_dir_all(&board).unwrap();
+        // valid JSON whose pages are not boards pages: a full load would refuse it, the list does not build them
+        let text = r#"{"format":"inkboard","version":2,"document":{"name":"Light","pages":[{"x":1},{"y":2}],"assets":{"a":"not base64 at all"}}}"#;
+        std::fs::write(board.join(file_name(Kind::Manual, 10, 0)), text).unwrap();
+        let listed = list(&dir.0, "k").unwrap();
+        assert_eq!(listed[0].summary.as_ref().unwrap(), &Summary { name: "Light".into(), pages: 2 });
+        assert!(load(&listed[0].point).is_err(), "opening still checks the whole board");
+    }
+
+    #[test]
+    fn the_cache_skips_points_it_already_read_and_rereads_changed_ones() {
+        let dir = Dir::new();
+        let point = create(&dir.0, "k", &Document::new("first"), Kind::Manual, 10).unwrap();
+        let mut cache = SummaryCache::default();
+        assert_eq!(list_cached(&dir.0, "k", &mut cache).unwrap()[0].summary.as_ref().unwrap().name, "first");
+        // same size and modification time: the cached summary is used (the content is not read again)
+        let modified = std::fs::metadata(&point.path).unwrap().modified().unwrap();
+        let text = std::fs::read_to_string(&point.path).unwrap().replace("first", "FIRST");
+        std::fs::write(&point.path, &text).unwrap();
+        std::fs::File::options().write(true).open(&point.path).unwrap().set_modified(modified).unwrap();
+        assert_eq!(list_cached(&dir.0, "k", &mut cache).unwrap()[0].summary.as_ref().unwrap().name, "first");
+        // another size: read again
+        std::fs::write(&point.path, text.replace("FIRST", "FIRST AND MORE")).unwrap();
+        assert_eq!(list_cached(&dir.0, "k", &mut cache).unwrap()[0].summary.as_ref().unwrap().name, "FIRST AND MORE");
+        // a removed point leaves the cache
+        std::fs::remove_file(&point.path).unwrap();
+        assert!(list_cached(&dir.0, "k", &mut cache).unwrap().is_empty());
+        assert!(cache.known.is_empty());
+    }
+
+    #[test]
+    fn a_failed_creation_leaves_neither_the_reserved_name_nor_a_partial_file() {
+        let dir = Dir::new();
+        let board = board_dir(&dir.0, "k");
+        // a folder where the temporary file must go: the write fails after the name was reserved
+        std::fs::create_dir_all(board.join(file_name(Kind::Manual, 10, 0).replace(".json", ".tmp-save"))).unwrap();
+        assert!(create(&dir.0, "k", &Document::new("a"), Kind::Manual, 10).is_err());
+        assert!(points(&dir.0, "k").unwrap().is_empty(), "the reserved name was left behind");
+    }
+
+    #[test]
+    fn an_empty_reserved_point_is_not_counted_and_a_stale_one_is_removed() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        let board = board_dir(&dir.0, "k");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Manual, 10_000 + t).unwrap();
+        }
+        // a writer killed between reserving its name and renaming its file leaves an empty point
+        let stale = board.join(file_name(Kind::Manual, 1_000, 0));
+        let fresh = board.join(file_name(Kind::Manual, 10_000 + 5_000, 7));
+        std::fs::write(&stale, "").unwrap();
+        std::fs::write(&fresh, "").unwrap();
+        assert_eq!(points(&dir.0, "k").unwrap().len(), KEEP, "an empty point counts");
+        assert!(list(&dir.0, "k").unwrap().iter().all(|e| e.summary.is_ok()), "an empty point is listed as damaged");
+        // the next creation keeps the 20 real points (and itself), and sweeps the old empty file only
+        let point = create(&dir.0, "k", &doc, Kind::Manual, 15_100).unwrap();
+        assert!(point.path.exists());
+        let real = points(&dir.0, "k").unwrap();
+        assert_eq!(real.len(), KEEP);
+        assert!(
+            real.iter().any(|p| p.time == 10_019),
+            "a real point went to make room for an empty one: {:?}",
+            real.iter().map(|p| p.time).collect::<Vec<_>>()
+        );
+        assert!(!stale.exists(), "an empty point older than a few minutes stays");
+        assert!(fresh.exists(), "a reservation that may still be written was removed");
+    }
+
+    #[test]
+    fn a_point_written_a_moment_later_by_another_process_is_not_future() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Manual, 1_000 + t).unwrap();
+        }
+        // the new point is in the middle of the others, a few seconds apart: the oldest goes, not the latest
+        let point = create(&dir.0, "k", &doc, Kind::Manual, 1_010).unwrap();
+        let times: Vec<u64> = points(&dir.0, "k").unwrap().iter().map(|p| p.time).collect();
+        assert!(point.path.exists());
+        assert!(times.contains(&1_019), "a point written just after was treated as dated in the future: {times:?}");
+        assert!(!times.contains(&1_000), "{times:?}");
     }
 }

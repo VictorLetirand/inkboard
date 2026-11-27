@@ -1,4 +1,4 @@
-//! Messages of the session protocol (version 7). All messages travel encrypted (see `crypto`) and encoded by a `Codec`.
+//! Messages of the session protocol (version 8). All messages travel encrypted (see `crypto`) and encoded by a `Codec`.
 
 use crate::error::{Error, Result};
 use crate::wire::WireOp;
@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 /// v6: connectors carry an attachment side (`End::Bound.side`) and a label position (`Connector.label_pos`, `label_offset`), and texts a vertical
 /// alignment (`Label.valign`), that a v5 peer would drop when it edits them.
 /// v7: a peer whose version is between `MIN_PROTO` and `PROTO_VERSION` is admitted read-only instead of refused.
-pub const PROTO_VERSION: u32 = 7;
+/// v8: objects carry an optional page link (`Object.link`) that a v7 peer would drop when it edits them (it is admitted read-only).
+pub const PROTO_VERSION: u32 = 8;
 
 /// Oldest version that can still join (read-only) a session of a newer one.
 /// Rule when the protocol changes: adding an optional field to an object or to a message only raises `PROTO_VERSION`; adding an enum
@@ -405,4 +406,19 @@ pub enum Message {
     Pong {
         nonce: u64,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_v7_peer_joins_a_v8_session_read_only() {
+        assert_eq!(PROTO_VERSION, 8);
+        assert_eq!(MIN_PROTO, 7, "the link is an optional field: v7 peers are still admitted");
+        assert_eq!(compat(PROTO_VERSION, 7), Ok(Compat::ReadOnly));
+        assert_eq!(compat(7, PROTO_VERSION), Ok(Compat::ReadOnly));
+        assert_eq!(compat(PROTO_VERSION, PROTO_VERSION), Ok(Compat::Same));
+        assert!(compat(PROTO_VERSION, 6).is_err());
+    }
 }

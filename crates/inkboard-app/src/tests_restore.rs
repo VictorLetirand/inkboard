@@ -553,3 +553,47 @@ fn opening_the_oldest_point_does_not_purge_it() {
     assert!(oldest.path.exists(), "the point that was being opened was purged");
     assert!(points_of(&dir, None).iter().any(|p| p.time == 1_000), "the board kept by the opening is missing");
 }
+
+#[test]
+fn a_board_reloaded_after_an_outside_change_resets_the_tracking() {
+    let dir = TempDir::new();
+    let file = dir.0.join("watched.inkboard.json");
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    t.app().save_to(&file);
+    t.h.step();
+    // another program rewrites the file (a different modification time is forced: the filesystem clock can be coarse)
+    let mut doc = inkboard_core::serial::load(&file).unwrap();
+    doc.name = "changed elsewhere".to_owned();
+    inkboard_core::serial::save(&doc, &file).unwrap();
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    t.app().last_watch = crate::platform::Instant::now().checked_sub(std::time::Duration::from_secs(1)).unwrap();
+    t.h.step();
+    assert_eq!(t.app().ed.doc.name, "changed elsewhere", "setup: the board was not reloaded");
+    set_now(1_000 + 700);
+    t.h.step();
+    assert!(points_of(&dir, Some(&file)).is_empty(), "the reloaded board inherited the changes of the one it replaced");
+}
+
+#[test]
+fn the_window_list_uses_the_summaries_it_already_read() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().ed.doc.name = "Before".to_owned();
+    t.app().create_restore_point();
+    t.app().open_restore_window();
+    t.h.step();
+    t.h.step();
+    let point = points_of(&dir, None).remove(0);
+    let modified = std::fs::metadata(&point.path).unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(&point.path).unwrap().replace("Before", "Behind");
+    std::fs::write(&point.path, text).unwrap();
+    std::fs::File::options().write(true).open(&point.path).unwrap().set_modified(modified).unwrap();
+    t.app().restore.open = false;
+    t.app().open_restore_window();
+    t.h.step();
+    t.h.step();
+    assert_eq!(t.app().restore.listed_name(0), Some("Before".to_owned()), "the list read the file again");
+}

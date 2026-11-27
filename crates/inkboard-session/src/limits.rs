@@ -240,6 +240,9 @@ pub fn check_object(l: &Limits, o: &Object) -> Result<(), Violation> {
     if let Some(g) = &o.group {
         check_id(l, g)?;
     }
+    if let Some(link) = &o.link {
+        check_id(l, link)?;
+    }
     match &o.kind {
         Kind::Box(b) => {
             check_frame(l, &b.frame)?;
@@ -531,5 +534,31 @@ impl RateLimiter {
     }
     pub fn check(&mut self, now_ms: u64, what: &'static str) -> Result<(), Violation> {
         if self.allow(now_ms) { Ok(()) } else { Err(Violation::RateExceeded { what }) }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use inkboard_core::geom::Frame;
+    use inkboard_core::style::Style;
+    use inkboard_core::{BoxGeom, Label};
+
+    fn linked(link: &str) -> Object {
+        let mut o = Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 80.0, 40.0), Style::default(), Label::default());
+        o.link = Some(Id(link.into()));
+        o
+    }
+
+    #[test]
+    fn a_link_is_bounded_like_any_other_identifier() {
+        let l = Limits::default();
+        assert_eq!(check_object(&l, &linked("page-2")), Ok(()));
+        assert_eq!(check_object(&l, &linked(&"p".repeat(l.max_id_len))), Ok(()));
+        assert_eq!(check_object(&l, &linked(&"p".repeat(l.max_id_len + 1))), Err(Violation::BadId), "a link too long");
+        assert_eq!(check_object(&l, &linked(&"p".repeat(1_000_000))), Err(Violation::BadId), "a hostile link");
+        assert_eq!(check_object(&l, &linked("")), Err(Violation::BadId), "an empty link");
+        let hostile = WireOp::Put { page: Id("p".into()), object: Box::new(linked(&"x".repeat(5_000))) };
+        assert!(check_ops(&l, &[hostile]).is_err(), "the check also applies to the objects of an operation");
     }
 }

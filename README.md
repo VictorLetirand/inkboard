@@ -82,6 +82,7 @@ To build the installers yourself: `cargo install cargo-packager --locked`, then 
 - **Rich text:** select words inside any shape, table cell or arrow label and make them bold, italic, underlined, struck, coloured or highlighted.
 - **Icon library:** about 28,800 icons and shapes, offline — AWS, Azure, Google Cloud, Cisco, IBM, Kubernetes, flowchart / BPMN / UML-style shapes, electrical and process symbols, mockup widgets, 3,400 brand logos and 14,500 general-purpose icons — searchable from the toolbar ([details and licenses](docs/ICONS.md)).
 - **Formulas and code:** LaTeX typeset with the STIX Two Math font (fractions, roots, sums, integrals, matrices…), editable by double-click; syntax-coloured code blocks with a language picker (Rust, JavaScript/TypeScript, Python, C/C++, C#, Java, Go, Shell, SQL, JSON, HTML, CSS, YAML).
+- **Find and restore:** **Ctrl+F** searches the text of every page (shapes, notes, code, table cells, arrow labels, formula sources) and jumps from result to result; *Create restore point* / *Restore points…* keep full copies of a board, made by hand or automatically, that open as a new unsaved board without overwriting anything (not in the browser, nor in a shared session) - see [find and restore points](docs/FIND_AND_RESTORE.md).
 - **Present:** full-screen page-by-page mode (**F5**), countdown timer (bottom-right clock button), laser pointer (**F**).
 - **Import / export:**
 

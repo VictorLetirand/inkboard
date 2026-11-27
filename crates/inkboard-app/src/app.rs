@@ -143,6 +143,8 @@ pub struct App {
     pub search: Option<crate::search_ui::Search>,
     /// Restore points: folder (empty in tests), clock, window.
     pub restore: crate::restore_ui::RestoreUi,
+    /// Links from objects to pages: the pages to go back to.
+    pub links: crate::links_ui::Links,
     /// Interface language choice (system language, or forced).
     pub lang_pref: crate::i18n::Pref,
     /// Setting "Use built-in fonts" (the embedded set is also used during any shared session) and the set currently installed.
@@ -264,6 +266,7 @@ impl App {
             ui_dark: false,
             layers_open: false,
             search: None,
+            links: crate::links_ui::Links::default(),
             restore: crate::restore_ui::RestoreUi::new((restore && platform::PERSISTS).then(|| platform::data_dir().join("restore"))),
             lang_pref,
             fonts_pref,
@@ -343,9 +346,14 @@ impl App {
         match std::fs::read(&kp) {
             Ok(bytes) => match Keymap::decode_text(&bytes).and_then(|text| Keymap::from_json(&text)) {
                 Ok((km, ignored)) => {
-                    self.keymap = km;
+                    let mut notes = Vec::new();
                     if ignored > 0 {
-                        self.toast(&tr!("Shortcuts: {} invalid entries ignored", ignored));
+                        notes.push(tr!("Shortcuts: {} invalid entries ignored", ignored));
+                    }
+                    notes.extend(km.abandoned_notice());
+                    self.keymap = km;
+                    if !notes.is_empty() {
+                        self.toast(&notes.join(" - "));
                     }
                 }
                 Err(e) => self.toast(&tr!("Shortcuts file ignored: {}", e)),
@@ -442,6 +450,7 @@ impl App {
     pub fn new_document(&mut self) {
         self.ed.reset(Document::default());
         self.restore.reset_tracking();
+        self.links.clear();
         self.path = None;
         self.sel.clear();
         self.textures.clear();
@@ -477,6 +486,7 @@ impl App {
                 }
                 self.ed.reset(doc);
                 self.restore.reset_tracking();
+                self.links.clear();
                 self.sel.clear();
                 self.textures.clear();
                 self.fit_pending = true;
@@ -710,6 +720,7 @@ impl App {
             doc.pages[0].objects = objs;
             self.ed.reset(doc);
             self.restore.reset_tracking();
+            self.links.clear();
             self.path = None;
             self.sel.clear();
             self.fit_pending = true;

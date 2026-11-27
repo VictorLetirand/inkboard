@@ -325,6 +325,26 @@ impl Editor {
     pub fn set_locked(&mut self, ids: &[Id], locked: bool) {
         self.update_many(ids, |o| o.locked = locked);
     }
+
+    /// Links an object to another page, or removes its link (`None`). One undo step. Returns whether it was applied: a locked object, a read-only
+    /// editor, an unknown object, and a target that is not a page of the document or is the page of the object are refused.
+    pub fn set_link(&mut self, id: &Id, link: Option<Id>) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let page = self.page();
+        let Some(object) = page.get(id) else { return false };
+        if page.is_locked(object) {
+            return false;
+        }
+        if let Some(target) = &link
+            && (*target == page.id || self.doc.page(target).is_none())
+        {
+            return false;
+        }
+        self.update(id, |o| o.link = link);
+        true
+    }
     pub fn translate(&mut self, ids: &[Id], d: Pt) {
         self.update_many(ids, |o| o.translate(d));
     }
@@ -503,6 +523,58 @@ mod tests {
 
     fn shape(x: f64, y: f64) -> Object {
         Object::new_box(BoxGeom::Rect, Frame::new(x, y, 100.0, 50.0), Style::default(), Label::default())
+    }
+
+    #[test]
+    fn set_link_is_undoable_and_refused_for_locked_objects_missing_pages_and_read_only() {
+        let mut e = Editor::new(Document::default());
+        let first = e.current.clone();
+        let a = e.insert(shape(0.0, 0.0));
+        let detail = e.add_page("Detail");
+        e.current = first.clone();
+        let rev = e.revision();
+        assert!(e.set_link(&a, Some(detail.clone())));
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        assert!(e.undo());
+        assert_eq!(e.page().get(&a).unwrap().link, None);
+        assert!(e.redo());
+        assert!(e.set_link(&a, None), "a link is removed the same way");
+        assert_eq!(e.page().get(&a).unwrap().link, None);
+        assert!(e.undo(), "removing the link is one undo step");
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        assert_ne!(e.revision(), rev);
+
+        let before = e.revision();
+        assert!(!e.set_link(&a, Some(Id::from("no such page"))), "a page that does not exist");
+        assert!(!e.set_link(&a, Some(first.clone())), "the page the object is on");
+        assert!(!e.set_link(&Id::from("no such object"), Some(detail.clone())));
+        assert_eq!(e.revision(), before, "refused links change nothing");
+
+        e.set_locked(std::slice::from_ref(&a), true);
+        assert!(!e.set_link(&a, None), "a locked object keeps its link");
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        e.set_locked(std::slice::from_ref(&a), false);
+
+        e.set_read_only(true);
+        assert!(!e.set_link(&a, None));
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail));
+    }
+
+    #[test]
+    fn a_link_follows_copies_and_a_removed_page_keeps_it_for_undo() {
+        let mut e = Editor::new(Document::default());
+        let first = e.current.clone();
+        let a = e.insert(shape(0.0, 0.0));
+        let detail = e.add_page("Detail");
+        e.current = first;
+        assert!(e.set_link(&a, Some(detail.clone())));
+        let copies = e.duplicate(std::slice::from_ref(&a), Pt::new(30.0, 0.0));
+        assert_eq!(e.page().get(&copies[0]).unwrap().link, Some(detail.clone()), "a duplicate keeps the link");
+        e.remove_page(&detail);
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()), "the link of a deleted page is kept (broken)");
+        assert!(e.doc.page(&detail).is_none());
+        assert!(e.undo());
+        assert!(e.doc.page(&detail).is_some(), "undo brings the page back and the link works again");
     }
 
     #[test]
