@@ -122,7 +122,7 @@ fn secrets(text: &str) -> Vec<&str> {
 
 #[test]
 fn names_with_spaces_and_accents_are_identifiers() {
-    for id in ["plan", "Mon schéma", "Plan (v2)", "été 2026", "a..b", "CONSOLE", "com10", "Mon CON", "日本", &"é".repeat(MAX_ID_CHARS)] {
+    for id in ["plan", "Mon sch\u{e9}ma", "Plan (v2)", "été 2026", "a..b", "CONSOLE", "com10", "Mon CON", "日本", &"é".repeat(MAX_ID_CHARS)] {
         assert_eq!(check_id(id), Ok(()), "{id:?}");
     }
 }
@@ -169,7 +169,7 @@ fn hostile_names_are_not_identifiers() {
 
 #[test]
 fn identifiers_that_differ_by_case_only_are_the_same() {
-    assert_eq!(fold_id("Mon Schéma"), fold_id("mon SCHÉMA"));
+    assert_eq!(fold_id("Mon Sch\u{e9}ma"), fold_id("mon SCH\u{c9}MA"));
     assert_ne!(fold_id("plan"), fold_id("plans"));
 }
 
@@ -536,17 +536,17 @@ fn send_image(g: &mut Guest, seed: u8) -> (String, Object) {
 
 #[test]
 fn each_link_arrives_on_its_own_board_and_changes_and_files_stay_there() {
-    let dir = with_boards("two", &["Mon schéma", "Plan (v2)"]);
+    let dir = with_boards("two", &["Mon sch\u{e9}ma", "Plan (v2)"]);
     let mut run = Run::start(&dir);
-    assert_eq!(run.ids(), ["Mon schéma", "Plan (v2)"]);
+    assert_eq!(run.ids(), ["Mon sch\u{e9}ma", "Plan (v2)"]);
     assert!(run.loaded().is_empty(), "nothing is read before somebody comes");
     for id in run.ids() {
         assert_eq!(BoardState::load(&beside(&dir.board(&id), ".serve")).unwrap().unwrap().starts, 0);
     }
 
-    let mut anna = run.join("Anna", &ticket(&dir, "Mon schéma", Role::Edit));
-    assert_eq!(anna.client.doc().name, "Mon schéma");
-    assert_eq!(run.loaded(), ["Mon schéma"]);
+    let mut anna = run.join("Anna", &ticket(&dir, "Mon sch\u{e9}ma", Role::Edit));
+    assert_eq!(anna.client.doc().name, "Mon sch\u{e9}ma");
+    assert_eq!(run.loaded(), ["Mon sch\u{e9}ma"]);
     let mut bob = run.join("Bob", &ticket(&dir, "Plan (v2)", Role::Edit));
     let mut vera = run.join("Vera", &ticket(&dir, "Plan (v2)", Role::View));
     assert_eq!(bob.client.doc().name, "Plan (v2)");
@@ -559,7 +559,7 @@ fn each_link_arrives_on_its_own_board_and_changes_and_files_stay_there() {
     assert!(bob.put(boxed("bobs", 200.0), run.net.now()));
     run.pass(QUIET_MS + 200, &mut [&mut anna, &mut bob, &mut vera]);
 
-    let first = on_disk(&dir.board("Mon schéma"));
+    let first = on_disk(&dir.board("Mon sch\u{e9}ma"));
     let second = on_disk(&dir.board("Plan (v2)"));
     assert!(has(&first, "annas") && has(&first, "pic") && !has(&first, "bobs"));
     assert!(has(&second, "bobs") && !has(&second, "annas") && !has(&second, "pic"));
@@ -567,13 +567,13 @@ fn each_link_arrives_on_its_own_board_and_changes_and_files_stay_there() {
     assert!(vera.has("bobs") && !vera.has("annas") && !anna.has("bobs"));
     let guests: Vec<usize> = run.server.boards().iter().map(|b| b.guests).collect();
     assert_eq!(guests, [1, 2]);
-    assert_eq!(run.said("[Mon schéma] guest \"Anna\" joined"), 1, "{:?}", run.log);
+    assert_eq!(run.said("[Mon sch\u{e9}ma] guest \"Anna\" joined"), 1, "{:?}", run.log);
     assert_eq!(run.said("[Plan (v2)] guest \"Bob\" joined"), 1, "{:?}", run.log);
 
     // neither the log nor anything shown holds a key, a link or content
     let shown = format!("{:?} {:?}", run.server, Folder::open(&Dir::new("two-other").0).unwrap());
     let log = run.log.join("\n");
-    for id in ["Mon schéma", "Plan (v2)"] {
+    for id in ["Mon sch\u{e9}ma", "Plan (v2)"] {
         let stored = read(&beside(&dir.board(id), ".serve"));
         for role in [Role::Edit, Role::View] {
             let link = ticket(&dir, id, role).encode();
@@ -637,13 +637,13 @@ fn a_copied_serve_file_refuses_the_second_board() {
 
 #[test]
 fn only_ordinary_files_with_safe_names_are_served() {
-    let dir = with_boards("names", &["Mon schéma", "Plan (v2)"]);
+    let dir = with_boards("names", &["Mon sch\u{e9}ma", "Plan (v2)"]);
     let long = "a".repeat(MAX_ID_CHARS + 1);
     let hostile = [".cache", "pl\u{200B}an", "point.", &long];
     for id in hostile {
         make_board(&dir, id);
     }
-    let text = read(&dir.board("Mon schéma"));
+    let text = read(&dir.board("Mon sch\u{e9}ma"));
     std::fs::write(dir.0.join("Upper.INKBOARD"), &text).unwrap();
     std::fs::write(dir.0.join("notes.txt"), "not a board").unwrap();
     std::fs::create_dir(dir.0.join("sub")).unwrap();
@@ -655,7 +655,7 @@ fn only_ordinary_files_with_safe_names_are_served() {
     {
         use std::os::unix::fs::symlink;
         make_board(&dir, "CON");
-        make_board(&dir, "mon SCHÉMA");
+        make_board(&dir, "mon SCH\u{c9}MA");
         symlink(outside.board("target"), dir.board("link")).unwrap();
         // a link planted where a side file of the server goes
         make_board(&dir, "planted");
@@ -1095,14 +1095,14 @@ fn the_registry_lists_creates_and_renews_links_without_stopping() {
     let unloaded = BoardInfo { id: "plan".to_owned(), name: None, guests: 0, loaded: false };
     assert_eq!(run.server.handle(Request::List, &mut log).unwrap(), Reply::Boards(vec![unloaded]));
 
-    assert_eq!(run.server.handle(Request::Create("Mon schéma".to_owned()), &mut log).unwrap(), Reply::Done);
-    assert_eq!(run.ids(), ["Mon schéma", "plan"]);
-    assert_eq!(on_disk(&dir.board("Mon schéma")).name, "Mon schéma");
-    for refused in ["Mon schéma", "PLAN", "../up", "CON", ".hidden", ""] {
+    assert_eq!(run.server.handle(Request::Create("Mon sch\u{e9}ma".to_owned()), &mut log).unwrap(), Reply::Done);
+    assert_eq!(run.ids(), ["Mon sch\u{e9}ma", "plan"]);
+    assert_eq!(on_disk(&dir.board("Mon sch\u{e9}ma")).name, "Mon sch\u{e9}ma");
+    for refused in ["Mon sch\u{e9}ma", "PLAN", "../up", "CON", ".hidden", ""] {
         assert!(run.server.handle(Request::Create(refused.to_owned()), &mut log).is_err(), "{refused:?}");
     }
     assert!(run.server.handle(Request::NewLinks("nope".to_owned()), &mut log).is_err());
-    assert_eq!(run.ids(), ["Mon schéma", "plan"]);
+    assert_eq!(run.ids(), ["Mon sch\u{e9}ma", "plan"]);
 
     let old = ticket(&dir, "plan", Role::Edit);
     let mut anna = run.join("Anna", &old);
@@ -1125,19 +1125,19 @@ fn the_registry_lists_creates_and_renews_links_without_stopping() {
     assert!(anna.has("meanwhile"), "{:?}", anna.events);
 
     // a board nobody opened yet
-    let before = ticket(&dir, "Mon schéma", Role::Edit);
-    run.server.handle(Request::NewLinks("Mon schéma".to_owned()), &mut log).unwrap();
+    let before = ticket(&dir, "Mon sch\u{e9}ma", Role::Edit);
+    run.server.handle(Request::NewLinks("Mon sch\u{e9}ma".to_owned()), &mut log).unwrap();
     let stale = run.join("Stale 2", &before);
     assert!(!stale.client.has_snapshot());
-    let carl = run.join("Carl", &ticket(&dir, "Mon schéma", Role::Edit));
+    let carl = run.join("Carl", &ticket(&dir, "Mon sch\u{e9}ma", Role::Edit));
     assert!(carl.client.has_snapshot());
 
     // a new board of a removed name does not let the former guests in
-    let removed = ticket(&dir, "Mon schéma", Role::Edit);
-    std::fs::remove_file(dir.board("Mon schéma")).unwrap();
+    let removed = ticket(&dir, "Mon sch\u{e9}ma", Role::Edit);
+    std::fs::remove_file(dir.board("Mon sch\u{e9}ma")).unwrap();
     run.pass(SCAN_MS, &mut [&mut anna, &mut bob]);
-    run.server.handle(Request::Create("Mon schéma".to_owned()), &mut log).unwrap();
-    assert_ne!(ticket(&dir, "Mon schéma", Role::Edit).key, removed.key);
+    run.server.handle(Request::Create("Mon sch\u{e9}ma".to_owned()), &mut log).unwrap();
+    assert_ne!(ticket(&dir, "Mon sch\u{e9}ma", Role::Edit).key, removed.key);
     assert!(secrets(&read(&beside(&dir.board("plan"), ".serve"))).iter().all(|s| log.iter().all(|l| !l.contains(s))));
 }
 
