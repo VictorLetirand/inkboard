@@ -15,6 +15,7 @@ pub enum Action {
     Undo,
     Redo,
     SelectAll,
+    Find,
     Duplicate,
     Delete,
     Group,
@@ -52,7 +53,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 42] = [
         Action::New,
         Action::Open,
         Action::Save,
@@ -60,6 +61,7 @@ impl Action {
         Action::Undo,
         Action::Redo,
         Action::SelectAll,
+        Action::Find,
         Action::Duplicate,
         Action::Delete,
         Action::Group,
@@ -106,6 +108,7 @@ impl Action {
             Action::Undo => "edit.undo",
             Action::Redo => "edit.redo",
             Action::SelectAll => "edit.select_all",
+            Action::Find => "edit.find",
             Action::Duplicate => "edit.duplicate",
             Action::Delete => "edit.delete",
             Action::Group => "edit.group",
@@ -156,6 +159,7 @@ impl Action {
             Action::Undo => "Undo",
             Action::Redo => "Redo",
             Action::SelectAll => "Select all",
+            Action::Find => "Find in board",
             Action::Duplicate => "Duplicate",
             Action::Delete => "Delete",
             Action::Group => "Group",
@@ -196,7 +200,15 @@ impl Action {
     pub fn group(self) -> &'static str {
         match self {
             Action::New | Action::Open | Action::Save | Action::SaveAs => "File",
-            Action::Undo | Action::Redo | Action::SelectAll | Action::Duplicate | Action::Delete | Action::Group | Action::Ungroup | Action::EditText => "Edit",
+            Action::Undo
+            | Action::Redo
+            | Action::SelectAll
+            | Action::Find
+            | Action::Duplicate
+            | Action::Delete
+            | Action::Group
+            | Action::Ungroup
+            | Action::EditText => "Edit",
             Action::Front | Action::Forward | Action::Backward | Action::Back => "Order",
             Action::Zoom100 | Action::ZoomFit | Action::ZoomIn | Action::ZoomOut | Action::Present => "View",
             Action::Bold | Action::Italic | Action::Underline | Action::Strike => "Text",
@@ -351,6 +363,7 @@ impl Keymap {
             Action::Undo => vec![S::ctrl(Key::Z)],
             Action::Redo => vec![S::ctrl(Key::Y), S::ctrl_shift(Key::Z)],
             Action::SelectAll => vec![S::ctrl(Key::A)],
+            Action::Find => vec![S::ctrl(Key::F)],
             Action::Duplicate => vec![S::ctrl(Key::D)],
             Action::Delete => vec![S::key(Key::Delete), S::key(Key::Backspace)],
             Action::Group => vec![S::ctrl(Key::G)],
@@ -529,7 +542,7 @@ mod tests {
             assert!(!km.bindings(a).is_empty(), "{a:?} has no default shortcut");
         }
         assert!(km.conflicts().is_empty(), "{:?}", km.conflicts());
-        assert_eq!(Action::ALL.len(), 41);
+        assert_eq!(Action::ALL.len(), 42);
     }
 
     #[test]

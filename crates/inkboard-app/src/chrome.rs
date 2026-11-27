@@ -658,8 +658,18 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         if mi(ui, "all", "Select all", &key(app, Action::SelectAll)) {
             app.select_all();
         }
+        if mi_if(ui, "all", "Find in board", &key(app, Action::Find), !app.presenting) {
+            app.open_search();
+        }
         if mi(ui, "layers", "Layers…", "") {
             app.layers_open = !app.layers_open;
+        }
+        // kept below the part of the menu seen without scrolling, so they push nothing out of it
+        if mi_if(ui, "timer", "Create restore point", "", app.restore_available()) {
+            app.create_restore_point();
+        }
+        if mi_if(ui, "timer", "Restore points…", "", app.restore_available()) {
+            app.open_restore_window();
         }
         theme::menu_sep(ui);
         background_items(app, ui, &p);
