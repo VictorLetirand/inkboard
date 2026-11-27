@@ -13,7 +13,7 @@ use inkboard_server::folder::{
     SERVER_FILE, WallClock, check_id, fold_id,
 };
 use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_TRIES_PER_POLL, MAX_WAITING, MAX_WAITING_PER_PEER, Router};
-use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
+use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS, write_board_if};
 use inkboard_server::state::{BoardState, ServerState, State, beside, lock};
 use inkboard_session::assets::{chunks, hash_hex};
 use inkboard_session::crypto::{FrameCipher, Link, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
@@ -1620,4 +1620,24 @@ fn a_change_of_size_alone_has_a_failed_board_read_again() {
     assert!(!run.join("First", &link).client.has_snapshot());
     write_dated(&dir.board("plan"), &serial::to_json(&Document::new("plan"), false), then);
     assert!(run.join("Second", &link).client.has_snapshot(), "{:?}", run.log);
+}
+
+/// Writing a large board takes a while: whether it may still replace the file is asked at the last moment, once the content is on
+/// disk.
+#[test]
+fn a_board_removed_while_its_new_content_is_written_is_not_brought_back() {
+    let dir = with_boards("late-removal", &["plan"]);
+    let board = dir.board("plan");
+    let temporary = || std::fs::read_dir(&dir.0).unwrap().filter(|e| e.as_ref().is_ok_and(|e| e.path().extension().is_some_and(|x| x == "tmp"))).count();
+    let written = write_board_if(&Document::new("new"), &board, || {
+        assert_eq!(temporary(), 1, "the content is ready");
+        std::fs::remove_file(&board).unwrap();
+        board.is_file()
+    });
+    assert_eq!(written.unwrap(), None);
+    assert!(!board.exists());
+    assert_eq!(temporary(), 0, "nothing is left behind");
+
+    assert!(write_board_if(&Document::new("new"), &board, || true).unwrap().is_some());
+    assert_eq!(on_disk(&board).name, "new");
 }

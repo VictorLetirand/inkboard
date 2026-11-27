@@ -65,6 +65,20 @@ fn fingerprint(path: &Path) -> std::io::Result<Option<u64>> {
 /// # Errors
 /// The I/O error; the file at `path` is then left as it was.
 pub fn write_board(doc: &Document, path: &Path) -> std::io::Result<u64> {
+    write(doc, path, || true).map(|(written, _)| written)
+}
+
+/// [`write_board`], asking `wanted` once the new content is ready on disk, just before it replaces `path`: `None` when the answer is
+/// no, and nothing is then changed.
+///
+/// # Errors
+/// As [`write_board`].
+pub fn write_board_if(doc: &Document, path: &Path, wanted: impl FnOnce() -> bool) -> std::io::Result<Option<u64>> {
+    write(doc, path, wanted).map(|(written, replaced)| replaced.then_some(written))
+}
+
+/// The hash of the new content, and whether it replaced the file.
+fn write(doc: &Document, path: &Path, wanted: impl FnOnce() -> bool) -> std::io::Result<(u64, bool)> {
     // the copy shares the images' bytes; the document kept in memory still has them all, so that an undo can bring one back
     let mut pruned = doc.clone();
     pruned.prune_assets();
@@ -76,10 +90,11 @@ pub fn write_board(doc: &Document, path: &Path) -> std::io::Result<u64> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let written = file.write_all(&bytes).and_then(|()| file.sync_all());
     drop(file);
-    written.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+    let replaced = written.and_then(|()| if wanted() { std::fs::rename(&tmp, path).map(|()| true) } else { Ok(false) });
+    if !matches!(replaced, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
-    })?;
-    Ok(hash(&bytes))
+    }
+    Ok((hash(&bytes), replaced?))
 }
 
 /// `plan.inkboard` → `plan.conflict-<seconds>.inkboard`.
@@ -184,7 +199,15 @@ impl Saver {
         // a file that was removed is simply written again
         let foreign = current.is_some() && current != self.on_disk;
         let target = if foreign { aside(&self.path) } else { self.path.clone() };
-        let written = write_board(&ed.doc, &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        // asked again once the content is ready: writing a large board leaves time for somebody to remove the file
+        let still_there = || {
+            self.required.as_ref().is_none_or(|file| match std::fs::symlink_metadata(file) {
+                Ok(found) => found.is_file(),
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            })
+        };
+        let written = write_board_if(&ed.doc, &target, still_there).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        let Some(written) = written else { return Ok(Saved::Gone) };
         self.on_disk = Some(written);
         self.path.clone_from(&target);
         Ok(if foreign { Saved::Aside(target) } else { Saved::Written(target) })
