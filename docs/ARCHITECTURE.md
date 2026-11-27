@@ -42,7 +42,7 @@ Strokes (`Pen`) store their points in world coordinates in an `Arc<Vec<_>>` (che
 - `rich_edit.rs`: rich-text editing. The egui input field keeps the raw string; `RichText` follows every keystroke
   (`apply_edit`: common prefix/suffix) and a `layouter` displays the styles. The floating bar and the shortcuts call
   `RichText::format` (engine). The selection is remembered, then restored after a click on the bar.
-- `keymap.rs`: `Action` (41 commands) → `Shortcut`s, replacement on conflict, reserved combinations, tolerant JSON file.
+- `keymap.rs`: `Action` (42 commands) → `Shortcut`s, replacement on conflict, reserved combinations, tolerant JSON file.
   `App::run_action` is the single entry point for commands (shortcuts, menus).
 - `i18n.rs` / `i18n_fr.rs`: language detection and preference, `t()` / `tr!` lookups, French table.
 - `theme.rs`: the prototype's light/dark palette, egui styles (rounding, shadows, text sizes) and shared widgets (icon buttons, menu rows, segmented buttons, floating cards);

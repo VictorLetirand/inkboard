@@ -41,7 +41,7 @@ Les traits (`Pen`) stockent leurs points en coordonnées monde dans un `Arc<Vec<
 - `rich_edit.rs` : édition de texte riche. Le champ de saisie egui garde la chaîne brute ; `RichText` suit chaque frappe
   (`apply_edit` : préfixe/suffixe communs) et un `layouter` affiche les styles. La barre flottante et les raccourcis appellent
   `RichText::format` (moteur). La sélection est mémorisée puis rétablie après un clic sur la barre.
-- `keymap.rs` : `Action` (41 commandes) → `Shortcut`s, remplacement en cas de conflit, combinaisons réservées, fichier JSON tolérant.
+- `keymap.rs` : `Action` (42 commandes) → `Shortcut`s, remplacement en cas de conflit, combinaisons réservées, fichier JSON tolérant.
   `App::run_action` est le point d'entrée unique des commandes (raccourcis, menus).
 - `i18n.rs` / `i18n_fr.rs` : détection et préférence de langue, recherche `t()` / `tr!`, table française.
 - `theme.rs` : palette claire/sombre du prototype, styles egui (arrondis, ombres, tailles de texte) et widgets partagés (boutons à icône, lignes de menu, boutons segmentés, cartes flottantes) ;

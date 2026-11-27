@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+### Added
+
+- **Find in board (Ctrl+F):** a small search bar looks for text in shapes, notes, texts, code blocks, table cells, arrow labels and formula sources on every page. Enter and Shift+Enter go to the next and previous result, the board jumps to its page and centers it, and Esc closes the bar. It never modifies the board and also works in read-only mode.
+
 ### Changed
 
 - **Live sharing protocol v7:** update every app that hosts or joins a session. From this version on, a neighbouring version joins read-only instead of being refused, with a message telling the guest to update Inkboard (or reload the page) to edit.

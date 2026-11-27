@@ -103,7 +103,7 @@ Mêmes icônes (jeu SVG du prototype), mêmes couleurs, mêmes boutons segmenté
   gras (Ctrl+B), italique (Ctrl+I), souligné (Ctrl+U), barré, **couleur** et **surlignage** par mot, via la barre flottante
   ou le panneau de droite. Sans sélection, la mise en forme s'applique à tout le texte ; hors édition, à tout le texte des
   objets sélectionnés. La frappe continue dans le style du caractère précédent.
-- **Raccourcis personnalisables** : menu *Affichage → Raccourcis clavier…* (41 commandes, plusieurs raccourcis par commande,
+- **Raccourcis personnalisables** : menu *Affichage → Raccourcis clavier…* (42 commandes, plusieurs raccourcis par commande,
   recherche, réinitialisation par commande ou globale, remplacement automatique en cas de conflit). Réglages dans
   `%APPDATA%\Inkboard\keymap.json` (modifiable à la main ; les entrées invalides sont ignorées et signalées).
   Réservés : Échap, flèches (déplacement fin), Ctrl+C/X/V.
