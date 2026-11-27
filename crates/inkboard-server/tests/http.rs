@@ -1,0 +1,733 @@
+//! The home page over loopback: the boards are served on the simulated network, the page's clock is virtual, and each request is sent
+//! from another thread while this one turns the loop of the boards, as the program does.
+
+use inkboard_core::model::Document;
+use inkboard_core::serial;
+use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress};
+use inkboard_server::auth::{Password, Rules, SESSION_IDLE_MS};
+use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, WallClock};
+use inkboard_server::http::{self, Calls, Clock, Page, Settings, Timing};
+use inkboard_server::state::{BoardState, beside};
+use inkboard_session::crypto::{FrameCipher, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
+use inkboard_session::proto::Role;
+use inkboard_session::sim::{NetConfig, SimConn, SimNet};
+use inkboard_session::transport::{Connection, Transport};
+use inkboard_session::{Client, ClientConfig, JsonCodec};
+use std::fmt::Write as _;
+use std::future::Future;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PASSWORD: &str = "correct horse battery";
+const HOST_ID: &str = "host";
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("inkboard-http-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn board(&self, id: &str) -> PathBuf {
+        self.0.join(format!("{id}.inkboard"))
+    }
+    /// Every file name of the folder, and the content of the board files.
+    fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
+        let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .map(|p| {
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                let content = if p.extension().is_some_and(|e| e == "inkboard" || e == "serve") { std::fs::read(&p).unwrap() } else { Vec::new() };
+                (name, content)
+            })
+            .collect();
+        found.sort();
+        found
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct TestClock {
+    now: AtomicU64,
+    waits: Mutex<Vec<u64>>,
+}
+
+impl TestClock {
+    fn pass(&self, ms: u64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+    fn wait(&self, ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.waits.lock().unwrap().push(ms);
+        self.pass(ms);
+        Box::pin(std::future::ready(()))
+    }
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().filter_map(|l| l.split_once(':')).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim())
+    }
+
+    fn parse(bytes: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Self { status, head: head.to_owned(), body: body.to_owned() }
+    }
+}
+
+/// Sends bytes and reads all that comes back; a connection closed by the server ends it, however it was closed.
+fn exchange(addr: SocketAddr, bytes: &[u8]) -> Vec<u8> {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let _ = stream.write_all(bytes);
+    let mut out = Vec::new();
+    let _ = stream.read_to_end(&mut out);
+    out
+}
+
+struct Site {
+    dir: Dir,
+    server: FolderServer,
+    calls: Calls,
+    _page: Page,
+    net: SimNet,
+    addr: SocketAddr,
+    clock: Arc<TestClock>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+/// A logged-in browser.
+#[derive(Clone)]
+struct Login {
+    cookie: String,
+    csrf: String,
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("no {start:?} in {text}")) + start.len();
+    &text[from..from + text[from..].find(end).unwrap()]
+}
+
+fn encoded(value: &str) -> String {
+    value.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    fields.iter().map(|(n, v)| format!("{n}={}", encoded(v))).collect::<Vec<_>>().join("&")
+}
+
+impl Site {
+    fn start(name: &str, boards: &[&str]) -> Self {
+        Self::with(name, boards, |_| {})
+    }
+
+    fn with(name: &str, boards: &[&str], change: impl FnOnce(&mut Settings)) -> Self {
+        let dir = Dir::new(name);
+        for id in boards {
+            serial::save(&Document::new(id), &dir.board(id)).unwrap();
+        }
+        let net = SimNet::new(3, NetConfig::ideal());
+        let options = FolderOptions {
+            name: "Server".to_owned(),
+            max_guests: 3,
+            max_boards: DEFAULT_MAX_BOARDS,
+            address: HostAddress { host: HOST_ID.to_owned(), relays: Vec::new() },
+            web_page: DEFAULT_WEB_PAGE.to_owned(),
+            wall: WallClock::system(),
+            entropy_seed: Some(11),
+        };
+        let (server, _) = FolderServer::start(Folder::open(&dir.0).unwrap(), options, Box::new(net.transport(HOST_ID)), net.now()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let clock = Arc::new(TestClock::default());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let said = log.clone();
+        let mut settings = Settings {
+            password: Password::new(PASSWORD).unwrap(),
+            rules: Rules::new(addr, None, &[]).unwrap(),
+            max_import: 1 << 20,
+            plain_warning: false,
+            timing: Timing::default(),
+            clock: clock.clone(),
+            log: Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned())),
+        };
+        change(&mut settings);
+        let (page, calls) = http::start(listener, settings).unwrap();
+        Self { dir, server, calls, _page: page, net, addr, clock, log }
+    }
+
+    fn turn(&mut self) {
+        let lines = self.calls.serve(&mut self.server);
+        self.log.lock().unwrap().extend(lines);
+        self.net.advance(10);
+        let lines = self.server.step(self.net.now());
+        self.log.lock().unwrap().extend(lines);
+    }
+
+    /// The loop of the boards turns while `work` runs on another thread.
+    fn during<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let thread = std::thread::spawn(work);
+        while !thread.is_finished() {
+            self.turn();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        thread.join().unwrap()
+    }
+
+    fn send(&mut self, bytes: Vec<u8>) -> Reply {
+        let addr = self.addr;
+        Reply::parse(&self.during(move || exchange(addr, &bytes)))
+    }
+
+    fn host(&self) -> String {
+        self.addr.to_string()
+    }
+
+    fn origin(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn request(&mut self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
+        let mut head = format!("{method} {path} HTTP/1.1\r\n");
+        if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("host")) {
+            let _ = write!(head, "Host: {}\r\n", self.host());
+        }
+        for (name, value) in headers {
+            let _ = write!(head, "{name}: {value}\r\n");
+        }
+        if method == "POST" && !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-length")) {
+            let _ = write!(head, "Content-Length: {}\r\n", body.len());
+        }
+        let mut bytes = (head + "\r\n").into_bytes();
+        bytes.extend_from_slice(body);
+        self.send(bytes)
+    }
+
+    fn get(&mut self, path: &str, login: Option<&Login>) -> Reply {
+        match login {
+            Some(login) => self.request("GET", path, &[("Cookie", &login.cookie)], b""),
+            None => self.request("GET", path, &[], b""),
+        }
+    }
+
+    fn try_password(&mut self, password: &str) -> Reply {
+        let origin = self.origin();
+        self.request(
+            "POST",
+            "/login",
+            &[("Origin", &origin), ("Content-Type", "application/x-www-form-urlencoded")],
+            form(&[("password", password)]).as_bytes(),
+        )
+    }
+
+    fn login(&mut self) -> Login {
+        let reply = self.try_password(PASSWORD);
+        assert_eq!(reply.status, 303, "{}", reply.body);
+        let cookie = reply.header("set-cookie").unwrap().split(';').next().unwrap().to_owned();
+        let page = self.request("GET", "/", &[("Cookie", &cookie)], b"");
+        let csrf = between(&page.body, "name=\"csrf\" value=\"", "\"").to_owned();
+        Login { cookie, csrf }
+    }
+
+    /// A form of the page, sent as a browser would: with the cookie, the origin and the CSRF token.
+    fn post(&mut self, path: &str, login: &Login, fields: &[(&str, &str)]) -> Reply {
+        let origin = self.origin();
+        let mut all = vec![("csrf", login.csrf.as_str())];
+        all.extend_from_slice(fields);
+        let headers = [("Cookie", login.cookie.as_str()), ("Origin", &origin), ("Content-Type", "application/x-www-form-urlencoded")];
+        self.request("POST", path, &headers, form(&all).as_bytes())
+    }
+
+    fn import(&mut self, login: &Login, name: &str, bytes: &[u8]) -> Reply {
+        let origin = self.origin();
+        let name = encoded(name);
+        let headers = [("Cookie", login.cookie.as_str()), ("Origin", &origin), ("X-CSRF-Token", &login.csrf), ("X-Board-Name", &name)];
+        self.request("POST", "/import", &headers, bytes)
+    }
+
+    fn state(&self, id: &str) -> BoardState {
+        BoardState::load(&beside(&self.dir.board(id), ".serve"), id).unwrap().unwrap()
+    }
+
+    fn ticket(&self, id: &str, role: Role) -> Ticket {
+        self.state(id).keys.ticket(role, HOST_ID, &[]).unwrap()
+    }
+
+    /// Whether a guest holding `ticket` is let in.
+    fn welcomed(&mut self, name: &str, ticket: &Ticket) -> bool {
+        let cfg = ClientConfig::new(name, ticket.role, join_proof(&ticket.key, name, ticket.role));
+        let mut chan = SecureChannel::new(FrameCipher::new(&ticket.key, Side::Guest), Box::new(JsonCodec), Box::new(SeededEntropy::new(5)), 1 << 22);
+        let mut conn: SimConn = self.net.transport(name).connect(HOST_ID).unwrap();
+        let mut client = Client::new(cfg);
+        client.connect(self.net.now());
+        for _ in 0..50 {
+            self.turn();
+            while let Some(frame) = conn.recv() {
+                if let Ok(message) = chan.open(&frame) {
+                    let _ = client.handle(message, self.net.now());
+                }
+            }
+            client.tick(self.net.now());
+            for message in client.take_outbox() {
+                if let Ok(frame) = chan.seal(&message) {
+                    let _ = conn.send(&frame);
+                }
+            }
+        }
+        let guests = |s: &Self| s.server.boards().iter().map(|b| b.guests).sum::<usize>();
+        let welcomed = guests(self) > 0;
+        conn.close();
+        client.connection_lost();
+        for _ in 0..50 {
+            self.turn();
+        }
+        welcomed
+    }
+
+    fn said(&self) -> String {
+        self.log.lock().unwrap().join("\n")
+    }
+}
+
+fn board_bytes(name: &str) -> Vec<u8> {
+    serial::to_json(&Document::new(name), false).into_bytes()
+}
+
+/* ------------------------------------------------------------------------------------------------------------------- access */
+
+#[test]
+fn without_a_session_nothing_is_shown_and_nothing_is_done() {
+    let mut site = Site::start("nobody", &["private-plan"]);
+    let before = site.dir.snapshot();
+    let home = site.get("/", None);
+    assert_eq!(home.status, 200);
+    assert!(home.body.contains("type=\"password\"") && !home.body.contains("private-plan"), "{}", home.body);
+    let origin = site.origin();
+    for cookie in ["", "inkboard_session=", "inkboard_session=0000000000000000000000000000000000000000000000000000000000000000"] {
+        for path in ["/links", "/create", "/renew", "/logout"] {
+            let headers = [("Origin", origin.as_str()), ("Cookie", cookie), ("Content-Type", "application/x-www-form-urlencoded")];
+            let reply = site.request("POST", path, &headers, b"id=private-plan&confirm=yes&csrf=x");
+            assert_eq!(reply.status, 401, "{path} {cookie}");
+            assert!(!reply.body.contains("inkboard://"), "{}", reply.body);
+        }
+        // refused before the body is read
+        let reply = site.request("POST", "/import", &[("Origin", &origin), ("Cookie", cookie), ("Content-Length", "1000000")], b"");
+        assert_eq!(reply.status, 401);
+    }
+    assert_eq!(site.dir.snapshot(), before);
+}
+
+#[test]
+fn a_wrong_password_says_nothing_and_the_right_one_opens_a_session() {
+    let mut site = Site::start("login", &["plan"]);
+    let wrong: Vec<Reply> = ["", "a", "correct horse batterx"].iter().map(|p| site.try_password(p)).collect();
+    for reply in &wrong {
+        assert_eq!((reply.status, &reply.body), (401, &wrong[0].body));
+        assert!(reply.header("set-cookie").is_none());
+    }
+    let reply = site.try_password(PASSWORD);
+    assert_eq!((reply.status, reply.header("location")), (303, Some("/")));
+    let cookie = reply.header("set-cookie").unwrap();
+    assert!(cookie.starts_with("inkboard_session=") && cookie.ends_with("; HttpOnly; SameSite=Strict; Path=/"), "{cookie}");
+    let login = site.login();
+    assert!(site.get("/", Some(&login)).body.contains("<bdi>plan</bdi>"));
+    // logged out, the cookie opens nothing
+    let out = site.post("/logout", &login, &[]);
+    assert_eq!(out.status, 303);
+    assert!(out.header("set-cookie").unwrap().ends_with("Max-Age=0"));
+    assert_eq!(site.post("/links", &login, &[("id", "plan")]).status, 401);
+}
+
+#[test]
+fn a_session_left_for_eight_hours_is_over() {
+    let mut site = Site::start("idle", &["plan"]);
+    let login = site.login();
+    site.clock.pass(SESSION_IDLE_MS);
+    assert_eq!(site.post("/links", &login, &[("id", "plan")]).status, 401);
+    assert!(site.get("/", Some(&login)).body.contains("type=\"password\""));
+}
+
+#[test]
+fn twenty_failures_close_the_login_for_five_minutes_and_not_the_boards() {
+    let mut site = Site::start("flood", &["plan"]);
+    for n in 0..20 {
+        assert_eq!(site.try_password("not the password").status, 401, "try {n}");
+    }
+    // one second each after the first five
+    assert_eq!(*site.clock.waits.lock().unwrap(), vec![1_000; 15]);
+    for password in ["not the password", PASSWORD] {
+        let reply = site.try_password(password);
+        assert_eq!(reply.status, 429);
+        assert_eq!(reply.header("retry-after"), Some("300"));
+        assert!(reply.header("set-cookie").is_none());
+    }
+    let ticket = site.ticket("plan", Role::Edit);
+    assert!(site.welcomed("a guest", &ticket), "guest links still open");
+    let said = site.said();
+    assert_eq!(said.matches("login refused").count(), 20, "{said}");
+    assert_eq!(said.matches("every try is refused").count(), 1, "{said}");
+    site.clock.pass(5 * 60_000);
+    assert_eq!(site.try_password(PASSWORD).status, 303);
+}
+
+#[test]
+fn another_site_cannot_act_for_the_owner() {
+    let mut site = Site::start("csrf", &["plan"]);
+    let login = site.login();
+    let other = site.login();
+    let before = site.dir.snapshot();
+    let origin = site.origin();
+    let port = site.addr.port();
+    let elsewhere = format!("http://localhost:{port}");
+    for bad in [None, Some("null"), Some("http://evil.example"), Some("http://127.0.0.1:1"), Some(elsewhere.as_str())] {
+        for path in ["/login", "/logout", "/links", "/create", "/renew", "/import"] {
+            let mut headers = vec![("Cookie", login.cookie.as_str()), ("Content-Type", "application/x-www-form-urlencoded"), ("X-CSRF-Token", &login.csrf)];
+            headers.extend(bad.map(|o| ("Origin", o)));
+            let body = form(&[("csrf", &login.csrf), ("id", "new"), ("password", PASSWORD), ("confirm", "yes")]);
+            let reply = site.request("POST", path, &headers, body.as_bytes());
+            assert_eq!(reply.status, 403, "{path} {bad:?}");
+            assert!(reply.header("set-cookie").is_none());
+        }
+    }
+    // the right origin, but no token or the token of another session
+    for csrf in ["", "0", &other.csrf] {
+        for path in ["/logout", "/links", "/create", "/renew"] {
+            let headers = [("Cookie", login.cookie.as_str()), ("Origin", &origin), ("Content-Type", "application/x-www-form-urlencoded")];
+            let reply = site.request("POST", path, &headers, form(&[("csrf", csrf), ("id", "plan"), ("confirm", "yes")]).as_bytes());
+            assert_eq!(reply.status, 403, "{path} {csrf:?}");
+        }
+        let headers = [("Cookie", login.cookie.as_str()), ("Origin", &origin), ("X-CSRF-Token", csrf), ("X-Board-Name", "new")];
+        assert_eq!(site.request("POST", "/import", &headers, &board_bytes("new")).status, 403);
+    }
+    assert_eq!(site.dir.snapshot(), before);
+    assert_eq!(site.post("/links", &login, &[("id", "plan")]).status, 200, "the session is still there");
+}
+
+#[test]
+fn another_name_for_this_server_is_refused() {
+    let mut site = Site::start("rebinding", &["plan"]);
+    let login = site.login();
+    let port = site.addr.port();
+    let evil = format!("evil.example:{port}");
+    for host in ["evil.example", evil.as_str(), "127.0.0.1"] {
+        for path in ["/", "/home.js", "/app/"] {
+            let reply = site.request("GET", path, &[("Host", host), ("Cookie", &login.cookie)], b"");
+            assert_eq!(reply.status, 421, "{host} {path}");
+            assert!(!reply.body.contains("plan"));
+        }
+        let origin = format!("http://{host}");
+        let body = form(&[("password", PASSWORD)]);
+        assert_eq!(site.request("POST", "/login", &[("Host", host), ("Origin", &origin)], body.as_bytes()).status, 421);
+    }
+    assert_eq!(site.send(b"GET / HTTP/1.1\r\n\r\n".to_vec()).status, 421, "no Host at all");
+    let two = format!("GET / HTTP/1.1\r\nHost: {}\r\nHost: evil.example\r\n\r\n", site.host());
+    assert_eq!(site.send(two.into_bytes()).status, 421);
+}
+
+#[test]
+fn every_answer_carries_the_protective_headers() {
+    let mut site = Site::start("headers", &["plan"]);
+    let login = site.login();
+    let origin = site.origin();
+    let long = "a".repeat(8_000);
+    let replies = [
+        site.get("/", None),
+        site.get("/", Some(&login)),
+        site.get("/home.js", None),
+        site.get("/home.css", None),
+        site.get("/nothing", None),
+        site.get("/app/", None),
+        site.request("PUT", "/", &[], b""),
+        site.request("GET", "/links", &[], b""),
+        site.request("GET", "/", &[("Host", "evil.example")], b""),
+        site.request("POST", "/links", &[("Origin", "null")], b""),
+        site.request("POST", "/links", &[("Origin", &origin)], b""),
+        site.request("POST", "/login", &[("Origin", &origin)], long.as_bytes()),
+        site.try_password("wrong password"),
+        site.try_password(PASSWORD),
+        site.post("/links", &login, &[("id", "plan")]),
+        site.send(format!("GET / HTTP/1.0\r\nHost: {}\r\n\r\n", site.host()).into_bytes()),
+    ];
+    let statuses: Vec<u16> = replies.iter().map(|r| r.status).collect();
+    assert_eq!(statuses, [200, 200, 200, 200, 404, 404, 405, 405, 421, 403, 401, 413, 401, 303, 200, 505]);
+    let csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    for reply in &replies {
+        let status = reply.status;
+        assert_eq!(reply.header("content-security-policy"), Some(csp), "{status}");
+        assert_eq!(reply.header("x-frame-options"), Some("DENY"), "{status}");
+        assert_eq!(reply.header("x-content-type-options"), Some("nosniff"), "{status}");
+        // not `no-referrer`: browsers then send `Origin: null` with a form, which could not be told from another site's
+        assert_eq!(reply.header("referrer-policy"), Some("same-origin"), "{status}");
+        assert_eq!(reply.header("cache-control"), Some("no-store"), "{status}");
+        assert_eq!(reply.header("cross-origin-opener-policy"), Some("same-origin"), "{status}");
+        assert!(reply.header("access-control-allow-origin").is_none());
+    }
+    // no script and no style in the pages themselves
+    let page = site.get("/", Some(&login)).body;
+    assert!(page.matches("<script").count() == 1 && page.contains("<script src=\"/home.js\"") && !page.contains("<style") && !page.contains(" style=\""));
+}
+
+/* ------------------------------------------------------------------------------------------------------------------ actions */
+
+#[test]
+fn a_board_is_created_listed_and_its_new_links_replace_the_former_ones() {
+    let mut site = Site::start("actions", &[]);
+    let login = site.login();
+    let made = site.post("/create", &login, &[("id", "Mon sch\u{e9}ma")]);
+    assert_eq!(made.status, 200, "{}", made.body);
+    assert!(site.dir.board("Mon sch\u{e9}ma").is_file());
+    assert!(site.get("/", Some(&login)).body.contains("<bdi>Mon sch\u{e9}ma</bdi>"));
+    let former = site.ticket("Mon sch\u{e9}ma", Role::Edit);
+    assert!(site.welcomed("first", &former));
+
+    let links = site.post("/links", &login, &[("id", "Mon sch\u{e9}ma")]);
+    assert_eq!(links.status, 200);
+    assert_eq!(links.body.matches("inkboard://join").count(), 2, "{}", links.body);
+    assert_eq!(links.body.matches(DEFAULT_WEB_PAGE).count(), 2);
+    // no client served: nothing to open here
+    assert!(!links.body.contains("href=\"/app/#"));
+
+    // a first request only asks
+    let before = site.dir.snapshot();
+    let asked = site.post("/renew", &login, &[("id", "Mon sch\u{e9}ma")]);
+    assert!(asked.status == 200 && asked.body.contains("will stop working") && asked.body.contains("name=\"confirm\""), "{}", asked.body);
+    assert_eq!(site.dir.snapshot(), before);
+
+    let renewed = site.post("/renew", &login, &[("id", "Mon sch\u{e9}ma"), ("confirm", "yes")]);
+    assert_eq!(renewed.status, 200, "{}", renewed.body);
+    assert!(!site.welcomed("second", &former), "the former link opens nothing");
+    let new = site.ticket("Mon sch\u{e9}ma", Role::Edit);
+    assert!(site.welcomed("third", &new));
+    assert_ne!(site.post("/links", &login, &[("id", "Mon sch\u{e9}ma")]).body, links.body);
+    let said = site.said();
+    assert!(said.contains("[Mon sch\u{e9}ma] created from the home page") && said.contains("[Mon sch\u{e9}ma] new link keys"), "{said}");
+}
+
+#[test]
+fn bad_names_taken_names_and_unknown_boards_change_nothing() {
+    let mut site = Site::start("names", &["plan"]);
+    let login = site.login();
+    let before = site.dir.snapshot();
+    let long = "x".repeat(101);
+    for id in ["", "CON", "..", "../up", "a/b", "a\\b", "<script>", " x", "x.", "a\u{202e}b", long.as_str(), "plan", "PLAN"] {
+        let reply = site.post("/create", &login, &[("id", id)]);
+        assert_eq!(reply.status, 400, "{id:?}");
+        assert!(!reply.body.contains("<script>"), "{}", reply.body);
+        assert_eq!(site.import(&login, id, &board_bytes("x")).status, 400, "{id:?}");
+    }
+    for path in ["/links", "/renew"] {
+        assert_eq!(site.post(path, &login, &[("id", "other"), ("confirm", "yes")]).status, 400);
+        assert_eq!(site.post(path, &login, &[("id", "<b>x</b>"), ("confirm", "yes")]).status, 400);
+    }
+    assert_eq!(site.dir.snapshot(), before);
+    assert!(!site.dir.0.parent().unwrap().join("up.inkboard").exists());
+}
+
+#[test]
+fn an_imported_board_is_rewritten_and_never_replaces_another() {
+    let mut site = Site::start("import", &["plan"]);
+    let login = site.login();
+    let sent = br#"{"format":"inkboard","version":2,"extra":"not understood","document":{"name":"Sent","pages":[],"added":"not understood"}}"#;
+    let reply = site.import(&login, "from outside", sent);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let written = std::fs::read_to_string(site.dir.board("from outside")).unwrap();
+    assert!(!written.contains("not understood"), "{written}");
+    assert_eq!(serial::from_json(&written).unwrap().name, "Sent");
+    assert!(site.server.boards().iter().any(|b| b.id == "from outside"));
+    let original = std::fs::read(site.dir.board("plan")).unwrap();
+    for id in ["plan", "Plan"] {
+        assert_eq!(site.import(&login, id, &board_bytes("other")).status, 400);
+    }
+    assert_eq!(std::fs::read(site.dir.board("plan")).unwrap(), original);
+    // a file that appeared since the last look at the folder is not replaced either
+    std::fs::write(site.dir.board("late"), "someone else's").unwrap();
+    assert_eq!(site.import(&login, "late", &board_bytes("other")).status, 400);
+    assert_eq!(std::fs::read_to_string(site.dir.board("late")).unwrap(), "someone else's");
+    assert!(site.said().contains("[from outside] imported from the home page"));
+}
+
+#[test]
+fn hostile_files_are_refused_and_leave_nothing() {
+    let mut site = Site::start("hostile", &["plan"]);
+    let login = site.login();
+    let before = site.dir.snapshot();
+    let deep = format!(r#"{{"format":"inkboard","version":2,"document":{{"name":"x","pages":{}{}}}}}"#, "[".repeat(100_000), "]".repeat(100_000));
+    let newer = br#"{"format":"inkboard","version":99,"document":{"name":"x","pages":[]}}"#;
+    let other = br#"{"format":"something","version":1,"document":{"name":"x","pages":[]}}"#;
+    for (bytes, said) in [
+        (&[0xff, 0xfe, 0x00, 0x01][..], "not UTF-8"),
+        (b"", "not a board"),
+        (b"not json at all, secret-content", "not a board"),
+        (other, "not a board"),
+        (deep.as_bytes(), "not a board"),
+        (newer, "newer version"),
+    ] {
+        let reply = site.import(&login, "new", bytes);
+        assert_eq!(reply.status, 400, "{said}");
+        assert!(reply.body.contains(said), "{}", reply.body);
+        assert!(!reply.body.contains("secret-content"));
+    }
+    // over the limit: said from the announced length, and counted when none is announced
+    let origin = site.origin();
+    let length = (33 << 20).to_string();
+    let headers = [("Cookie", login.cookie.as_str()), ("Origin", &origin), ("X-CSRF-Token", &login.csrf), ("X-Board-Name", "new")];
+    let mut announced = headers.to_vec();
+    announced.push(("Content-Length", &length));
+    assert_eq!(site.request("POST", "/import", &announced, b"").status, 413);
+    let mut chunked = format!("POST /import HTTP/1.1\r\nHost: {}\r\nTransfer-Encoding: chunked\r\n", site.host());
+    for (name, value) in headers {
+        let _ = write!(chunked, "{name}: {value}\r\n");
+    }
+    let _ = write!(chunked, "\r\n{:x}\r\n{}\r\n0\r\n\r\n", (1 << 20) + 1, " ".repeat((1 << 20) + 1));
+    assert!([0, 413].contains(&site.send(chunked.into_bytes()).status));
+    assert_eq!(site.dir.snapshot(), before);
+    // depth in a field this version does not know is skipped without recursion, and never written
+    let unknown_deep =
+        format!(r#"{{"format":"inkboard","version":2,"z":{}{},"document":{{"name":"x","pages":[]}}}}"#, "[".repeat(100_000), "]".repeat(100_000));
+    assert_eq!(site.import(&login, "skipped", unknown_deep.as_bytes()).status, 200);
+    assert!(std::fs::metadata(site.dir.board("skipped")).unwrap().len() < 1_000);
+}
+
+#[test]
+fn what_a_file_says_is_shown_as_text() {
+    let mut site = Site::start("escape", &[]);
+    let login = site.login();
+    for (id, name) in [("markup", "<img src=x onerror=alert(1)>\"'&"), ("bidi", "abc\u{202e}gpj.exe")] {
+        assert_eq!(site.import(&login, id, &board_bytes(name)).status, 200);
+        let ticket = site.ticket(id, Role::Edit);
+        // the name is known once the board is loaded
+        assert!(site.welcomed(id, &ticket));
+    }
+    let page = site.get("/", Some(&login)).body;
+    assert!(!page.contains("<img"), "{page}");
+    assert!(page.contains("<bdi>&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;</bdi>"), "{page}");
+    assert!(page.contains("<bdi>abc\u{202e}gpj.exe</bdi>"), "{page}");
+}
+
+#[test]
+fn only_the_links_page_holds_a_link_and_the_log_holds_no_secret() {
+    let mut site = Site::start("secrets", &["plan"]);
+    let login = site.login();
+    let ticket = site.ticket("plan", Role::Edit).encode();
+    let view = site.ticket("plan", Role::View).encode();
+    let links = site.post("/links", &login, &[("id", "plan")]);
+    assert!(links.body.contains(&ticket) && links.body.contains(&view));
+    let others = [
+        site.get("/", Some(&login)),
+        site.get("/links", Some(&login)),
+        site.post("/create", &login, &[("id", "second")]),
+        site.post("/renew", &login, &[("id", "plan")]),
+        site.post("/renew", &login, &[("id", "plan"), ("confirm", "yes")]),
+        site.import(&login, "third", &board_bytes("secret-content")),
+        site.get(&format!("/join/{ticket}?t={ticket}"), None),
+        site.get(&format!("/app/{ticket}"), None),
+    ];
+    let new = site.ticket("plan", Role::Edit).encode();
+    for reply in &others {
+        let all = format!("{}{}", reply.head, reply.body);
+        assert!(!all.contains(&ticket) && !all.contains(&new) && !all.contains("inkboard://"), "{all}");
+    }
+    let said = site.said();
+    let token = login.cookie.split('=').nth(1).unwrap();
+    for secret in [PASSWORD, "horse", token, &login.csrf, &ticket, &view, &new, "inkboard://", "secret-content"] {
+        assert!(!said.contains(secret), "{secret} in the log:\n{said}");
+    }
+    assert!(said.contains("POST /links 200"), "{said}");
+}
+
+#[test]
+fn the_network_warning_is_on_the_pages_when_asked() {
+    let mut site = Site::with("plain", &["plan"], |s| s.plain_warning = true);
+    assert!(site.get("/", None).body.contains("without HTTPS"));
+    let login = site.login();
+    assert!(site.get("/", Some(&login)).body.contains("without HTTPS"));
+    assert!(!Site::start("warned-not", &[]).get("/", None).body.contains("without HTTPS"));
+}
+
+/* ------------------------------------------------------------------------------------------------------------------- limits */
+
+#[test]
+fn a_busy_loop_answers_503_and_does_not_do_the_action_later() {
+    let mut site = Site::with("busy", &[], |s| s.timing.registry = Duration::from_millis(200));
+    let login = site.login();
+    let origin = site.origin();
+    let body = form(&[("csrf", &login.csrf), ("id", "later")]);
+    let request = format!(
+        "POST /create HTTP/1.1\r\nHost: {}\r\nOrigin: {origin}\r\nCookie: {}\r\nContent-Length: {}\r\n\r\n{body}",
+        site.host(),
+        login.cookie,
+        body.len()
+    );
+    // nobody turns the loop meanwhile
+    let reply = Reply::parse(&exchange(site.addr, request.as_bytes()));
+    assert_eq!(reply.status, 503, "{}", reply.body);
+    assert!(reply.body.contains("try again"));
+    for _ in 0..20 {
+        site.turn();
+    }
+    assert!(!site.dir.board("later").exists());
+}
+
+#[test]
+fn slow_large_and_numerous_requests_are_closed_while_the_boards_go_on() {
+    let mut site = Site::with("slow", &["plan"], |s| {
+        s.timing.headers = Duration::from_millis(500);
+        s.timing.request = Duration::from_secs(1);
+    });
+    let addr = site.addr;
+    let started = Instant::now();
+    // 64 KiB of headers
+    let huge = format!("GET / HTTP/1.1\r\nHost: {}\r\nX-Fill: {}\r\n\r\n", site.host(), "a".repeat(64 << 10));
+    assert_ne!(site.send(huge.into_bytes()).status, 200);
+    // a hundred connections that say next to nothing
+    let mut held: Vec<TcpStream> = (0..100)
+        .map(|_| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            let _ = stream.write_all(b"GET / HT");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            stream
+        })
+        .collect();
+    let ticket = site.ticket("plan", Role::Edit);
+    assert!(site.welcomed("a guest", &ticket));
+    // all closed by the server
+    site.during(move || {
+        for stream in &mut held {
+            let _ = stream.read_to_end(&mut Vec::new());
+        }
+    });
+    // a body that never comes
+    let origin = site.origin();
+    let slow = format!("POST /login HTTP/1.1\r\nHost: {}\r\nOrigin: {origin}\r\nContent-Length: 100\r\n\r\npass", site.host());
+    assert_ne!(site.send(slow.into_bytes()).status, 303);
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(site.get("/", None).status, 200);
+}

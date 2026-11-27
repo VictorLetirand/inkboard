@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod auth;
 pub mod folder;
+pub mod http;
 pub mod points;
 pub mod router;
 pub mod save;
@@ -48,6 +49,40 @@ pub fn without_direct_addresses(addr: &HostAddress) -> HostAddress {
     HostAddress { host: addr.host.clone(), relays }
 }
 
+/// The links of one kind of access. **Secret**: anyone who reads them gets in.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BoardLink {
+    /// `Edit` or `Read-only`.
+    pub title: &'static str,
+    /// The link the application opens.
+    pub native: String,
+    /// The link a browser opens, on the web page given.
+    pub web: Option<String>,
+}
+
+/// Never shows a link.
+impl std::fmt::Debug for BoardLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoardLink").field("title", &self.title).finish_non_exhaustive()
+    }
+}
+
+/// The edit and read-only links of `keys`.
+///
+/// # Errors
+/// When the address does not fit in a link.
+pub fn board_links(keys: &HostKeys, addr: &HostAddress, web_page: &str) -> Result<Vec<BoardLink>> {
+    let base = HostConfig::default().link_base;
+    [("Edit", Role::Edit), ("Read-only", Role::View)]
+        .into_iter()
+        .map(|(title, role)| {
+            let native = Link { base: base.clone(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
+            let web = web_link_on(web_page, &native);
+            Ok(BoardLink { title, native, web })
+        })
+        .collect()
+}
+
 /// What a `.links` file holds: the edit and read-only links of `keys`, for the application and for a browser. `ending` says how to
 /// end them: people paste what they read into a shell, so it must hold nothing that comes from a file or folder name. **Secret**:
 /// anyone who reads the result gets in.
@@ -55,12 +90,10 @@ pub fn without_direct_addresses(addr: &HostAddress) -> HostAddress {
 /// # Errors
 /// When the address does not fit in a link.
 pub fn links_text(keys: &HostKeys, addr: &HostAddress, web_page: &str, ending: &str) -> Result<String> {
-    let base = HostConfig::default().link_base;
     let mut out = format!("Anyone who holds a link gets in with its rights. {ending}\n");
-    for (title, role) in [("Edit", Role::Edit), ("Read-only", Role::View)] {
-        let native = Link { base: base.clone(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
+    for BoardLink { title, native, web } in board_links(keys, addr, web_page)? {
         write!(out, "\n{title}\n  application: {native}\n")?;
-        if let Some(web) = web_link_on(web_page, &native) {
+        if let Some(web) = web {
             writeln!(out, "  browser:     {web}")?;
         }
     }

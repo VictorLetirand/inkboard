@@ -6,12 +6,13 @@ use crate::agent::{AgentLink, Reply as AgentReply};
 use crate::router::{Inbox, Router};
 use crate::save::{self, Saved};
 use crate::state::{BoardState, OtherBoard, ServerState, beside, lock, lock_file, write_private};
-use crate::{Options, Server, links_text, open_board, report};
+use crate::{BoardLink, Options, Server, board_links, links_text, open_board, report};
 use anyhow::{Context, Result, anyhow, bail};
 use inkboard_core::model::Document;
 use inkboard_core::serial::{self, LoadError, NATIVE_EXT};
 use inkboard_host::names::is_hidden;
 use inkboard_host::{HostAddress, HostTransport};
+use inkboard_session::snapshot::MAX_ASSEMBLY_BYTES;
 use inkboard_session::transport::Connection;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
@@ -434,12 +435,46 @@ pub enum Request {
     Create(String),
     /// New links for a board, at once.
     NewLinks(String),
+    /// The links of a board as they are now.
+    Links(String),
+    /// A new board holding a document sent to the server.
+    Import(String, Imported),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     Boards(Vec<BoardInfo>),
+    Links(Vec<BoardLink>),
     Done,
+}
+
+/// A board sent to the server, already read and written again: only what this server understands of it is kept. Reading is done by
+/// whoever receives the file, so that a large one does not hold the loop of the boards.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Imported(String);
+
+/// Never shows what the board holds.
+impl fmt::Debug for Imported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Imported({} bytes)", self.0.len())
+    }
+}
+
+impl Imported {
+    /// # Errors
+    /// When `bytes` is not a board this version can read, or is too large for a session. The message quotes nothing of the file.
+    pub fn read(bytes: &[u8]) -> Result<Self> {
+        let text = std::str::from_utf8(bytes).map_err(|_| anyhow!("the file is not UTF-8 text"))?;
+        let doc = serial::from_json(text).map_err(|e| match e {
+            LoadError::TooNew(version) => anyhow!("the board was written by a newer version (v{version})"),
+            _ => anyhow!("the file is not a board that can be read"),
+        })?;
+        let written = serial::to_json(&doc, false);
+        if written.len() > MAX_ASSEMBLY_BYTES {
+            bail!("the board is too large to be shared");
+        }
+        Ok(Self(written))
+    }
 }
 
 pub struct FolderServer {
@@ -733,10 +768,24 @@ impl FolderServer {
             Request::List => Ok(Reply::Boards(self.boards())),
             Request::Create(id) => self.create(&id, log).map(|()| Reply::Done),
             Request::NewLinks(id) => self.renew(&id, log).map(|()| Reply::Done),
+            Request::Links(id) => self.links(&id).map(Reply::Links),
+            Request::Import(id, board) => self.new_board(&id, &board.0, log).map(|()| Reply::Done),
         }
     }
 
+    fn links(&self, id: &str) -> Result<Vec<BoardLink>> {
+        let board = self.boards.get(id).ok_or_else(|| anyhow!("no board of that name is served"))?;
+        board_links(&board.state.keys, &self.options.address, &self.options.web_page)
+    }
+
     fn create(&mut self, id: &str, log: &mut Vec<String>) -> Result<()> {
+        check_id(id)?;
+        self.new_board(id, &serial::to_json(&Document::new(id), false), log)
+    }
+
+    /// Writes the file of a board that does not exist yet and serves it. No file is ever replaced, and none is left behind when
+    /// the board cannot be served.
+    fn new_board(&mut self, id: &str, content: &str, log: &mut Vec<String>) -> Result<()> {
         check_id(id)?;
         let folded = fold_id(id);
         let taken = list(&self.folder.dir)?
@@ -759,14 +808,15 @@ impl FolderServer {
             state.save(&serve)?;
         }
         self.absent.remove(id);
-        let bytes = serial::to_json(&Document::new(id), false);
         let mut file = OpenOptions::new().write(true).create_new(true).open(&path).with_context(|| format!("cannot create {}", path.display()))?;
-        let written = file.write_all(bytes.as_bytes()).and_then(|()| file.sync_all());
+        let written = file.write_all(content.as_bytes()).and_then(|()| file.sync_all());
         drop(file);
         written.with_context(|| format!("cannot write {}", path.display())).inspect_err(|_| {
             let _ = std::fs::remove_file(&path);
         })?;
-        self.add(id, log)
+        self.add(id, log).inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })
     }
 
     fn renew(&mut self, id: &str, log: &mut Vec<String>) -> Result<()> {
