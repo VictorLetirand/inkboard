@@ -110,12 +110,12 @@ fn age(now: u64, time: u64) -> String {
 impl App {
     /// Restore points need a folder, a desktop, and a board of one's own (not somebody else's shared board, nor one being hosted).
     pub fn restore_available(&self) -> bool {
-        self.restore.dir.is_some()
-            && platform::PERSISTS
-            && !self.guest_active()
-            && self.guest.is_none()
-            && self.share.host.is_none()
-            && self.share.starting.is_none()
+        // a session being started: only the desktop can host one, the web `Share` has no such field
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.share.starting.is_some() {
+            return false;
+        }
+        self.restore.dir.is_some() && platform::PERSISTS && !self.guest_active() && self.guest.is_none() && self.share.host.is_none()
     }
 
     /// Shows the window with a fresh list.
