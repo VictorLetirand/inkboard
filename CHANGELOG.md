@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Added
 
+- **Restore points:** "Create restore point" in the main menu saves a full copy of the board (text being typed included), and "Restore points…" lists the copies of the current board with their age, kind (manual or automatic) and page count. An automatic point is made at most every ten minutes, and only if the board changed. The last 20 manual and 20 automatic points are kept per board. Opening a point never overwrites a file: it opens as a new unsaved board, and the board it replaces is kept first as an automatic point. Not available in the browser, nor while hosting or joining a shared session.
 - **Find in board (Ctrl+F):** a small search bar looks for text in shapes, notes, texts, code blocks, table cells, arrow labels and formula sources on every page. Enter and Shift+Enter go to the next and previous result, the board jumps to its page and centers it, and Esc closes the bar. It never modifies the board and also works in read-only mode.
 
 ### Changed
