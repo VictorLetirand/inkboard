@@ -34,6 +34,7 @@ Le conteneur tourne avec l'utilisateur 10001, qui doit pouvoir écrire dans le d
 | `--name <nom>` | nom affiché dans la liste des participants (`Server` par défaut) |
 | `--max-guests <n>` | invités présents en même temps (10 par défaut) |
 | `--relay <url>` | relais à utiliser, retenu pour les démarrages suivants |
+| `--hide-addresses` | ne met pas les adresses IP du serveur dans les liens |
 | `--new-links` | nouvelles clés : les liens déjà donnés ne marchent plus |
 | `--show-links` | affiche aussi les liens |
 | `--web-page <url>` | page ouverte par les liens navigateur |
@@ -73,7 +74,8 @@ autre (les liens changent alors). Pour héberger le vôtre : [RELAY.md](RELAY.md
 le relais ne peut pas le lire. Le serveur, lui, détient le tableau en clair.
 
 Les liens contiennent aussi les adresses du serveur (publique et locales), pour que les invités tentent un chemin direct : quiconque a
-un lien les apprend.
+un lien les apprend. `--hide-addresses` les retire : les invités passent alors par le relais, même si un invité connecté peut encore
+les apprendre quand un chemin direct s'établit.
 
 Aucun port à ouvrir, et le serveur ne sert aucune page web : les liens navigateur ouvrent la page publiée, qui doit parler la même
 version du protocole de partage que le serveur.
@@ -82,4 +84,8 @@ version du protocole de partage que le serveur.
 
 - Un tableau par serveur.
 - Un invité ne peut pas changer les verrous : ce qui est verrouillé dans le fichier le reste pendant qu'il est servi.
-- On ne peut pas exclure un invité en particulier.
+- On ne peut pas exclure un invité en particulier. Quiconque a un lien, même de lecture seule, peut prendre toutes les places libres et
+  les garder ; la seule réponse est `--new-links`, qui coupe les deux liens.
+- `--new-links` ne change pas l'identité réseau du serveur : un ancien détenteur sait toujours où frapper. Pour la changer aussi,
+  supprimez `<tableau>.serve` (tous les liens changent).
+- Le journal n'est pas découpé. Avec Docker, réglez-le, par exemple `--log-opt max-size=10m --log-opt max-file=3`.

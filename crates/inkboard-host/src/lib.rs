@@ -186,6 +186,9 @@ pub struct HostConfig {
     /// Identifier given to the first guest admitted. A host that restarts with the same links must start above every identifier it
     /// gave before: a guest given its former identifier would believe it still follows the same session and ignore the new board.
     pub first_participant: u32,
+    /// Guests admitted over the whole session, at most: the numbers `first_participant ..` that may be given. Beyond it, newcomers
+    /// are told the session is full. A host that restarts uses it to stay out of the numbers of its next start.
+    pub max_admissions: u32,
     /// Translation of the texts of [`HostText`], called each time one is needed (the language may change during a session).
     pub text: fn(HostText) -> String,
     /// Shown to the guests ("Session of X"); never the Windows user name.
@@ -237,6 +240,7 @@ impl Default for HostConfig {
         Self {
             keys: None,
             first_participant: 1,
+            max_admissions: u32::MAX,
             text: english_text,
             host_name: english_text(HostText::Host),
             max_participants: 10,
@@ -1618,7 +1622,8 @@ impl SessionHost {
     /* ---------------------------------------------------------------------------------------------------------- handshake */
 
     fn capacity_left(&self) -> bool {
-        self.participant_count() < self.cfg.max_participants
+        let admitted = self.next_pid.saturating_sub(self.cfg.first_participant.max(1));
+        self.participant_count() < self.cfg.max_participants && admitted < self.cfg.max_admissions
     }
 
     fn on_hello(&mut self, i: usize, h: inkboard_session::proto::Hello) {

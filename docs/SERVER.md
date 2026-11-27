@@ -33,6 +33,7 @@ The container runs as user 10001, which must be able to write in the mounted fol
 | `--name <name>` | name shown in the list of participants (default `Server`) |
 | `--max-guests <n>` | guests present at once (default 10) |
 | `--relay <url>` | relay to use, remembered for the next starts |
+| `--hide-addresses` | leave the server's IP addresses out of the links |
 | `--new-links` | new link keys: the links given so far stop working |
 | `--show-links` | also print the links |
 | `--web-page <url>` | page the browser links open |
@@ -71,7 +72,8 @@ another (the links then change). To run your own: [RELAY.md](RELAY.md). Traffic 
 relay cannot read it. The server itself holds the board in clear.
 
 Links also carry the addresses of the server (public and local), so that guests can try a direct path: whoever holds a link learns
-them.
+them. `--hide-addresses` leaves them out: guests then go through the relay, though a guest that gets connected may still learn them
+when a direct path is set up.
 
 No port has to be opened, and the server serves no web page: browser links open the published page, which must speak the same version
 of the sharing protocol as the server.
@@ -80,4 +82,8 @@ of the sharing protocol as the server.
 
 - One board per server.
 - Guests cannot change locks: what is locked in the file stays locked while it is served.
-- A guest cannot be removed one by one.
+- A guest cannot be removed one by one. Anybody with a link, even the read-only one, can take every free place and keep it; the only
+  answer is `--new-links`, which ends both links.
+- `--new-links` does not change the server's network identity: a former holder still knows how to knock. To change it too, remove
+  `<board>.serve` (every link changes).
+- The log is not rotated. With Docker, set it, for example `--log-opt max-size=10m --log-opt max-file=3`.

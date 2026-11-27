@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport, web_link_on};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
 use inkboard_server::state::{State, beside, lock, write_private};
-use inkboard_server::{Options, Server, open_board};
+use inkboard_server::{Options, Server, open_board, without_direct_addresses};
 use inkboard_session::proto::Role;
 use inkboard_session::transport::{Connection, Transport};
 use std::fmt::Write as _;
@@ -34,6 +34,7 @@ enum Command {
 }
 
 #[derive(clap::Args)]
+#[allow(clippy::struct_excessive_bools, reason = "independent command-line switches")]
 struct Serve {
     /// The .inkboard file.
     board: PathBuf,
@@ -49,6 +50,10 @@ struct Serve {
     /// Relay to use (https URL). Remembered for the next starts; changing it changes the links.
     #[arg(long)]
     relay: Option<String>,
+    /// Leaves this machine's IP addresses out of the links: guests go through the relay (they may still learn the addresses once
+    /// connected, when a direct path is set up).
+    #[arg(long)]
+    hide_addresses: bool,
     /// New link keys: the links given so far stop working.
     #[arg(long)]
     new_links: bool,
@@ -130,32 +135,32 @@ fn watch_for_stop(stop: Arc<AtomicBool>) -> Result<()> {
 
 fn serve(args: &Serve) -> Result<()> {
     let _lock = lock(&args.board)?;
-    let doc = open_board(&args.board, args.create)?;
+    let board = open_board(&args.board, args.create)?;
 
     let state_path = beside(&args.board, ".serve");
     let mut state = State::load_or_fresh(&state_path)?;
     if args.new_links {
+        // a revocation holds even if this start fails afterwards
         state.new_links()?;
+        state.save(&state_path)?;
     }
     if let Some(url) = &args.relay {
-        // refused here rather than after the file is written
         RelaySetting::custom([url])?;
         state.relay = Some(url.clone());
     }
-    let first_participant = state.next_start()?;
-    state.save(&state_path)?;
 
     let stop = Arc::new(AtomicBool::new(false));
     watch_for_stop(stop.clone())?;
 
     let (listener, addr, relay) = open_network(&state)?;
-    if state.relay.is_none() {
-        state.relay = Some(relay.clone());
-        state.save(&state_path)?;
-    }
+    // kept only now that the network is up: a start that fails uses no numbers and remembers no unreachable relay
+    state.relay.get_or_insert_with(|| relay.clone());
+    let first_participant = state.next_start()?;
+    state.save(&state_path)?;
+    let addr = if args.hide_addresses { without_direct_addresses(&addr) } else { addr };
 
     let options = Options { name: args.name.clone(), max_guests: args.max_guests, keys: state.keys.clone(), first_participant, entropy_seed: None };
-    let mut server = Server::start(args.board.clone(), doc, options, Box::new(listener))?;
+    let mut server = Server::start(args.board.clone(), board, options, Box::new(listener))?;
 
     let links = links_text(&server, &addr, &args.web_page)?;
     let links_path = beside(&args.board, ".links");

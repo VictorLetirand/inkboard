@@ -4,10 +4,10 @@ use inkboard_core::geom::Frame;
 use inkboard_core::model::{Document, ImageObj, Kind, Object};
 use inkboard_core::style::Style;
 use inkboard_core::{BoxGeom, Label, serial};
-use inkboard_host::HostAddress;
+use inkboard_host::{HostAddress, HostTransport};
 use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
 use inkboard_server::state::{State, beside, lock};
-use inkboard_server::{Options, Server, open_board};
+use inkboard_server::{Options, Server, open_board, without_direct_addresses};
 use inkboard_session::assets::{chunks, hash_hex};
 use inkboard_session::crypto::{FrameCipher, Link, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
 use inkboard_session::proto::{ByeReason, Message, Role};
@@ -15,6 +15,7 @@ use inkboard_session::sim::{NetConfig, SimConn, SimNet};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec, WireOp};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const HOST_ID: &str = "host";
 
@@ -98,10 +99,10 @@ struct Run {
 }
 
 fn start_on(net: SimNet, board: &Path, state: &mut State) -> Run {
-    let doc = open_board(board, true).unwrap();
+    let opened = open_board(board, true).unwrap();
     let first_participant = state.next_start().unwrap();
     let options = Options { name: "Server".to_owned(), max_guests: 3, keys: state.keys.clone(), first_participant, entropy_seed: Some(11) };
-    let server = Server::start(board.to_path_buf(), doc, options, Box::new(net.transport(HOST_ID))).unwrap();
+    let server = Server::start(board.to_path_buf(), opened, options, Box::new(net.transport(HOST_ID))).unwrap();
     Run { net, server, log: Vec::new() }
 }
 
@@ -154,7 +155,7 @@ fn a_guest_gets_in_without_anybody_and_its_changes_are_saved_after_a_quiet_momen
     let mut run = start(&dir.board(), &mut State::fresh().unwrap());
     let mut anna = run.join("Anna", Role::Edit);
     assert!(anna.client.has_snapshot(), "nobody had to accept");
-    assert!(run.log.iter().any(|l| l == "Anna joined"), "{:?}", run.log);
+    assert!(run.log.iter().any(|l| l == "guest \"Anna\" joined"), "{:?}", run.log);
 
     assert!(anna.put(boxed("drawn", 0.0), run.net.now()));
     run.pass(QUIET_MS / 2, &mut [&mut anna]);
@@ -401,4 +402,119 @@ fn a_board_that_cannot_be_opened_is_left_alone() {
         assert!(open_board(&dir.board(), true).is_err(), "{content}");
         assert_eq!(std::fs::read_to_string(dir.board()).unwrap(), content);
     }
+}
+
+/// Notes what the board file held when the network was released.
+struct Watching {
+    inner: inkboard_session::sim::SimTransport,
+    board: PathBuf,
+    held_at_release: Arc<Mutex<Option<Document>>>,
+}
+
+impl HostTransport for Watching {
+    fn accept(&mut self) -> Option<Box<dyn Connection>> {
+        Transport::accept(&mut self.inner).map(|c| Box::new(c) as Box<dyn Connection>)
+    }
+    fn release(self: Box<Self>) {
+        *self.held_at_release.lock().unwrap() = serial::load(&self.board).ok();
+    }
+}
+
+fn options() -> Options {
+    let state = State::fresh().unwrap();
+    Options { name: "Server".to_owned(), max_guests: 3, keys: state.keys, first_participant: 1, entropy_seed: Some(11) }
+}
+
+#[test]
+fn the_board_is_written_before_the_network_is_released() {
+    let dir = Folder::new("order");
+    let net = SimNet::new(3, NetConfig::ideal());
+    let held = Arc::new(Mutex::new(None));
+    let listener = Watching { inner: net.transport(HOST_ID), board: dir.board(), held_at_release: held.clone() };
+    let server = Server::start(dir.board(), open_board(&dir.board(), true).unwrap(), options(), Box::new(listener)).unwrap();
+    let mut run = Run { net, server, log: Vec::new() };
+    let mut anna = run.join("Anna", Role::Edit);
+    assert!(anna.put(boxed("last", 0.0), run.net.now()));
+    run.pass(50, &mut [&mut anna]);
+    let now = run.net.now();
+    run.server.shutdown(now).unwrap();
+    // releasing can be slow, and whoever asked us to stop may kill us meanwhile
+    let held = held.lock().unwrap().clone().expect("the network was released");
+    assert!(has(&held, "last"));
+}
+
+#[test]
+fn a_change_made_while_the_server_was_starting_is_not_overwritten() {
+    let dir = Folder::new("early");
+    let opened = open_board(&dir.board(), true).unwrap();
+    // another program writes between the read and the start (the network can take twenty seconds)
+    let mut theirs = on_disk(&dir.board());
+    theirs.pages[0].objects.push(boxed("theirs", 0.0));
+    serial::save(&theirs, &dir.board()).unwrap();
+
+    let net = SimNet::new(3, NetConfig::ideal());
+    let server = Server::start(dir.board(), opened, options(), Box::new(net.transport(HOST_ID))).unwrap();
+    let mut run = Run { net, server, log: Vec::new() };
+    let mut anna = run.join("Anna", Role::Edit);
+    assert!(anna.put(boxed("ours", 200.0), run.net.now()));
+    run.pass(QUIET_MS + 200, &mut [&mut anna]);
+    let kept = on_disk(&dir.board());
+    assert!(has(&kept, "theirs") && !has(&kept, "ours"), "their file was left alone: {:?}", run.log);
+}
+
+#[test]
+fn an_image_nothing_shows_any_more_leaves_the_file_but_can_still_come_back() {
+    let dir = Folder::new("prune");
+    let mut run = start(&dir.board(), &mut State::fresh().unwrap());
+    let mut anna = run.join("Anna", Role::Edit);
+    let data: Vec<u8> = [&b"\x89PNG\r\n\x1a\n"[..], &[9; 2_000]].concat();
+    let hash = hash_hex(&data);
+    for c in chunks(&data, &hash, 1_024) {
+        anna.client.send_ephemeral(Message::AssetChunk(c));
+    }
+    run.pass(100, &mut [&mut anna]);
+    let image = ImageObj { frame: Frame::new(0.0, 0.0, 50.0, 50.0), asset: hash.as_str().into(), latex: None, mono: false, recolor: Vec::new() };
+    let mut picture = Object::new(Kind::Image(image), Style::default());
+    picture.id = "pic".into();
+    assert!(anna.put(picture, run.net.now()));
+    run.pass(QUIET_MS + 200, &mut [&mut anna]);
+    assert_eq!(on_disk(&dir.board()).assets.len(), 1);
+
+    let page = anna.client.doc().pages[0].id.clone();
+    assert!(anna.client.edit(vec![WireOp::Delete { page, ids: vec!["pic".into()] }], run.net.now()).is_some());
+    run.pass(QUIET_MS + 200, &mut [&mut anna]);
+    assert!(on_disk(&dir.board()).assets.is_empty(), "the file does not keep it");
+    assert_eq!(run.server.document().assets.len(), 1, "memory does, for an undo");
+}
+
+#[test]
+fn saving_never_writes_through_a_file_that_is_already_there() {
+    let dir = Folder::new("tmp");
+    // the name the application uses for its own temporary file
+    let theirs = dir.board().with_extension("tmp-save");
+    std::fs::write(&theirs, "somebody else's").unwrap();
+    let mut run = start(&dir.board(), &mut State::fresh().unwrap());
+    let mut anna = run.join("Anna", Role::Edit);
+    assert!(anna.put(boxed("drawn", 0.0), run.net.now()));
+    run.pass(QUIET_MS + 200, &mut [&mut anna]);
+    assert!(has(&on_disk(&dir.board()), "drawn"));
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "somebody else's");
+    let leftovers = std::fs::read_dir(&dir.0).unwrap().filter(|e| e.as_ref().is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".tmp"))).count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn a_name_cannot_pass_for_a_line_of_the_server() {
+    let dir = Folder::new("name");
+    let mut run = start(&dir.board(), &mut State::fresh().unwrap());
+    let _liar = run.join("ERROR: disk full", Role::Edit);
+    assert!(run.log.iter().all(|l| !l.starts_with("ERROR")), "{:?}", run.log);
+    assert!(run.log.iter().any(|l| l.starts_with("guest \"ERROR")), "{:?}", run.log);
+}
+
+#[test]
+fn hidden_addresses_leave_only_the_relay_in_the_links() {
+    let relay = "https://relay.example/".to_owned();
+    let addr = HostAddress { host: HOST_ID.to_owned(), relays: vec![relay.clone(), "203.0.113.7:4000".to_owned(), "[2001:db8::1]:4000".to_owned()] };
+    assert_eq!(without_direct_addresses(&addr), HostAddress { host: HOST_ID.to_owned(), relays: vec![relay] });
 }

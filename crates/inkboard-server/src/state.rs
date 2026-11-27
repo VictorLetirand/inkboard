@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
 /// Participant numbers left to each start: a server never gives a number it gave before (see `HostConfig::first_participant`).
-const NUMBERS_PER_START: u32 = 100_000;
+pub const NUMBERS_PER_START: u32 = 100_000;
 
 /// `<file><suffix>`, beside the file.
 #[must_use]

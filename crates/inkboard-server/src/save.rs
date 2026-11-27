@@ -2,8 +2,11 @@
 //! a file somebody else has changed meanwhile.
 
 use inkboard_core::editor::Editor;
+use inkboard_core::model::Document;
 use inkboard_core::serial;
+use std::fs::OpenOptions;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Quiet time after the last change before writing.
@@ -35,16 +38,44 @@ pub struct Saver {
     failing: bool,
 }
 
+/// What tells two contents of a board file apart.
+#[must_use]
+pub fn hash(bytes: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
 fn fingerprint(path: &Path) -> std::io::Result<Option<u64>> {
     match std::fs::read(path) {
-        Ok(bytes) => {
-            let mut h = DefaultHasher::new();
-            bytes.hash(&mut h);
-            Ok(Some(h.finish()))
-        }
+        Ok(bytes) => Ok(Some(hash(&bytes))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// Writes `doc` to `path` atomically and returns the hash of what was written. Images that nothing shows any more are left out of the
+/// file, as the application does, so that it does not grow for ever. The temporary file has a name of its own and is never one that
+/// already exists: another program saving the same board, or a link planted there, is not touched.
+///
+/// # Errors
+/// The I/O error; the file at `path` is then left as it was.
+pub fn write_board(doc: &Document, path: &Path) -> std::io::Result<u64> {
+    // the copy shares the images' bytes; the document kept in memory still has them all, so that an undo can bring one back
+    let mut pruned = doc.clone();
+    pruned.prune_assets();
+    let bytes = serial::to_json(&pruned, false).into_bytes();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}-{nanos}.tmp", std::process::id()));
+    let tmp = PathBuf::from(name);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    drop(file);
+    written.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(hash(&bytes))
 }
 
 /// `plan.inkboard` → `plan.conflict-<seconds>.inkboard`.
@@ -56,14 +87,11 @@ fn aside(path: &Path) -> PathBuf {
 }
 
 impl Saver {
-    /// `path` holds the board `ed` was just loaded from.
-    ///
-    /// # Errors
-    /// When the file cannot be read.
-    pub fn new(path: PathBuf, ed: &Editor) -> std::io::Result<Self> {
-        let on_disk = fingerprint(&path)?;
+    /// `ed` holds the board read from `path`, whose content then had the hash `on_disk`.
+    #[must_use]
+    pub fn new(path: PathBuf, on_disk: u64, ed: &Editor) -> Self {
         let rev = ed.revision();
-        Ok(Self { path, on_disk, saved_rev: rev, seen_rev: rev, first_change: None, last_change: 0, failing: false })
+        Self { path, on_disk: Some(on_disk), saved_rev: rev, seen_rev: rev, first_change: None, last_change: 0, failing: false }
     }
 
     /// The file the board is written to.
@@ -130,8 +158,8 @@ impl Saver {
         // a file that was removed is simply written again
         let foreign = current.is_some() && current != self.on_disk;
         let target = if foreign { aside(&self.path) } else { self.path.clone() };
-        serial::save(&ed.doc, &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        self.on_disk = fingerprint(&target).map_err(|e| format!("cannot read {}: {e}", target.display()))?;
+        let written = write_board(&ed.doc, &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        self.on_disk = Some(written);
         self.path.clone_from(&target);
         Ok(if foreign { Saved::Aside(target) } else { Saved::Written(target) })
     }

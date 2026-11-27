@@ -200,3 +200,21 @@ fn a_guest_follows_a_restarted_host_whose_participant_numbers_are_new() {
     after.run(&mut guest);
     assert!(has(guest.client.doc(), "later"), "and it keeps following");
 }
+
+#[test]
+fn a_session_never_gives_more_numbers_than_it_was_allowed() {
+    let mut s = Session::start(HostConfig { first_participant: 100, max_admissions: 1, ..HostConfig::default() });
+    let mut first = s.connect("Anna");
+    s.run(&mut first);
+    assert!(first.client.has_snapshot());
+    first.conn.close();
+    first.client.connection_lost();
+    // even once the first one is gone, its number is spent: there is no next one
+    for _ in 0..3 {
+        s.net.advance(100_000);
+        s.host.poll(&mut s.ed, s.net.now());
+    }
+    let mut second = s.connect("Bob");
+    s.run(&mut second);
+    assert!(!second.client.has_snapshot());
+}
