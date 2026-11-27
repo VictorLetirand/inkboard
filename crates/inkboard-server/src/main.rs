@@ -213,7 +213,7 @@ fn serve_board(args: &Serve, path: &Path, new_links: &[String]) -> Result<()> {
     let options = Options { name: args.name.clone(), max_guests: args.max_guests, keys: state.keys.clone(), first_participant, entropy_seed: None };
     let mut server = Server::start(path.to_owned(), board, options, Box::new(listener))?;
 
-    let links = links_text(&state.keys, &addr, &args.web_page, "serve --new-links")?;
+    let links = links_text(&state.keys, &addr, &args.web_page, "`serve --new-links` ends them.")?;
     let links_path = beside(path, ".links");
     write_private(&links_path, links.as_bytes()).with_context(|| format!("cannot write {}", links_path.display()))?;
     say(&format!("serving {} through {relay}", path.display()));
@@ -297,7 +297,6 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         max_boards: args.max_boards.map_or(DEFAULT_MAX_BOARDS, NonZeroUsize::get),
         address,
         web_page: args.web_page.clone(),
-        revoke: format!("inkboard-server serve \"{}\" --new-links", dir.display()),
         entropy_seed: None,
     };
 

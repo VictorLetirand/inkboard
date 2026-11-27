@@ -68,7 +68,9 @@ nor the other way round. A `.serve` file copied from one board to another gets t
 links. Conversely, `serve <file>` refuses the `.serve` file of a folder.
 
 **New links.** Stop the server, then start it with `--new-links <name>` (repeat it for several boards) or `--new-links --all`. Deleting a
-`.serve` file while the server runs revokes nothing.
+`.serve` file while the server runs revokes nothing. A board's name may hold characters your shell reads as commands, such as `$` or a
+backtick: put it between single quotes, never double quotes (a name that holds an apostrophe needs your shell's own way of writing
+it). The `.links` files give no ready-made command for that reason.
 
 ## Options
 

@@ -45,14 +45,15 @@ pub fn without_direct_addresses(addr: &HostAddress) -> HostAddress {
     HostAddress { host: addr.host.clone(), relays }
 }
 
-/// What a `.links` file holds: the edit and read-only links of `keys`, for the application and for a browser. `revoke` is the
-/// command that ends them. **Secret**: anyone who reads it gets in.
+/// What a `.links` file holds: the edit and read-only links of `keys`, for the application and for a browser. `ending` says how to
+/// end them: people paste what they read into a shell, so it must hold nothing that comes from a file or folder name. **Secret**:
+/// anyone who reads the result gets in.
 ///
 /// # Errors
 /// When the address does not fit in a link.
-pub fn links_text(keys: &HostKeys, addr: &HostAddress, web_page: &str, revoke: &str) -> Result<String> {
+pub fn links_text(keys: &HostKeys, addr: &HostAddress, web_page: &str, ending: &str) -> Result<String> {
     let base = HostConfig::default().link_base;
-    let mut out = format!("Anyone who holds a link gets in with its rights. `{revoke}` ends them.\n");
+    let mut out = format!("Anyone who holds a link gets in with its rights. {ending}\n");
     for (title, role) in [("Edit", Role::Edit), ("Read-only", Role::View)] {
         let native = Link { base: base.clone(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
         write!(out, "\n{title}\n  application: {native}\n")?;

@@ -72,7 +72,10 @@ dossier, ni l'inverse. Un fichier `.serve` copié d'un tableau à un autre fait 
 de nouveaux liens. De même, `serve <fichier>` refuse le fichier `.serve` d'un dossier.
 
 **Nouveaux liens.** Arrêtez le serveur, puis relancez-le avec `--new-links <nom>` (à répéter pour plusieurs tableaux) ou
-`--new-links --all`. Supprimer un fichier `.serve` pendant que le serveur tourne ne révoque rien.
+`--new-links --all`. Supprimer un fichier `.serve` pendant que le serveur tourne ne révoque rien. Le nom d'un tableau peut contenir des
+caractères que votre terminal lit comme des commandes, tels que `$` ou un accent grave isolé : mettez-le entre apostrophes simples,
+jamais entre guillemets (un nom qui contient une apostrophe demande l'écriture propre à votre terminal). C'est pourquoi les fichiers
+`.links` ne donnent aucune commande toute faite.
 
 ## Options
 

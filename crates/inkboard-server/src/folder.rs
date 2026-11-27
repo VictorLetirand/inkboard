@@ -33,6 +33,10 @@ pub const LOCK_FILE: &str = ".inkboard-server.lock";
 pub const KEPT_DIR: &str = ".inkboard-server";
 /// Longest identifier, in bytes, kept in the name of a file of `removed/` (file systems limit names to 255 bytes).
 const KEPT_ID_BYTES: usize = 150;
+/// How the `.links` file of a folder says to end its links. No name and no path in it: whatever a board is called, pasting any of
+/// this into a shell runs nothing of its choosing.
+const HOW_TO_END: &str =
+    "To end them, stop the server and start it again with --new-links followed by the name of this board, or with --new-links --all for every board.";
 
 /* ------------------------------------------------------------------------------------------------------------- identifiers */
 
@@ -309,8 +313,6 @@ pub struct FolderOptions {
     pub address: HostAddress,
     /// Web page the browser links open.
     pub web_page: String,
-    /// The command that renews the links of a board, written in its `.links` file: `<revoke> "<id>"`.
-    pub revoke: String,
     /// Tests only: reproducible randomness.
     pub entropy_seed: Option<u64>,
 }
@@ -726,8 +728,7 @@ impl FolderServer {
                     board.state_due = false;
                 }
                 if board.links_due {
-                    let revoke = format!("{} \"{id}\"", self.options.revoke);
-                    let text = links_text(&board.state.keys, &self.options.address, &self.options.web_page, &revoke)?;
+                    let text = links_text(&board.state.keys, &self.options.address, &self.options.web_page, HOW_TO_END)?;
                     let path = beside(&board.path, ".links");
                     write_private(&path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
                     board.links_due = false;

@@ -425,7 +425,6 @@ fn options() -> FolderOptions {
         max_boards: DEFAULT_MAX_BOARDS,
         address: HostAddress { host: HOST_ID.to_owned(), relays: Vec::new() },
         web_page: DEFAULT_WEB_PAGE.to_owned(),
-        revoke: "inkboard-server serve boards --new-links".to_owned(),
         entropy_seed: Some(11),
     }
 }
@@ -695,9 +694,33 @@ fn a_file_added_while_serving_is_served_with_links_of_its_own() {
     make_board(&dir, "late");
     run.pass(SCAN_MS, &mut []);
     assert_eq!(run.ids(), ["late"]);
-    assert!(read(&beside(&dir.board("late"), ".links")).contains("--new-links \"late\""));
+    // it says how to end the links, without naming the board in a command
+    let links = read(&beside(&dir.board("late"), ".links"));
+    let first = links.lines().next().unwrap();
+    assert!(first.contains("--new-links") && !first.contains("late"), "{first}");
     let anna = run.join("Anna", &ticket(&dir, "late", Role::Edit));
     assert!(anna.client.has_snapshot());
+}
+
+/// A `.links` file tells how to end its links, and people paste what they read into a shell.
+#[test]
+fn nothing_in_a_links_file_comes_from_the_name_of_the_board_or_of_the_folder() {
+    let dir = Dir::new("shell-$(echo folder)'`x`");
+    let names = ["$(echo pwned)", "a`whoami`b", "x'; echo pwned; '", "x \u{2019}; echo pwned; \u{2018}", "plan & echo pwned", "${HOME}"];
+    for name in names {
+        make_board(&dir, name);
+    }
+    let mut run = Run::start(&dir);
+    assert_eq!(run.ids().len(), names.len(), "the names stay allowed: {:?}", run.log);
+    run.pass(100, &mut []);
+    for name in names {
+        let links = read(&beside(&dir.board(name), ".links"));
+        assert!(links.contains("--new-links"), "{links}");
+        assert!(!links.contains(name), "{links}");
+        for special in ['$', '`', '\'', '"', ';', '&', '|', '\u{2018}', '\u{2019}'] {
+            assert!(!links.contains(special), "{special:?} in {links}");
+        }
+    }
 }
 
 #[test]
