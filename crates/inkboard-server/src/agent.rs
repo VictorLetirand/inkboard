@@ -108,7 +108,8 @@ impl AgentLink {
 #[derive(Debug, Default)]
 pub(crate) struct BoardAgent {
     /// Reference of `board_changes`.
-    tracker: Option<Snapshot>,
+    /// One for the agent of this machine and one for the remote one: each is told what the users changed since its own last look.
+    trackers: [Option<Snapshot>; 2],
     /// What the guests are still to be shown: action, objects, middle of them.
     pub(crate) shown: Vec<(String, Vec<Id>, Option<Pt>)>,
     session: Option<Session>,
@@ -268,7 +269,7 @@ impl Server {
                 return (Reply::OtherFile, Vec::new());
             }
         }
-        self.agent_run(tool, args, now)
+        self.agent_run(tool, args, now, false)
     }
 
     /// Whether `path` is the file of this board, or the one it is saved to since another program changed that one.
@@ -277,7 +278,7 @@ impl Server {
     }
 
     /// Runs a call already found to be for this board.
-    pub(crate) fn agent_run(&mut self, tool: &str, args: &Value, now: u64) -> (Reply, Vec<String>) {
+    pub(crate) fn agent_run(&mut self, tool: &str, args: &Value, now: u64, remote: bool) -> (Reply, Vec<String>) {
         if tool == "__status" {
             // polled by inkboard-mcp for resource notifications: not worth a line
             return (Reply::Ok(status(self.ed.revision(), Some(&self.home), &[])), Vec::new());
@@ -291,7 +292,7 @@ impl Server {
         let reply = match protected {
             Err(why) => Reply::Err(format!("refused: no restore point could be written, so nothing was changed ({why:#}). Tell the user.")),
             Ok(()) if tool == "save_board" => self.agent_save(&mut log),
-            Ok(()) => self.agent_apply(tool, args),
+            Ok(()) => self.agent_apply(tool, args, remote),
         };
         if matches!(reply, Reply::Err(_)) {
             log[0] = line(tool, &id, " (failed)");
@@ -310,12 +311,12 @@ impl Server {
         }
     }
 
-    fn agent_apply(&mut self, tool: &str, args: &Value) -> Reply {
+    fn agent_apply(&mut self, tool: &str, args: &Value, remote: bool) -> Reply {
         // as in file mode: without `page`, the first one, whatever the previous call looked at
         if let Some(first) = self.ed.doc.pages.first() {
             self.ed.current = first.id.clone();
         }
-        let mut value = match apply(&mut self.ed, tool, args, &mut self.agent.tracker) {
+        let mut value = match apply(&mut self.ed, tool, args, &mut self.agent.trackers[usize::from(remote)]) {
             Ok(value) => value,
             // an aborted batch quotes the results it had, with what guests wrote
             Err(e) if tool == "batch" => return Reply::Err(format!("{e}\n{UNTRUSTED_TEXT}")),

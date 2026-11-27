@@ -619,6 +619,8 @@ impl Context {
         let state = Arc::new(AtomicU8::new(PENDING));
         let (reply, mut answer) = oneshot::channel();
         self.calls.try_send(Call { request, state: state.clone(), reply }).map_err(|_| None)?;
+        // whoever stops waiting (the connection ended, its time ran out) takes the call back: it must not be run behind their back
+        let _abandon = Abandon(state.clone());
         let received = match tokio::time::timeout(self.settings.timing.registry, &mut answer).await {
             Ok(received) => received,
             Err(_) if state.compare_exchange(PENDING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst).is_ok() => return Err(None),
@@ -703,6 +705,10 @@ impl Context {
             answer.quiet = true;
             answer
         };
+        // the token is 32 characters or more: a block, which anybody can bring on, never shuts its owner out
+        if presented.is_some_and(|token| mcp.token.matches(token)) {
+            return Ok(());
+        }
         let wait = {
             let mut auth = self.auth();
             match auth.mcp_limiter.gate(self.settings.clock.now()) {
@@ -795,11 +801,8 @@ impl Context {
 
     /// A page around `main`, in which every text that does not come from this program must be [`escape`]d.
     fn page(&self, status: StatusCode, main: &str) -> Answer {
-        let warning = if self.settings.plain_warning {
-            "<p class=\"warning\">This page is served without HTTPS: whoever listens to the network can read the password, the session and the links.</p>\n"
-        } else {
-            ""
-        };
+        let warning =
+            if self.settings.plain_warning { format!("<p class=\"warning\">{}</p>\n", plain_http_warning(self.settings.mcp.is_some())) } else { String::new() };
         // split, so that nothing in `main` is ever taken for the mark
         let (head, tail) = PAGE.split_once("<!--BODY-->").unwrap_or((PAGE, ""));
         Answer::new(status, "text/html; charset=utf-8", format!("{head}{warning}<main>\n{main}</main>{tail}"))
@@ -909,6 +912,22 @@ impl Drop for Free<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// Gives up a call that nobody waits for any more, unless the loop has taken it already.
+struct Abandon(Arc<AtomicU8>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        let _ = self.0.compare_exchange(PENDING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// What is said, at start and on every page, when the page is served without HTTPS.
+#[must_use]
+pub fn plain_http_warning(mcp: bool) -> String {
+    let agent = if mcp { "the token of the remote agent (which writes on every board), " } else { "" };
+    format!("This page is served without HTTPS: whoever listens to the network can read the password, {agent}the session and the links.")
 }
 
 /// What the remote agent is told when it connects.

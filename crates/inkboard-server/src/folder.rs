@@ -742,6 +742,11 @@ impl FolderServer {
     /// to `inkboard-mcp`'s file mode; anything else in the folder is an error, never that: it would write files under our feet.
     /// Returns the answer and the lines for the log.
     pub fn agent_call(&mut self, tool: &str, args: &serde_json::Value, now: u64) -> (AgentReply, Vec<String>) {
+        self.call_as(tool, args, now, false)
+    }
+
+    /// [`FolderServer::agent_call`], for the agent of this machine (`remote` false) or the remote one, which each keep their own look.
+    fn call_as(&mut self, tool: &str, args: &serde_json::Value, now: u64, remote: bool) -> (AgentReply, Vec<String>) {
         let refused = |why: &str| (AgentReply::Err(why.to_owned()), Vec::new());
         let Some(path) = args.get("path").and_then(serde_json::Value::as_str).map(Path::new) else {
             if tool == "__status" {
@@ -772,7 +777,7 @@ impl FolderServer {
             self.ensure_loaded(&id, &mut board, &mut log);
             match &mut board.server {
                 Some(server) => {
-                    let (reply, lines) = server.agent_run(tool, args, now);
+                    let (reply, lines) = server.agent_run(tool, args, now, remote);
                     log.extend(lines);
                     reply
                 }
@@ -788,10 +793,29 @@ impl FolderServer {
     /// of ours), the board (when it exists) and whether it was done: no argument, text or token.
     fn remote_call(&mut self, call: &RemoteCall, log: &mut Vec<String>) -> Result<serde_json::Value, String> {
         let mut board = "(none)".to_owned();
-        let outcome = self.remote_run(call, &mut board, log);
+        let outcome = self.remote_run(call, &mut board, log).map_err(|why| self.without_server_paths(why, &board, log));
         let tool = if crate::agent::known(&call.tool) { call.tool.as_str() } else { "unknown tool" };
         log.push(format!("mcp: {tool} on {board}: {}", if outcome.is_ok() { "ok" } else { "refused" }));
         outcome
+    }
+
+    /// What the remote agent is told of a failure: never a path of this server (the folder, a restore point, a state file). The detail
+    /// goes to the log, which only the owner reads.
+    fn without_server_paths(&self, why: String, board: &str, log: &mut Vec<String>) -> String {
+        let dir = &self.folder.dir;
+        let shown = |p: &Path| p.display().to_string().trim_start_matches(r"\\?\").to_lowercase();
+        let places: Vec<String> =
+            [Some(dir.clone()), std::path::absolute(dir).ok(), dir.canonicalize().ok()].into_iter().flatten().map(|p| shown(&p)).collect();
+        let lower = why.to_lowercase().replace("\\\\?\\", "");
+        if !places.iter().any(|place| !place.is_empty() && lower.contains(place.as_str())) {
+            return why;
+        }
+        log.push(format!("mcp: detail on {board}: {why}"));
+        if why.contains("no restore point could be written") {
+            "refused: no restore point could be written, so nothing was changed. Tell the user.".to_owned()
+        } else {
+            "the server could not do it; the detail is in its log. Tell the user.".to_owned()
+        }
     }
 
     fn remote_run(&mut self, call: &RemoteCall, shown: &mut String, log: &mut Vec<String>) -> Result<serde_json::Value, String> {
@@ -822,7 +846,7 @@ impl FolderServer {
         let mut args = call.args.clone();
         args["path"] = serde_json::json!(path.display().to_string());
         // the lines of the local agent are not the remote one's: a single line was made above
-        match self.agent_call(&call.tool, &args, self.now) {
+        match self.call_as(&call.tool, &args, self.now, true) {
             (AgentReply::Ok(value), _) => Ok(value),
             (AgentReply::Err(why), _) => Err(why),
             (AgentReply::OtherFile, _) => Err(NOT_ALLOWED.to_owned()),

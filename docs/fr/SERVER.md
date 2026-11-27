@@ -324,10 +324,10 @@ inkboard-server serve boards/ --http --password-file password.txt \
 - **Ce qui le protège.** Le jeton à chaque requête, comparé en temps constant (sinon 401, sans détail). Aucun cookie n'est lu, et une
   requête qui porte un en-tête `Origin` (donc venue d'une page web) est refusée en 403 : aucun navigateur ne peut l'appeler. La
   vérification de `Host` de la page s'applique. Les échecs sont limités comme ceux de la page, avec **leur propre compteur** : bloquer
-  `/mcp` ne bloque pas la page, ni l'inverse. Le corps est lu après l'acceptation du jeton, 8 Mio au plus. Un appel s'exécute à la fois,
+  `/mcp` ne bloque pas la page, ni l'inverse. Un blocage est global (n'importe qui peut en provoquer un) : **un jeton valide est donc accepté même pendant un blocage** ; les jetons faux ou absents restent bloqués. Le corps est lu après l'acceptation du jeton, 8 Mio au plus. Un appel s'exécute à la fois,
   par la file que la page utilise ; un second reçoit « occupé » (503) au lieu d'attendre ; les invités ne sont jamais retenus par une
   connexion lente.
-- **Journal.** `mcp: <outil> on <tableau>: ok` ou `refused`, et les essais refusés du jeton. Jamais un jeton, un argument ou un texte.
+- **Journal.** `mcp: <outil> on <tableau>: ok` ou `refused`, et les essais refusés du jeton. Jamais un jeton, un argument ou un texte. L'agent ne reçoit jamais de chemin du serveur dans une erreur : un message générique, le détail est au journal.
 
 Configurer un client (la forme exacte dépend du client ; il doit envoyer l'en-tête à chaque requête) :
 

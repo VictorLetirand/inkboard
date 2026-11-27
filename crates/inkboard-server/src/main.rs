@@ -211,7 +211,7 @@ fn open_page(listener: TcpListener, settings: Settings) -> Result<(http::Page, h
         say(&format!("remote agent: /mcp is open to whoever holds the token ({how})"));
     }
     if settings.plain_warning {
-        say("WARNING: no https: whoever listens to the network can read the password of the home page, its sessions and the links");
+        say(&format!("WARNING: no https. {}", http::plain_http_warning(settings.mcp.is_some())));
     }
     http::start(listener, settings)
 }

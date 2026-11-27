@@ -311,9 +311,9 @@ inkboard-server serve boards/ --http --password-file password.txt \
 - **What protects it.** The token on every request, compared in constant time (else 401, with no detail). No cookie is read, and a
   request that carries an `Origin` header (that is, from a web page) is refused with 403: no browser can call it. The `Host` check of the
   page applies. Failed tries are limited like the page's, with **their own count**: closing `/mcp` does not close the page, nor the
-  reverse. The body is read after the token is accepted, 8 MiB at most. One call runs at a time, through the queue the page uses; a
+  reverse. A block is global (anybody can bring one on), so **a valid token is accepted even during a block**; wrong or missing ones stay blocked. The body is read after the token is accepted, 8 MiB at most. One call runs at a time, through the queue the page uses; a
   second one gets "busy" (503) rather than waiting; the guests are never held by a slow connection.
-- **Log.** `mcp: <tool> on <board>: ok` or `refused`, and the refused tries of the token. Never a token, an argument or a text.
+- **Log.** `mcp: <tool> on <board>: ok` or `refused`, and the refused tries of the token. Never a token, an argument or a text. The agent is never told a path of the server in an error: it gets a generic message, and the detail is in the log.
 
 Configuring a client (the exact form depends on the client; it must send the header on every request):
 

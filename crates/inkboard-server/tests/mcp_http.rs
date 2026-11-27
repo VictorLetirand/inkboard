@@ -181,11 +181,14 @@ struct Options {
     mcp: bool,
     read_only: bool,
     registry_ms: u64,
+    /// How long a connection may last, when it is to be short.
+    request_ms: Option<u64>,
+    plain: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { mcp: true, read_only: false, registry_ms: 5_000 }
+        Self { mcp: true, read_only: false, registry_ms: 5_000, request_ms: None, plain: false }
     }
 }
 
@@ -216,13 +219,14 @@ impl Site {
         let said = log.clone();
         let password = Password::new(PASSWORD).unwrap();
         let mcp = options.mcp.then(|| Mcp { token: McpToken::new(TOKEN, &password).unwrap(), read_only: options.read_only });
-        let timing = Timing { registry: Duration::from_millis(options.registry_ms), ..Timing::default() };
+        let request = options.request_ms.map_or(Timing::default().request, Duration::from_millis);
+        let timing = Timing { registry: Duration::from_millis(options.registry_ms), request, ..Timing::default() };
         let settings = Settings {
             password,
             rules: Rules::new(addr, None, &[]).unwrap(),
             web: None,
             max_import: 1 << 20,
-            plain_warning: false,
+            plain_warning: options.plain,
             timing,
             clock: Arc::new(TestClock::default()),
             log: Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned())),
@@ -708,8 +712,8 @@ fn failures_on_mcp_are_counted_apart_from_those_of_the_page() {
         last = site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {WRONG}"))], &ping()).status;
     }
     assert_eq!(last, 429, "blocked after enough failures");
-    let blocked = site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {TOKEN}"))], &ping());
-    assert_eq!(blocked.status, 429, "blocked for the right token too, for a while");
+    let blocked = site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {WRONG}"))], &ping());
+    assert_eq!(blocked.status, 429, "blocked for a wrong token, for a while");
     assert!(blocked.header("retry-after").is_some());
     assert_eq!(site.login().status, 303, "the page is not blocked");
     // and the other way round
@@ -790,4 +794,117 @@ fn nothing_secret_reaches_the_log() {
     }
     assert!(said.contains("wrong or missing token"), "{said}");
     assert!(said.lines().all(|l| !l.contains("Bearer")), "{said}");
+}
+
+/* ------------------------------------------------------------------------------------------------------ review (28/11) */
+
+/// A call of the local agent, as `inkboard-mcp` makes it, while the loop turns.
+fn local_call(site: &mut Site, guest: &mut Guest, discovery: &std::path::Path, tool: &'static str, args: Value) -> Result<Value, String> {
+    let client = inkboard_mcp::Server { live_file: Some(discovery.to_owned()), ..Default::default() };
+    let tool: &'static str = tool;
+    let call = std::thread::spawn(move || inkboard_mcp::tools::call(&client, tool, &args));
+    while !call.is_finished() {
+        site.pass(10, &mut [&mut *guest]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    call.join().unwrap().map(|text| serde_json::from_str::<Value>(&text).unwrap())
+}
+
+#[test]
+fn a_call_whose_connection_ended_while_it_waited_is_never_run_later() {
+    // the connection lives 300 ms and the loop does not turn: each call is abandoned in the queue's hands
+    let mut site = Site::with("abandoned", &["Plan"], Options { request_ms: Some(300), ..Options::default() });
+    let before = serial::load(&site.dir.board("Plan")).unwrap();
+    let body =
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "add_shape", "arguments": {"path": "Plan", "geom": "rect"}}}).to_string();
+    let (addr, auth) = (site.addr, format!("Bearer {TOKEN}"));
+    for _ in 0..4 {
+        let head =
+            format!("POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
+        let mut bytes = head.into_bytes();
+        bytes.extend_from_slice(body.as_bytes());
+        let _ = exchange(addr, &bytes);
+    }
+    // now the loop turns: nothing that was abandoned may run
+    site.pass(1_000, &mut []);
+    assert!(!site.said().contains("mcp: add_shape"), "an abandoned call ran:\n{}", site.said());
+    assert_eq!(site.points("Plan").len(), 0);
+    assert_eq!(serial::load(&site.dir.board("Plan")).unwrap(), before);
+    // and the agent is not left busy
+    site.call("describe_board", json!({"path": "Plan"})).unwrap();
+}
+
+#[test]
+fn a_valid_token_gets_in_during_a_block_and_wrong_ones_stay_blocked() {
+    let mut site = Site::start("block", &["Plan"]);
+    for _ in 0..25 {
+        site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {WRONG}"))], &ping());
+    }
+    assert_eq!(site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {WRONG}"))], &ping()).status, 429);
+    assert_eq!(site.request("POST", "/mcp", &[JSON_TYPE], &ping()).status, 429, "no token at all");
+    let ok = site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {TOKEN}"))], &ping());
+    assert_eq!(ok.status, 200, "the owner is not shut out: {}", ok.body);
+    assert!(site.call("describe_board", json!({"path": "Plan"})).is_ok());
+    assert_eq!(site.request("POST", "/mcp", &[JSON_TYPE, ("Authorization", &format!("Bearer {WRONG}"))], &ping()).status, 429, "still blocked");
+}
+
+#[test]
+fn the_plain_http_warning_names_the_token_of_the_agent() {
+    assert!(inkboard_server::http::plain_http_warning(true).contains("token"));
+    assert!(!inkboard_server::http::plain_http_warning(false).contains("token"));
+    let mut site = Site::with("plain", &["Plan"], Options { plain: true, ..Options::default() });
+    let page = site.request("GET", "/", &[], b"");
+    assert!(page.body.contains("token"), "{}", page.body);
+    let mut without = Site::with("plain-off", &["Plan"], Options { plain: true, mcp: false, ..Options::default() });
+    assert!(!without.request("GET", "/", &[], b"").body.contains("token"));
+}
+
+#[test]
+fn the_agent_never_gets_a_path_of_the_server_in_an_error() {
+    let mut site = Site::start("paths", &["Plan"]);
+    let folder = site.dir.0.display().to_string();
+    let plain_folder = folder.trim_start_matches(r"\\?\").to_owned();
+    let clean = |why: &str| !why.contains(&folder) && !why.contains(&plain_folder) && !why.to_lowercase().contains("inkboard-mcp-http-");
+    // a board that cannot be made: its state file is in the way
+    std::fs::create_dir(site.dir.0.join("New.inkboard.serve")).unwrap();
+    let why = site.call("create_board", json!({"path": "New"})).unwrap_err();
+    assert!(clean(&why), "{why}");
+    assert!(why.contains("Tell the user"), "{why}");
+    // no restore point can be written: its folder is a file
+    let kept = site.dir.0.join(".inkboard-server");
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::write(&kept, "in the way").unwrap();
+    let why = site.call("add_shape", json!({"path": "Plan", "geom": "rect"})).unwrap_err();
+    assert!(why.contains("restore point") && clean(&why), "{why}");
+    // the detail is for the server's log
+    let said = site.said();
+    assert!(said.contains("mcp: add_shape on Plan: refused"), "{said}");
+    assert!(said.contains(&plain_folder) || said.contains(&folder), "the detail is in the log:\n{said}");
+    assert!(!said.contains(TOKEN));
+}
+
+#[test]
+fn both_agents_together_each_follow_the_changes_of_the_users_on_their_own() {
+    let mut site = Site::start("both", &["Plan"]);
+    let discovery = inkboard_server::agent::folder_discovery(&site.dir.0);
+    site.server.attach_agent(inkboard_server::agent::AgentLink::start(discovery.clone()).unwrap());
+    let plan = site.dir.board("Plan").display().to_string();
+    let mut anna = site.join("Plan", "Anna");
+    // both take their baseline
+    site.call("board_changes", json!({"path": "Plan"})).unwrap();
+    local_call(&mut site, &mut anna, &discovery, "board_changes", json!({"path": plan})).unwrap();
+    assert!(anna.put(boxed("hers", "from Anna"), site.net.now()));
+    site.pass(300, &mut [&mut anna]);
+    let by_local = local_call(&mut site, &mut anna, &discovery, "board_changes", json!({"path": plan})).unwrap().to_string();
+    assert!(by_local.contains("hers"), "the local agent sees Anna's object: {by_local}");
+    let by_remote = site.call_with(&mut [&mut anna], "board_changes", json!({"path": "Plan"})).unwrap().to_string();
+    assert!(by_remote.contains("hers"), "the remote agent sees it too, whatever the local one did: {by_remote}");
+    // and the other way round
+    assert!(anna.put(boxed("again", "second"), site.net.now()));
+    site.pass(300, &mut [&mut anna]);
+    let by_remote = site.call_with(&mut [&mut anna], "board_changes", json!({"path": "Plan"})).unwrap().to_string();
+    let by_local = local_call(&mut site, &mut anna, &discovery, "board_changes", json!({"path": plan})).unwrap().to_string();
+    assert!(by_remote.contains("again") && by_local.contains("again"), "{by_remote} / {by_local}");
+    // each one acts on the same board with its own limits
+    assert!(site.call("export", json!({"path": "Plan"})).is_err());
 }
