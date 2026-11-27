@@ -51,6 +51,7 @@ pub mod model;
 pub mod num;
 pub mod pen;
 pub mod route;
+pub mod search;
 pub mod serial;
 pub mod spatial;
 pub mod style;
