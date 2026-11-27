@@ -68,7 +68,8 @@ an accented letter (macOS may produce either) count as two different names. A fi
 
 **Limits of a folder.** At most `--max-boards` boards (50), taken in the order of their names; the others are reported and wait for a
 place. `--max-guests` and the quotas of guests apply to each board. At most 64 connections at a time may be waiting to say which board
-they want, for 5 seconds each.
+they want, for 5 seconds each; when all those places are taken, a newcomer takes that of one of them, chosen at random. This limits
+what a stranger can hold, not what a large flood can disturb.
 
 **Refused boards.** One server only serves a folder, and a board served by `serve <file>` is not served by the folder at the same time,
 nor the other way round. A `.serve` file records the board it was made for: copied to another board, or renamed along with its board,

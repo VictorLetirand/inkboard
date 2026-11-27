@@ -2,6 +2,7 @@
 //! Until then it belongs to nobody: little is kept for it, not for long, and nothing is ever said to it.
 
 use inkboard_host::HostTransport;
+use inkboard_session::crypto::{Entropy, OsEntropy};
 use inkboard_session::error::Result;
 use inkboard_session::transport::Connection;
 use std::cell::RefCell;
@@ -17,8 +18,6 @@ pub const MAX_FIRST_FRAME: usize = 16 << 10;
 pub const MAX_WAITING: usize = 64;
 /// Of those, how many one transport identity may hold.
 pub const MAX_WAITING_PER_PEER: usize = 6;
-/// A connection younger than this is not closed to make room (its first frame may still be on its way).
-pub const WAITING_GRACE_MS: u64 = 2_000;
 /// New connections taken per `poll`, so that a flood of them cannot hold the loop.
 const MAX_ACCEPTS_PER_POLL: usize = 256;
 
@@ -93,6 +92,16 @@ fn look<T>(mut connection: Box<dyn Connection>, owner: &mut impl FnMut(&[u8]) ->
     Look::Owned(found, Box::new(Replayed { first: Some(frame), inner: connection }))
 }
 
+/// Which of `count` connections gives its place: at random, so that a flood cannot tell how long to go on for one in particular to
+/// be gone. The oldest should the system give no randomness.
+fn any_of(count: usize) -> usize {
+    let mut bytes = [0u8; 8];
+    if count == 0 || OsEntropy.fill(&mut bytes).is_err() {
+        return 0;
+    }
+    usize::try_from(u64::from_le_bytes(bytes) % count as u64).unwrap_or(0)
+}
+
 pub struct Router {
     listener: Box<dyn HostTransport>,
     /// Oldest first.
@@ -153,11 +162,8 @@ impl Router {
             return connection.close();
         }
         if self.waiting.len() >= MAX_WAITING {
-            // silent connections must not keep the others out for ever: the oldest goes once it has had its moment
-            if self.waiting.first().is_none_or(|w| now.saturating_sub(w.since) < WAITING_GRACE_MS) {
-                return connection.close();
-            }
-            self.waiting.remove(0).connection.close();
+            // silent strangers must not keep the others out: the newcomer is never turned away
+            self.waiting.remove(any_of(self.waiting.len())).connection.close();
         }
         self.waiting.push(Waiting { since: now, connection });
     }

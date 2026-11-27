@@ -73,7 +73,8 @@ l'autre) comptent comme deux noms différents. Un fichier refusé est signalé u
 
 **Limites d'un dossier.** Au plus `--max-boards` tableaux (50), pris dans l'ordre des noms ; les autres sont signalés et attendent une
 place. `--max-guests` et les quotas des invités valent pour chaque tableau. Au plus 64 connexions à la fois peuvent être en attente
-d'avoir dit quel tableau elles demandent, 5 secondes chacune.
+d'avoir dit quel tableau elles demandent, 5 secondes chacune ; quand toutes ces places sont prises, une nouvelle venue prend celle de
+l'une d'elles, choisie au hasard. Cela limite ce qu'un inconnu peut occuper, pas la gêne que cause un déluge de connexions.
 
 **Tableaux refusés.** Un seul serveur sert un dossier, et un tableau servi par `serve <fichier>` ne l'est pas en même temps par le
 dossier, ni l'inverse. Un fichier `.serve` note le tableau pour lequel il a été créé : copié vers un autre tableau, ou renommé avec le

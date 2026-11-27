@@ -11,7 +11,7 @@ use inkboard_server::folder::{
     ABSENCE_MS, BadId, BoardInfo, DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, KEPT_DIR, MAX_ID_CHARS, Reply, Request, Revoke, SCAN_MS,
     SERVER_FILE, WallClock, check_id, fold_id,
 };
-use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_WAITING, MAX_WAITING_PER_PEER, Router, WAITING_GRACE_MS};
+use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_WAITING, MAX_WAITING_PER_PEER, Router};
 use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
 use inkboard_server::state::{BoardState, ServerState, State, beside, lock};
 use inkboard_session::assets::{chunks, hash_hex};
@@ -356,24 +356,42 @@ fn only_so_many_connections_wait_and_one_identity_cannot_take_them_all() {
     assert_eq!(router.waiting(), MAX_WAITING);
     assert!(many.iter().all(Connection::is_open));
 
-    let full = net.transport("one more").connect(HOST_ID).unwrap();
-    router.poll(net.now(), nobody);
-    assert!(!full.is_open(), "the others have not had their moment yet");
-
+    let closed = || one.iter().chain(&many).filter(|c| !c.is_open()).count();
+    let before = closed();
     // a guest whose frame is already there needs no place
     let keys = [some_keys(1)];
     let mut ready = net.transport("ready").connect(HOST_ID).unwrap();
     ready.send(&sealed(&ticket_of(&keys[0], Role::Edit), b"hello")).unwrap();
     assert_eq!(router.poll(net.now(), owner(&keys, &mut 0)).len(), 1);
+    assert_eq!(closed(), before);
 
-    net.advance(WAITING_GRACE_MS);
-    let later = net.transport("later").connect(HOST_ID).unwrap();
+    // a newcomer that has not spoken yet is not turned away, however young those waiting are: one of them gives its place
+    let mut honest = net.transport("honest").connect(HOST_ID).unwrap();
     router.poll(net.now(), nobody);
-    assert!(later.is_open() && !one[0].is_open(), "the oldest made room");
+    assert!(honest.is_open(), "strangers cannot keep the others out");
+    assert_eq!(closed(), before + 1);
     assert_eq!(router.waiting(), MAX_WAITING);
+    honest.send(&sealed(&ticket_of(&keys[0], Role::Edit), b"hello")).unwrap();
+    assert_eq!(router.poll(net.now(), owner(&keys, &mut 0)).len(), 1);
 
+    let last = net.transport("last").connect(HOST_ID).unwrap();
+    router.poll(net.now(), nobody);
     router.release();
-    assert!(!later.is_open());
+    assert!(!last.is_open());
+}
+
+#[test]
+fn the_connection_that_gives_its_place_is_not_always_the_oldest() {
+    let net = SimNet::new(1, NetConfig::ideal());
+    let mut router = Router::new(Box::new(net.transport(HOST_ID)));
+    let first: Vec<SimConn> = (0..MAX_WAITING).map(|n| net.transport(&format!("p{n}")).connect(HOST_ID).unwrap()).collect();
+    router.poll(net.now(), nobody);
+    let later: Vec<SimConn> = (0..8).map(|n| net.transport(&format!("q{n}")).connect(HOST_ID).unwrap()).collect();
+    router.poll(net.now(), nobody);
+    assert_eq!(router.waiting(), MAX_WAITING);
+    assert!(later.last().is_some_and(Connection::is_open), "the newest is held");
+    // by chance, the eight oldest would all have gone once in several billion runs
+    assert!(first[..8].iter().any(Connection::is_open), "a stranger cannot tell who goes");
 }
 
 fn session(keys: &HostKeys, inbox: &Inbox, doc: Document) -> (SessionHost, Editor) {
