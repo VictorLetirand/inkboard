@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! ink convert schema.mmd schema.drawio
+//! ink convert tableau.inkboard schema.mmd
 //! ink convert ancien.inkboard.json nouveau.inkboard
 //! ink info schema.drawio
 //! ```
@@ -25,7 +26,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Converts a file. Input: .inkboard (or the older .inkboard.json), .json (prototype), .drawio, .excalidraw, .canvas, .mmd.
-    /// Output (by extension): .inkboard, .drawio, .excalidraw, .canvas, .svg, .png, .pdf.
+    /// Output (by extension): .inkboard, .drawio, .excalidraw, .canvas, .mmd (Mermaid flowchart of one page), .svg, .png, .pdf.
     Convert {
         input: PathBuf,
         output: PathBuf,
@@ -93,6 +94,18 @@ fn main() -> Result<()> {
                     eprintln!("note: {dropped} element(s) that cannot be represented in JSON Canvas were skipped");
                 }
                 json
+            } else if ext == "mmd" || ext == "mermaid" {
+                let out = inkboard_formats::mermaid_export::export(&doc.pages[idx]);
+                if out.nodes == 0 {
+                    bail!("the page has no shape: nothing to export");
+                }
+                if out.skipped.total() > 0 {
+                    eprintln!("note: left out of the Mermaid flowchart: {}", out.skipped.summary());
+                }
+                if out.approximated > 0 {
+                    eprintln!("note: {} shape(s) with no Mermaid equivalent were written as rectangles", out.approximated);
+                }
+                out.text
             } else if ext == "png" {
                 let svg = export_svg(&doc, &doc.pages[idx], None, &ApproxMeasurer, &SvgOptions::default()).context("the page is empty: nothing to export")?;
                 let png = inkboard_formats::raster::svg_to_png(&svg, 2.0)?;
@@ -108,7 +121,7 @@ fn main() -> Result<()> {
             } else if ext == "svg" {
                 export_svg(&doc, &doc.pages[idx], None, &ApproxMeasurer, &SvgOptions::default()).context("the page is empty: nothing to export")?
             } else {
-                bail!("unrecognized output extension: {out_name} (expected: .inkboard, .inkboard.json, .drawio, .excalidraw, .canvas, .svg, .png, .pdf)");
+                bail!("unrecognized output extension: {out_name} (expected: .inkboard, .inkboard.json, .drawio, .excalidraw, .canvas, .mmd, .svg, .png, .pdf)");
             };
             inkboard_core::serial::write_atomic(&output, text.as_bytes()).with_context(|| format!("writing {}", output.display()))?;
             println!("{} → {}{}", input.display(), output.display(), if report.is_empty() { String::new() } else { format!("  (note: {report})") });

@@ -1239,7 +1239,8 @@ fn the_main_menu_groups_the_exports_in_a_sub_menu_that_fits_a_700_px_window() {
     let mut sub: Vec<egui::Rect> =
         rects.into_iter().filter(|r| r.min.x >= menu.max.x - 1.0 && r.width() > 150.0 && r.height() < 40.0 && r.min.y < 640.0).collect();
     sub.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
-    assert_eq!(sub.len(), 6, "entries on the right of the main menu: {sub:?}");
+    // PNG, SVG, PDF, draw.io, Excalidraw, JSON Canvas, Mermaid
+    assert_eq!(sub.len(), 7, "entries on the right of the main menu: {sub:?}");
     let pdf = sub[2].center(); // PNG, SVG, PDF
     t.mv(pdf);
     t.button(pdf, true, egui::Modifiers::NONE);
