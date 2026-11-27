@@ -8,6 +8,7 @@ use inkboard_server::auth::{Password, Rules, SESSION_IDLE_MS};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, WallClock};
 use inkboard_server::http::{self, Calls, Clock, Page, Settings, Timing};
 use inkboard_server::state::{BoardState, beside};
+use inkboard_server::web::{VERSION_FILE, WebDir};
 use inkboard_session::crypto::{FrameCipher, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
 use inkboard_session::proto::Role;
 use inkboard_session::sim::{NetConfig, SimConn, SimNet};
@@ -173,6 +174,7 @@ impl Site {
         let mut settings = Settings {
             password: Password::new(PASSWORD).unwrap(),
             rules: Rules::new(addr, None, &[]).unwrap(),
+            web: None,
             max_import: 1 << 20,
             plain_warning: false,
             timing: Timing::default(),
@@ -730,4 +732,131 @@ fn slow_large_and_numerous_requests_are_closed_while_the_boards_go_on() {
     assert_ne!(site.send(slow.into_bytes()).status, 303);
     assert!(started.elapsed() < Duration::from_secs(15));
     assert_eq!(site.get("/", None).status, 200);
+}
+
+/* --------------------------------------------------------------------------------------------------------------- web client */
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HASHED: &str = "inkboard-0123456789abcdef.js";
+
+/// A folder that looks like a built client, in `<dir>/web`, with a file beside it that must never be served.
+fn fake_client(dir: &Dir, version: &str) -> PathBuf {
+    let web = dir.0.join("web");
+    std::fs::create_dir_all(web.join("snippets/x-0123456789abcdef")).unwrap();
+    std::fs::write(web.join("index.html"), "<!DOCTYPE html>the client").unwrap();
+    std::fs::write(web.join(HASHED), "x".repeat(300_000)).unwrap();
+    std::fs::write(web.join("inkboard-0123456789abcdef_bg.wasm"), "wasm").unwrap();
+    std::fs::write(web.join("snippets/x-0123456789abcdef/inline0.js"), "snippet").unwrap();
+    std::fs::write(web.join("icons.bin"), "icons").unwrap();
+    std::fs::write(web.join(".hidden"), "outside-secret").unwrap();
+    std::fs::write(web.join(VERSION_FILE), format!("{version}\n")).unwrap();
+    std::fs::write(dir.0.join("secret"), "outside-secret").unwrap();
+    web
+}
+
+#[test]
+fn a_client_of_another_version_is_refused() {
+    let dir = Dir::new("version");
+    let web = fake_client(&dir, VERSION);
+    assert!(WebDir::open(&web, VERSION).is_ok());
+    for wrong in ["0.0.0", "", "999"] {
+        std::fs::write(web.join(VERSION_FILE), wrong).unwrap();
+        assert!(WebDir::open(&web, VERSION).is_err(), "{wrong:?}");
+    }
+    std::fs::remove_file(web.join(VERSION_FILE)).unwrap();
+    assert!(WebDir::open(&web, VERSION).is_err());
+    std::fs::write(web.join(VERSION_FILE), VERSION).unwrap();
+    std::fs::remove_file(web.join("index.html")).unwrap();
+    assert!(WebDir::open(&web, VERSION).is_err());
+    assert!(WebDir::open(&dir.0.join("nothing"), VERSION).is_err());
+}
+
+#[test]
+fn the_client_is_served_to_everybody_and_nothing_outside_it() {
+    let files = Dir::new("client-files");
+    let web = fake_client(&files, VERSION);
+    // links are not followed (making one needs a right that not every Windows account has)
+    let linked = {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(files.0.join("secret"), web.join("link")).and_then(|()| std::os::unix::fs::symlink(&files.0, web.join("up")));
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(files.0.join("secret"), web.join("link"))
+            .and_then(|()| std::os::windows::fs::symlink_dir(&files.0, web.join("up")));
+        made.is_ok()
+    };
+    if !linked {
+        eprintln!("no right to make symbolic links: they are not tried");
+    }
+    let mut site = Site::with("client", &["plan"], |s| s.web = Some(WebDir::open(&web, VERSION).unwrap()));
+
+    let index = site.get("/app/", None);
+    assert_eq!((index.status, index.body.as_str()), (200, "<!DOCTYPE html>the client"));
+    assert_eq!(index.header("content-type"), Some("text/html; charset=utf-8"));
+    assert_eq!(index.header("cache-control"), Some("no-cache"));
+    for (path, kind, cache) in [
+        (format!("/app/{HASHED}"), "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"),
+        ("/app/inkboard-0123456789abcdef_bg.wasm".to_owned(), "application/wasm", "public, max-age=31536000, immutable"),
+        ("/app/snippets/x-0123456789abcdef/inline0.js".to_owned(), "text/javascript; charset=utf-8", "no-cache"),
+        ("/app/icons.bin".to_owned(), "application/octet-stream", "no-cache"),
+    ] {
+        let reply = site.get(&path, None);
+        assert_eq!((reply.status, reply.header("content-type"), reply.header("cache-control")), (200, Some(kind), Some(cache)), "{path}");
+        assert_eq!(reply.header("content-length"), Some(reply.body.len().to_string().as_str()), "{path}");
+        assert_eq!(reply.header("x-frame-options"), Some("DENY"));
+        assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(reply.header("referrer-policy"), Some("no-referrer"));
+        assert!(reply.header("content-security-policy").unwrap().contains("frame-ancestors 'none'"));
+        assert!(reply.header("set-cookie").is_none());
+    }
+    assert_eq!(site.get(&format!("/app/{HASHED}"), None).body.len(), 300_000);
+    let bare = site.get("/app", None);
+    assert_eq!((bare.status, bare.header("location")), (308, Some("/app/")));
+
+    let long = format!("/app/{}", "a".repeat(5_000));
+    let mut outside: Vec<&str> = vec![
+        "/app/../secret",
+        "/app/%2e%2e/secret",
+        "/app/..%2fsecret",
+        "/app/%2E%2E%5Csecret",
+        "/app/snippets/../../secret",
+        "/app/..\\secret",
+        "/app/snippets",
+        "/app/snippets/",
+        "/app//index.html",
+        "/app/./index.html",
+        "/app/.hidden",
+        "/app/index.html.",
+        "/app/index.html::$DATA",
+        "/app/CON",
+        "/app/c:/windows/win.ini",
+        "/app/nothing.js",
+        &long,
+    ];
+    if linked {
+        outside.extend(["/app/link", "/app/up/secret"]);
+    }
+    for path in outside {
+        let reply = site.get(path, None);
+        assert_eq!(reply.status, 404, "{path}");
+        assert!(!reply.body.contains("outside-secret"), "{path}");
+    }
+    assert_eq!(site.request("POST", "/app/", &[], b"").status, 405);
+
+    // the links page now opens the board on the client served here, the ticket after the `#`
+    let login = site.login();
+    let page = site.post("/links", &login, &[("id", "plan")]);
+    for role in [Role::Edit, Role::View] {
+        let ticket = site.ticket("plan", role).encode();
+        assert!(page.body.contains(&format!("href=\"/app/#{ticket}\" target=\"_blank\" rel=\"noopener noreferrer\"")), "{}", page.body);
+    }
+    let said = site.said();
+    assert!(said.contains("GET /app/ 200") && !said.contains("secret") && !said.contains("win.ini"), "{said}");
+}
+
+#[test]
+fn without_a_client_there_is_no_app() {
+    let mut site = Site::start("no-client", &["plan"]);
+    for path in ["/app", "/app/", "/app/index.html"] {
+        assert_eq!(site.get(path, None).status, 404, "{path}");
+    }
 }

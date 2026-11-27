@@ -11,6 +11,7 @@ use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderS
 use inkboard_server::http::{self, Settings, SystemClock, Timing};
 use inkboard_server::points;
 use inkboard_server::state::{State, beside, lock, write_private};
+use inkboard_server::web::WebDir;
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::transport::{Connection, Transport};
 use std::net::{SocketAddr, TcpListener};
@@ -127,6 +128,9 @@ struct Serve {
     /// Another name the home page answers to (a host name or address, with or without a port). May be repeated.
     #[arg(long, value_name = "HOST", requires = "http")]
     allow_host: Vec<String>,
+    /// The built web client (`dist/` of `scripts/build_web`), served at /app/ to everybody. It must be of this version.
+    #[arg(long, value_name = "DIR", requires = "http")]
+    web_dir: Option<PathBuf>,
     /// Largest file the home page may import, in MB.
     #[arg(long, value_name = "MB", requires = "http", default_value_t = 32, value_parser = clap::value_parser!(u16).range(1..=256))]
     max_import_mb: u16,
@@ -152,10 +156,12 @@ fn prepare_page(args: &Serve) -> Result<Option<(TcpListener, Settings)>> {
     let Some(address) = args.http else { return Ok(None) };
     listen_allowed(address, args.public_url.is_some(), args.plain_http)?;
     let password = Password::read(args.password_file.as_deref(), std::env::var_os(PASSWORD_ENV))?;
+    let web = args.web_dir.as_deref().map(|dir| WebDir::open(dir, env!("CARGO_PKG_VERSION"))).transpose()?;
     let listener = TcpListener::bind(address).with_context(|| format!("cannot listen on {address}"))?;
     let settings = Settings {
         password,
         rules: Rules::new(listener.local_addr()?, args.public_url.as_deref(), &args.allow_host)?,
+        web,
         max_import: usize::from(args.max_import_mb) << 20,
         plain_warning: args.plain_http && args.public_url.is_none(),
         timing: Timing::default(),
@@ -414,12 +420,14 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     folder.state.relay.get_or_insert_with(|| relay.clone());
     folder.state.starts = folder.state.starts.saturating_add(1);
     let address = if args.hide_addresses { without_direct_addresses(&addr) } else { addr };
+    // behind a public address, the browser links open the client served here
+    let served_client = page.as_ref().and_then(|(_, s)| s.web.as_ref().and(s.rules.public_origin()).map(|origin| format!("{origin}/app/")));
     let options = FolderOptions {
         name: args.name.clone(),
         max_guests: args.max_guests,
         max_boards: args.max_boards.map_or(DEFAULT_MAX_BOARDS, NonZeroUsize::get),
         address,
-        web_page: args.web_page.clone(),
+        web_page: served_client.unwrap_or_else(|| args.web_page.clone()),
         wall: WallClock::system(),
         entropy_seed: None,
     };

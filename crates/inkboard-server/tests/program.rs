@@ -228,7 +228,9 @@ fn the_program_refuses_a_home_page_it_cannot_protect_and_writes_nothing() {
     // a refused start renews nothing either
     assert!(refused!(dir.0, "--new-links", "plan", "--http", any, "--password-file", short).contains("12 characters"));
     assert!(refused!(dir.board("plan"), "--http", any, "--password-file", good).contains("--http is for a folder"));
-    for alone in [["--password-file", "x"], ["--public-url", "https://x"], ["--allow-host", "x"], ["--max-import-mb", "3"]] {
+    let missing = dir.0.join("no-client");
+    assert!(refused!(dir.0, "--http", any, "--password-file", good, "--web-dir", missing).contains("web client"));
+    for alone in [["--web-dir", "x"], ["--password-file", "x"], ["--public-url", "https://x"], ["--allow-host", "x"], ["--max-import-mb", "3"]] {
         assert!(refused!(dir.0, alone[0], alone[1]).contains("--http"), "{alone:?}");
     }
     assert!(refused!(dir.0, "--plain-http").contains("--http"));

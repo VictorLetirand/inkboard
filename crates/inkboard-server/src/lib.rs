@@ -9,6 +9,7 @@ pub mod points;
 pub mod router;
 pub mod save;
 pub mod state;
+pub mod web;
 
 use anyhow::{Context, Result};
 use inkboard_core::editor::Editor;

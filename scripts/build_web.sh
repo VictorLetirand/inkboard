@@ -10,4 +10,6 @@ args=(build --release)
 if [ "${1:-glow}" = "wgpu" ]; then args+=(--features web-wgpu); fi
 echo "trunk ${args[*]}"
 trunk "${args[@]}"
+# `inkboard-server --web-dir` only serves a client of its own version
+sed -n 's/^version = "\(.*\)"$/\1/p' ../../../Cargo.toml | head -n 1 > dist/inkboard-version.txt
 ls -l dist

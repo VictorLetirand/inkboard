@@ -4,23 +4,27 @@
 use crate::BoardLink;
 use crate::auth::{Gate, Limiter, Password, Rules, Sessions, clear_cookie, cookie_values, same_secret, set_cookie};
 use crate::folder::{BoardInfo, FolderServer, Imported, Reply, Request, check_id};
+use crate::web::{Asset, WebDir};
 use anyhow::{Context as _, Result};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body as _, Bytes, Incoming};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::{Body as _, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, StatusCode, Version};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use inkboard_host::web_link_on;
 use inkboard_session::crypto::OsEntropy;
 use std::convert::Infallible;
 use std::fmt::{self, Write as _};
 use std::future::Future;
+use std::io::Read as _;
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{self, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -30,6 +34,10 @@ const SCRIPT: &str = include_str!("home.js");
 
 const PAGE_CSP: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+/// For the client: no frame around it. A stricter policy would have to be tried against the client in a browser.
+const APP_CSP: &str = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'";
+/// A file of the client is read and sent by pieces of this size.
+const CHUNK_BYTES: u64 = 64 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_FORM_BYTES: usize = 4 * 1024;
 const MAX_CONNECTIONS: usize = 32;
@@ -92,6 +100,8 @@ pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct Settings {
     pub password: Password,
     pub rules: Rules,
+    /// The built web client, served at `/app/`.
+    pub web: Option<WebDir>,
     /// Largest file the page may import, in bytes.
     pub max_import: usize,
     /// Says on every page that it can be read on the network.
@@ -240,10 +250,49 @@ async fn connection(context: Arc<Context>, stream: tokio::net::TcpStream, peer: 
 
 /* ---------------------------------------------------------------------------------------------------------------- answers */
 
+/// What is sent: a text made here, or a file of the client read as it goes.
+enum Body {
+    Text(Option<Bytes>),
+    File(std::fs::File, u64),
+}
+
+impl hyper::body::Body for Body {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<Option<std::io::Result<Frame<Bytes>>>> {
+        Poll::Ready(match self.get_mut() {
+            Self::Text(text) => text.take().filter(|t| !t.is_empty()).map(|t| Ok(Frame::data(t))),
+            Self::File(_, 0) => None,
+            Self::File(file, left) => {
+                let mut chunk = vec![0; usize::try_from((*left).min(CHUNK_BYTES)).unwrap_or_default()];
+                Some(file.read(&mut chunk).and_then(|read| {
+                    // shorter than announced: the answer cannot be completed
+                    if read == 0 {
+                        return Err(std::io::ErrorKind::UnexpectedEof.into());
+                    }
+                    chunk.truncate(read);
+                    *left -= read as u64;
+                    Ok(Frame::data(chunk.into()))
+                }))
+            }
+        })
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(match self {
+            Self::Text(text) => text.as_ref().map_or(0, |t| t.len() as u64),
+            Self::File(_, left) => *left,
+        })
+    }
+}
+
 struct Answer {
     status: StatusCode,
     kind: &'static str,
-    body: String,
+    body: Body,
+    /// A file of the client, with how long it may be kept: its headers are not those of the home page.
+    app: Option<&'static str>,
     headers: Vec<(HeaderName, String)>,
     /// Not written in the log: the refusals of a block are said once.
     quiet: bool,
@@ -251,15 +300,24 @@ struct Answer {
 
 impl Answer {
     fn new(status: StatusCode, kind: &'static str, body: String) -> Self {
-        Self { status, kind, body, headers: Vec::new(), quiet: false }
+        Self { status, kind, body: Body::Text(Some(body.into())), app: None, headers: Vec::new(), quiet: false }
     }
 
     fn text(status: StatusCode, text: &str) -> Self {
         Self::new(status, "text/plain; charset=utf-8", text.to_owned())
     }
 
+    fn asset(asset: Asset) -> Self {
+        let body = Body::File(asset.file, asset.length);
+        Self { body, app: Some(asset.cache_control), ..Self::new(StatusCode::OK, asset.content_type, String::new()) }
+    }
+
     fn redirect(to: &str) -> Self {
         Self::text(StatusCode::SEE_OTHER, "").with(header::LOCATION, to.to_owned())
+    }
+
+    fn redirect_for_good(to: &str) -> Self {
+        Self { status: StatusCode::PERMANENT_REDIRECT, ..Self::redirect(to) }
     }
 
     fn with(mut self, name: HeaderName, value: String) -> Self {
@@ -273,7 +331,7 @@ async fn respond(
     peer: SocketAddr,
     importing: Arc<AtomicBool>,
     request: hyper::Request<Incoming>,
-) -> Result<hyper::Response<Full<Bytes>>, Infallible> {
+) -> Result<hyper::Response<Body>, Infallible> {
     let (parts, body) = request.into_parts();
     let mut body = Some(body);
     let path = parts.uri.path();
@@ -284,20 +342,30 @@ async fn respond(
     if !answer.quiet {
         // only paths this server knows: anything else may be anything, a link pasted in the address bar included
         let method = [Method::GET, Method::POST, Method::HEAD].into_iter().find(|m| *m == parts.method).map_or("?".to_owned(), |m| m.to_string());
-        let shown = if methods_of(path).is_some() { path } else { "(other)" };
+        let shown = if path.starts_with("/app/") && answer.status != StatusCode::OK {
+            "/app/(other)"
+        } else if methods_of(path).is_some() {
+            path
+        } else {
+            "(other)"
+        };
         (context.settings.log)(&format!("http: {peer} {method} {shown} {}", answer.status.as_u16()));
     }
-    let mut response = hyper::Response::new(Full::new(Bytes::from(answer.body)));
+    let mut response = hyper::Response::new(answer.body);
     *response.status_mut() = answer.status;
     let headers = response.headers_mut();
+    // the home page is not `no-referrer`: browsers then send `Origin: null` with a form, which cannot be told from another site's
+    let (policy, referrer, cache) = match answer.app {
+        Some(cache) => (APP_CSP, "no-referrer", cache),
+        None => (PAGE_CSP, "same-origin", "no-store"),
+    };
     for (name, value) in [
         (header::CONTENT_TYPE, answer.kind),
-        (header::CONTENT_SECURITY_POLICY, PAGE_CSP),
+        (header::CONTENT_SECURITY_POLICY, policy),
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        // not `no-referrer`: browsers then send `Origin: null` with a form, which cannot be told from another site's
-        (header::REFERRER_POLICY, "same-origin"),
-        (header::CACHE_CONTROL, "no-store"),
+        (header::REFERRER_POLICY, referrer),
+        (header::CACHE_CONTROL, cache),
         (HeaderName::from_static("cross-origin-opener-policy"), "same-origin"),
     ] {
         headers.insert(name, HeaderValue::from_static(value));
@@ -313,7 +381,8 @@ async fn respond(
 /// The method of each route.
 fn methods_of(path: &str) -> Option<Method> {
     match path {
-        "/" | "/home.js" | "/home.css" => Some(Method::GET),
+        "/" | "/home.js" | "/home.css" | "/app" => Some(Method::GET),
+        _ if path.starts_with("/app/") => Some(Method::GET),
         "/login" | "/logout" | "/links" | "/create" | "/import" | "/renew" => Some(Method::POST),
         _ => None,
     }
@@ -414,12 +483,16 @@ impl Context {
         match path {
             "/home.js" => return Answer::new(StatusCode::OK, "text/javascript; charset=utf-8", SCRIPT.to_owned()),
             "/home.css" => return Answer::new(StatusCode::OK, "text/css; charset=utf-8", STYLE.to_owned()),
+            "/app" if self.settings.web.is_some() => return Answer::redirect_for_good("/app/"),
+            "/app" => return Answer::text(StatusCode::NOT_FOUND, "not found"),
             "/" => {
                 return match self.session(parts) {
                     Some((_, csrf)) => self.home(&csrf).await,
                     None => self.login_page(StatusCode::OK, None),
                 };
             }
+            // the web client, to everybody
+            _ if path.starts_with("/app/") => return self.client_file(&path["/app/".len()..]),
             _ => {}
         }
         // every action: from a page of this server
@@ -467,6 +540,14 @@ impl Context {
                 Ok(Reply::Done) => self.message(StatusCode::OK, "New links are made: the former ones no longer work."),
                 other => self.failed(other),
             },
+        }
+    }
+
+    fn client_file(&self, path: &str) -> Answer {
+        let path = if path.is_empty() { "index.html" } else { path };
+        match self.settings.web.as_ref().and_then(|web| web.asset(path)) {
+            Some(asset) => Answer::asset(asset),
+            None => Answer::text(StatusCode::NOT_FOUND, "not found"),
         }
     }
 
@@ -629,6 +710,10 @@ impl Context {
             let _ = writeln!(main, "<h2>{title}</h2>\n<p>Application:</p><code>{}</code>", escape(native));
             if let Some(web) = web {
                 let _ = writeln!(main, "<p>Browser:</p><code>{}</code>", escape(web));
+            }
+            // the client served here: the ticket stays after the `#`, which is sent to no server
+            if let Some(here) = web_link_on("/app/", native).filter(|_| self.settings.web.is_some()) {
+                let _ = writeln!(main, "<p><a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">Open here ({title})</a></p>", escape(&here));
             }
         }
         main.push_str("<p><a href=\"/\">Back to the boards</a></p>\n");

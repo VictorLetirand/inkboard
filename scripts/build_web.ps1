@@ -16,6 +16,9 @@ try {
     Write-Host "trunk $($trunkArgs -join ' ')"
     trunk @trunkArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # `inkboard-server --web-dir` only serves a client of its own version
+    $version = (Select-String -Path '..\..\..\Cargo.toml' -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    Set-Content -Path 'dist\inkboard-version.txt' -Value $version -Encoding ascii
     Get-ChildItem dist | Select-Object Name, Length | Format-Table
 }
 finally {
