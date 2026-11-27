@@ -10,9 +10,12 @@ use anyhow::{Context, Result};
 use inkboard_core::editor::Editor;
 use inkboard_core::model::Document;
 use inkboard_core::serial;
-use inkboard_host::{HostAddress, HostConfig, HostEvent, HostKeys, HostTransport, SessionHost};
+use inkboard_host::{HostAddress, HostConfig, HostEvent, HostKeys, HostTransport, SessionHost, web_link_on};
+use inkboard_session::crypto::Link;
+use inkboard_session::proto::Role;
 use save::{Saved, Saver};
 use state::NUMBERS_PER_START;
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +43,24 @@ pub struct Board {
 pub fn without_direct_addresses(addr: &HostAddress) -> HostAddress {
     let relays = addr.relays.iter().filter(|h| h.parse::<SocketAddr>().is_err()).cloned().collect();
     HostAddress { host: addr.host.clone(), relays }
+}
+
+/// What a `.links` file holds: the edit and read-only links of `keys`, for the application and for a browser. `revoke` is the
+/// command that ends them. **Secret**: anyone who reads it gets in.
+///
+/// # Errors
+/// When the address does not fit in a link.
+pub fn links_text(keys: &HostKeys, addr: &HostAddress, web_page: &str, revoke: &str) -> Result<String> {
+    let base = HostConfig::default().link_base;
+    let mut out = format!("Anyone who holds a link gets in with its rights. `{revoke}` ends them.\n");
+    for (title, role) in [("Edit", Role::Edit), ("Read-only", Role::View)] {
+        let native = Link { base: base.clone(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
+        write!(out, "\n{title}\n  application: {native}\n")?;
+        if let Some(web) = web_link_on(web_page, &native) {
+            writeln!(out, "  browser:     {web}")?;
+        }
+    }
+    Ok(out)
 }
 
 /// Loads the board of `path`, or makes an empty one when `create` is set and the file does not exist.
@@ -110,13 +131,25 @@ impl Server {
     /// One turn of the loop: receive, let newcomers in, send, save when it is time. Returns what is worth a line in the log, which
     /// never holds a key, a link or anything of the board's content.
     pub fn step(&mut self, now: u64) -> Vec<String> {
+        self.turn(now).0
+    }
+
+    /// [`Server::step`], and whether the saver found that the board file is gone.
+    fn turn(&mut self, now: u64) -> (Vec<String>, bool) {
+        let mut log = self.receive(now);
+        let saved = self.saver.tick(&self.ed, now);
+        let gone = saved == Saved::Gone;
+        log.extend(report(saved));
+        (log, gone)
+    }
+
+    /// The part of a turn that does not write: receive, let newcomers in, send.
+    fn receive(&mut self, now: u64) -> Vec<String> {
         self.host.poll(&mut self.ed, now);
         for request in self.host.pending() {
             self.host.accept(request.request, request.key_role);
         }
-        let mut log: Vec<String> = self.host.take_events().into_iter().filter_map(describe).collect();
-        log.extend(report(self.saver.tick(&self.ed, now)));
-        log
+        self.host.take_events().into_iter().filter_map(describe).collect()
     }
 
     /// Takes what already arrived, saves, then tells the guests the session is over and releases the network. Saving comes first:
@@ -146,7 +179,8 @@ fn describe(event: HostEvent) -> Option<String> {
 
 fn report(saved: Saved) -> Option<String> {
     match saved {
-        Saved::Nothing => None,
+        // a served folder says it itself
+        Saved::Nothing | Saved::Gone => None,
         Saved::Written(path) => Some(format!("saved {}", path.display())),
         Saved::Aside(path) => Some(format!("the board file was changed by another program: it was left alone, saving to {} from now on", path.display())),
         Saved::Failed(why) => Some(format!("ERROR: {why} (will try again)")),

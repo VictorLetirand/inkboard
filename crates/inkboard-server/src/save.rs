@@ -24,6 +24,8 @@ pub enum Saved {
     Aside(PathBuf),
     /// Said once per series of failures; the next ones are silent until a write succeeds.
     Failed(String),
+    /// The board file is gone and must not be brought back: nothing was written (only after [`Saver::never_recreate`]).
+    Gone,
 }
 
 #[derive(Debug)]
@@ -36,6 +38,8 @@ pub struct Saver {
     first_change: Option<u64>,
     last_change: u64,
     failing: bool,
+    /// The file that must still be there for anything to be written (see [`Saver::never_recreate`]).
+    required: Option<PathBuf>,
 }
 
 /// What tells two contents of a board file apart.
@@ -91,7 +95,19 @@ impl Saver {
     #[must_use]
     pub fn new(path: PathBuf, on_disk: u64, ed: &Editor) -> Self {
         let rev = ed.revision();
-        Self { path, on_disk: Some(on_disk), saved_rev: rev, seen_rev: rev, first_change: None, last_change: 0, failing: false }
+        Self { path, on_disk: Some(on_disk), saved_rev: rev, seen_rev: rev, first_change: None, last_change: 0, failing: false, required: None }
+    }
+
+    /// From now on, once the board file the saver was made for is gone (or is not an ordinary file any more), nothing is written,
+    /// neither there nor beside: writing would bring back a board somebody removed.
+    pub fn never_recreate(&mut self) {
+        self.required = Some(self.path.clone());
+    }
+
+    /// Whether `ed` holds changes that were not written.
+    #[must_use]
+    pub fn unsaved(&self, ed: &Editor) -> bool {
+        ed.revision() != self.saved_rev
     }
 
     /// The file the board is written to.
@@ -138,6 +154,8 @@ impl Saver {
     fn write(&mut self, ed: &Editor) -> Saved {
         let result = self.try_write(ed);
         match result {
+            // nothing was written: the changes stay unsaved
+            Ok(Saved::Gone) => Saved::Gone,
             Ok(done) => {
                 self.failing = false;
                 self.first_change = None;
@@ -154,6 +172,14 @@ impl Saver {
     }
 
     fn try_write(&mut self, ed: &Editor) -> Result<Saved, String> {
+        if let Some(file) = &self.required {
+            match std::fs::symlink_metadata(file) {
+                Ok(found) if found.is_file() => {}
+                Ok(_) => return Ok(Saved::Gone),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::Gone),
+                Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+            }
+        }
         let current = fingerprint(&self.path).map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
         // a file that was removed is simply written again
         let foreign = current.is_some() && current != self.on_disk;

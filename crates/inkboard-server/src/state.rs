@@ -359,11 +359,15 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// # Errors
 /// When another server holds it, or the lock file cannot be made.
 pub fn lock(board: &Path) -> Result<File> {
-    let path = beside(board, ".lock");
-    let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path).with_context(|| format!("cannot open {}", path.display()))?;
+    lock_file(&beside(board, ".lock"), board)
+}
+
+/// Locks `path` for the one server of `served`.
+pub(crate) fn lock_file(path: &Path, served: &Path) -> Result<File> {
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(path).with_context(|| format!("cannot open {}", path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => bail!("another server is already serving {}", board.display()),
+        Err(std::fs::TryLockError::WouldBlock) => bail!("another server is already serving {}", served.display()),
         Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("cannot lock {}", path.display())),
     }
 }

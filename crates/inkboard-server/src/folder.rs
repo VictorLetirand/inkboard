@@ -1,10 +1,40 @@
-//! Every board of a folder, served from one process.
+//! Every board of a folder, served from one process: one listener and one network identity, and for each board its own keys, links,
+//! session, file and lock. Only the ordinary files of the folder itself are served. The loop is the caller's, with its clock, and so
+//! is the network: everything here runs on a simulated one.
 
+use crate::router::{Inbox, Router};
+use crate::save::{self, Saved};
+use crate::state::{BoardState, ServerState, beside, lock, lock_file, write_private};
+use crate::{Options, Server, links_text, open_board, report};
+use anyhow::{Context, Result, anyhow, bail};
+use inkboard_core::model::Document;
+use inkboard_core::serial::{self, LoadError, NATIVE_EXT};
 use inkboard_host::names::is_hidden;
+use inkboard_host::{HostAddress, HostTransport};
+use inkboard_session::transport::Connection;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Write as _};
+use std::path::{Path, PathBuf};
 
 /// Longest board identifier, in characters.
 pub const MAX_ID_CHARS: usize = 100;
+/// Boards served at most, unless said otherwise.
+pub const DEFAULT_MAX_BOARDS: usize = 50;
+/// The folder is looked at again this often.
+pub const SCAN_MS: u64 = 5_000;
+/// The identity, the relay and the number of starts of a served folder. **Secret**.
+pub const SERVER_FILE: &str = ".inkboard-server.json";
+/// Lets one server only serve a folder.
+pub const LOCK_FILE: &str = ".inkboard-server.lock";
+/// Where the changes that could not go into a removed board file are kept: `.inkboard-server/removed/`.
+pub const KEPT_DIR: &str = ".inkboard-server";
+/// Longest identifier, in bytes, kept in the name of a file of `removed/` (file systems limit names to 255 bytes).
+const KEPT_ID_BYTES: usize = 150;
+
+/* ------------------------------------------------------------------------------------------------------------- identifiers */
 
 /// Why a file name does not make a board identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,4 +102,705 @@ fn is_reserved(id: &str) -> bool {
 #[must_use]
 pub fn fold_id(id: &str) -> String {
     id.to_uppercase().to_lowercase()
+}
+
+fn board_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.{NATIVE_EXT}"))
+}
+
+/* ----------------------------------------------------------------------------------------------------------------- listing */
+
+enum Found {
+    Board(String),
+    /// Something that is never served, and why.
+    Ignored(String),
+}
+
+struct Listing {
+    /// In the order of the names.
+    entries: Vec<(OsString, Found)>,
+    /// `false` when something could not be looked at: then nothing is concluded from what is missing.
+    complete: bool,
+}
+
+/// What the folder holds. Only ordinary files of the folder itself make boards: links are not followed.
+fn list(dir: &Path) -> std::io::Result<Listing> {
+    let mut listing = Listing { entries: Vec::new(), complete: true };
+    for entry in std::fs::read_dir(dir)? {
+        let Ok(entry) = entry else {
+            listing.complete = false;
+            continue;
+        };
+        let name = entry.file_name();
+        let kind = match std::fs::symlink_metadata(entry.path()) {
+            Ok(found) => found.file_type(),
+            Err(e) => {
+                listing.complete &= e.kind() == ErrorKind::NotFound;
+                continue;
+            }
+        };
+        let board_like = name.to_string_lossy().to_lowercase().ends_with(".inkboard");
+        let found = if kind.is_symlink() {
+            Found::Ignored("symbolic links are not served".to_owned())
+        } else if kind.is_dir() {
+            if name == KEPT_DIR {
+                continue;
+            }
+            Found::Ignored("sub-folders are not served".to_owned())
+        } else if !board_like {
+            continue;
+        } else if !kind.is_file() {
+            Found::Ignored("it is not an ordinary file".to_owned())
+        } else {
+            match name.to_str().map(|n| n.strip_suffix(".inkboard")) {
+                None => Found::Ignored("the name is not valid text".to_owned()),
+                Some(None) => Found::Ignored("the extension must be written .inkboard".to_owned()),
+                Some(Some(id)) => match check_id(id) {
+                    Ok(()) => Found::Board(id.to_owned()),
+                    Err(why) => Found::Ignored(why.to_string()),
+                },
+            }
+        };
+        listing.entries.push((name, found));
+    }
+    listing.entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(listing)
+}
+
+/// A file the server reads or writes by itself must be an ordinary one: a link planted there would lead elsewhere.
+fn plain_or_absent(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => Ok(()),
+        Ok(_) => bail!("{} is not an ordinary file (links are not followed)", path.display()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("cannot look at {}", path.display())),
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------------------- the folder */
+
+/// Whose links to renew.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Revoke {
+    Boards(Vec<String>),
+    All,
+}
+
+/// A folder taken by this server: locked against another one, its identity read. Nothing of it was served yet.
+pub struct Folder {
+    dir: PathBuf,
+    /// Written when serving starts: the caller updates the relay and the count of starts once the network is up.
+    pub state: ServerState,
+    _lock: File,
+}
+
+impl fmt::Debug for Folder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Folder").field("dir", &self.dir).field("state", &self.state).finish_non_exhaustive()
+    }
+}
+
+impl Folder {
+    /// Takes `dir`.
+    ///
+    /// # Errors
+    /// When it is not a folder, cannot be written, is served already, or its identity file cannot be read: nothing is then made
+    /// again.
+    pub fn open(dir: &Path) -> Result<Self> {
+        if !std::fs::metadata(dir).with_context(|| format!("cannot open {}", dir.display()))?.is_dir() {
+            bail!("{} is not a folder", dir.display());
+        }
+        let lock_path = dir.join(LOCK_FILE);
+        plain_or_absent(&lock_path)?;
+        let lock = lock_file(&lock_path, dir)?;
+        // the lock file may be there already: this tells that files can still be made
+        // a name of its own: in a container the process has the same number at every start
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let probe = dir.join(format!("{KEPT_DIR}.{}-{nanos}.probe", std::process::id()));
+        OpenOptions::new().write(true).create_new(true).open(&probe).with_context(|| format!("cannot write in {}", dir.display()))?;
+        std::fs::remove_file(&probe).with_context(|| format!("cannot write in {}", dir.display()))?;
+        let state_path = dir.join(SERVER_FILE);
+        plain_or_absent(&state_path)?;
+        let state = ServerState::load_or_fresh(&state_path)?;
+        Ok(Self { dir: dir.to_owned(), state, _lock: lock })
+    }
+
+    /// Writes the identity file: before any link is written, so that a link always names an identity that was kept.
+    ///
+    /// # Errors
+    /// The I/O error.
+    fn save(&self) -> Result<()> {
+        self.state.save(&self.dir.join(SERVER_FILE))
+    }
+
+    /// New link keys for the boards named, or for all (their former links stop working), written at once. To call before serving.
+    /// Returns the lines for the log.
+    ///
+    /// # Errors
+    /// When a board named does not exist, or its state cannot be read (nothing is then written for any), or when a state cannot
+    /// be written.
+    pub fn new_links(&self, which: &Revoke) -> Result<Vec<String>> {
+        let listing = list(&self.dir).with_context(|| format!("cannot list {}", self.dir.display()))?;
+        let boards: BTreeSet<String> = listing.entries.iter().filter_map(|(_, f)| if let Found::Board(id) = f { Some(id.clone()) } else { None }).collect();
+        let ids: BTreeSet<String> = match which {
+            Revoke::Boards(ids) => ids.iter().cloned().collect(),
+            // also the states left by boards that were removed: their links would work again if the file came back
+            Revoke::All => {
+                let left = std::fs::read_dir(&self.dir)?.filter_map(|e| {
+                    let name = e.ok()?.file_name();
+                    let id = name.to_str()?.strip_suffix(".inkboard.serve")?;
+                    check_id(id).is_ok().then(|| id.to_owned())
+                });
+                boards.iter().cloned().chain(left).collect()
+            }
+        };
+        let mut log = Vec::new();
+        let mut renewed = Vec::new();
+        for id in &ids {
+            match self.renewed(id, &boards) {
+                Ok(Some(board)) => renewed.push((id, board)),
+                Ok(None) => log.push(format!("[{id}] had no links yet")),
+                // a board that is not served has no working link: it does not stop the others
+                Err(why) if *which == Revoke::All => log.push(format!("[{id}] ERROR: links not renewed: {why:#}")),
+                Err(why) => return Err(why.context(format!("no new links for {id:?}"))),
+            }
+        }
+        for (id, (path, state, _lock)) in renewed {
+            state.save(&beside(&path, ".serve"))?;
+            // the old links must not be taken for the new ones, should the board not be served
+            let _ = std::fs::remove_file(beside(&path, ".links"));
+            log.push(format!("[{id}] new link keys: the links given before no longer work"));
+        }
+        Ok(log)
+    }
+
+    /// The state of `id` with new keys, not written yet, and the lock of the board. `None` when it has no state yet.
+    fn renewed(&self, id: &str, boards: &BTreeSet<String>) -> Result<Option<(PathBuf, BoardState, File)>> {
+        check_id(id)?;
+        let path = board_path(&self.dir, id);
+        let serve = beside(&path, ".serve");
+        plain_or_absent(&serve)?;
+        plain_or_absent(&beside(&path, ".lock"))?;
+        if !boards.contains(id) && !serve.exists() {
+            bail!("there is no board of that name in {}", self.dir.display());
+        }
+        let lock = lock(&path)?;
+        let Some(mut state) = BoardState::load(&serve)? else { return Ok(None) };
+        state.new_links()?;
+        Ok(Some((path, state, lock)))
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------------------- the server */
+
+#[derive(Clone, Debug)]
+pub struct FolderOptions {
+    /// Name of the server in the list of participants.
+    pub name: String,
+    /// Guests present at once on one board, at most.
+    pub max_guests: usize,
+    /// Boards served at once, at most.
+    pub max_boards: usize,
+    /// How guests reach the server: written in every link.
+    pub address: HostAddress,
+    /// Web page the browser links open.
+    pub web_page: String,
+    /// The command that renews the links of a board, written in its `.links` file: `<revoke> "<id>"`.
+    pub revoke: String,
+    /// Tests only: reproducible randomness.
+    pub entropy_seed: Option<u64>,
+}
+
+/// A board of the folder that this server holds.
+struct Entry {
+    path: PathBuf,
+    state: BoardState,
+    /// The document and its session, from the first connection on; never unloaded before the end.
+    server: Option<Server>,
+    inbox: Inbox,
+    /// The `.links` file is still to be written.
+    links_due: bool,
+    /// The `.serve` file holds older keys than we serve with.
+    state_due: bool,
+    /// Why the board could not be loaded, said once.
+    trouble: Option<String>,
+    /// Why its files could not be written, said once.
+    write_trouble: Option<String>,
+    _lock: File,
+}
+
+/// Changes of a removed board, still to be written in `removed/`.
+struct Kept {
+    id: String,
+    doc: Document,
+}
+
+/// One board as the registry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardInfo {
+    pub id: String,
+    /// Name of the document, known once the board is loaded.
+    pub name: Option<String>,
+    /// Guests connected now.
+    pub guests: usize,
+    pub loaded: bool,
+}
+
+/// What the owner of the registry can be asked, between two turns of its loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    List,
+    /// A new empty board.
+    Create(String),
+    /// New links for a board, at once.
+    NewLinks(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Boards(Vec<BoardInfo>),
+    Done,
+}
+
+pub struct FolderServer {
+    folder: Folder,
+    options: FolderOptions,
+    router: Router,
+    boards: BTreeMap<String, Entry>,
+    /// What was last said about a file that is not served, so that it is said once.
+    said: BTreeMap<OsString, String>,
+    /// Files our savers moved to because another program changed a board file: not boards of their own while we run.
+    asides: HashSet<PathBuf>,
+    kept: Vec<Kept>,
+    next_scan: u64,
+}
+
+/// Counts only: the sessions hold secrets and the boards' content.
+impl fmt::Debug for FolderServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FolderServer")
+            .field("boards", &self.boards.len())
+            .field("loaded", &self.boards.values().filter(|b| b.server.is_some()).count())
+            .field("router", &self.router)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The board whose keys open `frame`: the current ones of every board first, then those a session has revoked.
+fn owner(boards: &BTreeMap<String, Entry>, frame: &[u8]) -> Option<String> {
+    boards
+        .iter()
+        .find(|(_, b)| b.state.keys.open_first(frame).is_ok())
+        .or_else(|| boards.iter().find(|(_, b)| b.server.as_ref().is_some_and(|s| s.host.opens(frame))))
+        .map(|(id, _)| id.clone())
+}
+
+/// Why a board file cannot be served, without quoting anything it holds (the errors of the parser do).
+fn unreadable(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<LoadError>() {
+        Some(LoadError::TooNew(version)) => format!("the board was written by a newer version (v{version})"),
+        Some(_) => "the file is not a board that can be read".to_owned(),
+        None => error.downcast_ref::<std::io::Error>().map_or_else(|| "the file cannot be opened".to_owned(), |e| format!("the file cannot be read: {e}")),
+    }
+}
+
+/// `20261127-101500`, in universal time.
+fn date_stamp(seconds: u64) -> String {
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // the civil calendar from a count of days (Howard Hinnant's method), for dates after 1970
+    let shifted = days + 719_468;
+    let (era, in_era) = (shifted / 146_097, shifted % 146_097);
+    let year_of_era = (in_era - in_era / 1_460 + in_era / 36_524 - in_era / 146_096) / 365;
+    let in_year = in_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let from_march = (5 * in_year + 2) / 153;
+    let day = in_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3_600, rest % 3_600 / 60, rest % 60)
+}
+
+/// Writes the changes of a removed board to `<folder>/.inkboard-server/removed/<id>-<date>.inkboard`, never over another file. The
+/// served folder itself is not made again if it is gone.
+fn keep(dir: &Path, kept: &Kept) -> std::io::Result<PathBuf> {
+    let mut folder = dir.to_owned();
+    for part in [KEPT_DIR, "removed"] {
+        folder.push(part);
+        match std::fs::symlink_metadata(&folder) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Err(std::io::Error::other(format!("{} is not a folder", folder.display()))),
+            Err(e) if e.kind() == ErrorKind::NotFound => std::fs::create_dir(&folder)?,
+            Err(e) => return Err(e),
+        }
+    }
+    let mut id = kept.id.as_str();
+    while id.len() > KEPT_ID_BYTES {
+        let mut shorter = id.chars();
+        shorter.next_back();
+        id = shorter.as_str();
+    }
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let stem = format!("{id}-{}", date_stamp(seconds));
+    let mut path = folder.join(format!("{stem}.{NATIVE_EXT}"));
+    let mut n = 1u32;
+    while std::fs::symlink_metadata(&path).is_ok() {
+        n += 1;
+        path = folder.join(format!("{stem}-{n}.{NATIVE_EXT}"));
+    }
+    save::write_board(&kept.doc, &path)?;
+    Ok(path)
+}
+
+impl FolderServer {
+    /// Serves the boards of `folder` to whoever connects on `listener`. Returns the lines for the log of the first look.
+    ///
+    /// # Errors
+    /// When the identity file cannot be written or the folder cannot be listed: nothing is served.
+    pub fn start(folder: Folder, options: FolderOptions, listener: Box<dyn HostTransport>, now: u64) -> Result<(Self, Vec<String>)> {
+        folder.save()?;
+        list(&folder.dir).with_context(|| format!("cannot list {}", folder.dir.display()))?;
+        let mut server = Self {
+            folder,
+            options,
+            router: Router::new(listener),
+            boards: BTreeMap::new(),
+            said: BTreeMap::new(),
+            asides: HashSet::new(),
+            kept: Vec::new(),
+            next_scan: 0,
+        };
+        let mut log = Vec::new();
+        server.scan(now, &mut log);
+        Ok((server, log))
+    }
+
+    /// The registry: what is served.
+    #[must_use]
+    pub fn boards(&self) -> Vec<BoardInfo> {
+        self.boards
+            .iter()
+            .map(|(id, b)| BoardInfo {
+                id: id.clone(),
+                name: b.server.as_ref().map(|s| s.document().name.clone()),
+                guests: b.server.as_ref().map_or(0, |s| s.host.members().iter().filter(|m| m.connected).count()),
+                loaded: b.server.is_some(),
+            })
+            .collect()
+    }
+
+    /// One turn of the loop: look at the folder when it is time, hand the new connections to their boards, then one turn of each
+    /// loaded board. Returns the lines for the log, each about a board starting with its identifier; they never hold a key, a link
+    /// or anything of a board's content.
+    pub fn step(&mut self, now: u64) -> Vec<String> {
+        let mut log = Vec::new();
+        if now >= self.next_scan {
+            self.scan(now, &mut log);
+        }
+        let boards = &self.boards;
+        for (id, connection) in self.router.poll(now, |frame| owner(boards, frame)) {
+            self.deliver(&id, connection, &mut log);
+        }
+        let mut gone = Vec::new();
+        for (id, board) in &mut self.boards {
+            let Some(server) = &mut board.server else { continue };
+            let (lines, file_gone) = server.turn(now);
+            log.extend(lines.into_iter().map(|line| format!("[{id}] {line}")));
+            if server.saver.path() != board.path && !self.asides.contains(server.saver.path()) {
+                self.asides.insert(server.saver.path().to_owned());
+            }
+            if file_gone {
+                gone.push(id.clone());
+            }
+        }
+        for id in gone {
+            self.retire(&id, now, &mut log);
+        }
+        log
+    }
+
+    /// Takes what already arrived and saves every board, then tells the guests the sessions are over, and only then releases the
+    /// network: releasing waits for slow guests, and whoever asked us to stop may not wait that long. Returns the lines for the log
+    /// and, when something could not be written, why.
+    pub fn shutdown(mut self, now: u64) -> (Vec<String>, Result<()>) {
+        let mut log = Vec::new();
+        let mut failed = Vec::new();
+        let mut gone = Vec::new();
+        for (id, board) in &mut self.boards {
+            let Some(server) = &mut board.server else { continue };
+            log.extend(server.receive(now).into_iter().map(|line| format!("[{id}] {line}")));
+            match server.saver.flush(&server.ed) {
+                Ok(Saved::Gone) => gone.push(id.clone()),
+                Ok(saved) => log.extend(report(saved).map(|line| format!("[{id}] {line}"))),
+                Err(why) => failed.push(format!("[{id}] {why}")),
+            }
+        }
+        for id in gone {
+            self.retire(&id, now, &mut log);
+        }
+        for kept in std::mem::take(&mut self.kept) {
+            match keep(&self.folder.dir, &kept) {
+                Ok(path) => log.push(format!("[{}] unsaved changes kept in {}", kept.id, path.display())),
+                Err(why) => failed.push(format!("[{}] the changes of the removed board could not be kept: {why}", kept.id)),
+            }
+        }
+        for board in std::mem::take(&mut self.boards).into_values() {
+            if let Some(mut server) = board.server {
+                server.host.stop();
+            }
+        }
+        self.router.release();
+        let result = if failed.is_empty() { Ok(()) } else { Err(anyhow!("{}", failed.join("; "))) };
+        (log, result)
+    }
+
+    /// Answers a request to the registry. The lines for the log go to `log`.
+    ///
+    /// # Errors
+    /// Why it cannot be done.
+    pub fn handle(&mut self, request: Request, log: &mut Vec<String>) -> Result<Reply> {
+        match request {
+            Request::List => Ok(Reply::Boards(self.boards())),
+            Request::Create(id) => self.create(&id, log).map(|()| Reply::Done),
+            Request::NewLinks(id) => self.renew(&id, log).map(|()| Reply::Done),
+        }
+    }
+
+    fn create(&mut self, id: &str, log: &mut Vec<String>) -> Result<()> {
+        check_id(id)?;
+        let folded = fold_id(id);
+        let taken = list(&self.folder.dir)?
+            .entries
+            .iter()
+            .any(|(name, _)| name.to_str().and_then(|n| n.to_lowercase().strip_suffix(".inkboard").map(|stem| fold_id(stem) == folded)).unwrap_or(false));
+        if taken || self.boards.keys().any(|other| fold_id(other) == folded) {
+            bail!("there is already a board of that name");
+        }
+        if self.boards.len() >= self.options.max_boards {
+            bail!("no more than {} boards are served", self.options.max_boards);
+        }
+        let path = board_path(&self.folder.dir, id);
+        let serve = beside(&path, ".serve");
+        plain_or_absent(&serve)?;
+        // left by a board of that name that was removed: a new board does not give its former guests a way in
+        if let Some(mut state) = BoardState::load(&serve)? {
+            state.new_links()?;
+            state.save(&serve)?;
+        }
+        let bytes = serial::to_json(&Document::new(id), false);
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&path).with_context(|| format!("cannot create {}", path.display()))?;
+        let written = file.write_all(bytes.as_bytes()).and_then(|()| file.sync_all());
+        drop(file);
+        written.with_context(|| format!("cannot write {}", path.display())).inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })?;
+        self.add(id, log)
+    }
+
+    fn renew(&mut self, id: &str, log: &mut Vec<String>) -> Result<()> {
+        let board = self.boards.get_mut(id).ok_or_else(|| anyhow!("no board of that name is served"))?;
+        if let Some(server) = &mut board.server {
+            // guests already in keep their place, with the former keys; nobody new gets in with them
+            server.host.regenerate_links()?;
+            board.state.keys = server.host.keys().clone();
+        } else {
+            board.state.new_links()?;
+        }
+        (board.state_due, board.links_due) = (true, true);
+        log.push(format!("[{id}] new link keys: the links given before no longer work"));
+        self.write_due(log);
+        if self.boards.get(id).is_some_and(|b| b.state_due) {
+            bail!("the new keys could not be written yet: after a restart now, the former links would work again");
+        }
+        Ok(())
+    }
+
+    /// Says `line` about the file `name`, unless it was the last thing said about it.
+    fn say_once(&mut self, name: OsString, line: String, log: &mut Vec<String>) {
+        if self.said.get(&name) != Some(&line) {
+            log.push(line.clone());
+            self.said.insert(name, line);
+        }
+    }
+
+    /// Looks at the folder: boards whose file is gone stop, new files are served.
+    fn scan(&mut self, now: u64, log: &mut Vec<String>) {
+        self.next_scan = now.saturating_add(SCAN_MS);
+        let listing = match list(&self.folder.dir) {
+            Ok(listing) => listing,
+            // nothing is concluded from a folder that cannot be listed
+            Err(e) => return self.say_once(OsString::new(), format!("ERROR: cannot list {}: {e}", self.folder.dir.display()), log),
+        };
+        self.said.remove(&OsString::new());
+        if listing.complete {
+            let there: HashSet<&str> = listing.entries.iter().filter_map(|(_, f)| if let Found::Board(id) = f { Some(id.as_str()) } else { None }).collect();
+            let gone: Vec<String> = self.boards.keys().filter(|id| !there.contains(id.as_str())).cloned().collect();
+            for id in gone {
+                self.retire(&id, now, log);
+            }
+        }
+        let mut names = HashSet::new();
+        for (name, found) in listing.entries {
+            names.insert(name.clone());
+            match found {
+                // quoted as text, so that control and invisible characters show for what they are
+                Found::Ignored(why) => self.say_once(name.clone(), format!("ignoring {:?}: {why}", name.to_string_lossy()), log),
+                Found::Board(id) if self.boards.contains_key(&id) || self.asides.contains(&board_path(&self.folder.dir, &id)) => {
+                    self.said.remove(&name);
+                }
+                Found::Board(id) => match self.add(&id, log) {
+                    Ok(()) => {
+                        self.said.remove(&name);
+                    }
+                    // tried again at each look: another server may let go of it, or the file be repaired
+                    Err(why) => self.say_once(name, format!("[{id}] not served: {why:#}"), log),
+                },
+            }
+        }
+        self.said.retain(|name, _| name.is_empty() || names.contains(name));
+        self.write_due(log);
+        let mut waiting = Vec::new();
+        for kept in std::mem::take(&mut self.kept) {
+            match keep(&self.folder.dir, &kept) {
+                Ok(path) => log.push(format!("[{}] unsaved changes kept in {}", kept.id, path.display())),
+                Err(_) => waiting.push(kept),
+            }
+        }
+        self.kept = waiting;
+    }
+
+    /// Takes a board of the folder: its lock, its keys (made when it has none) and its links. The document is not read yet.
+    fn add(&mut self, id: &str, log: &mut Vec<String>) -> Result<()> {
+        let folded = fold_id(id);
+        if let Some(other) = self.boards.keys().find(|other| fold_id(other) == folded) {
+            bail!("its name differs from that of {other:?} only by case");
+        }
+        if self.boards.len() >= self.options.max_boards {
+            bail!("no more than {} boards are served (--max-boards)", self.options.max_boards);
+        }
+        let path = board_path(&self.folder.dir, id);
+        for suffix in [".serve", ".links", ".lock"] {
+            plain_or_absent(&beside(&path, suffix))?;
+        }
+        let lock = lock(&path)?;
+        let serve = beside(&path, ".serve");
+        let (state, fresh) = match BoardState::load(&serve)? {
+            Some(state) => (state, false),
+            None => (BoardState::fresh()?, true),
+        };
+        let keys = [&state.keys.edit, &state.keys.view];
+        // a first frame must name one board only
+        if let Some((other, _)) = self.boards.iter().find(|(_, b)| keys.iter().any(|k| **k == b.state.keys.edit || **k == b.state.keys.view)) {
+            bail!("its link keys are those of {other:?} (a copied .serve file): delete its .serve file to make new links");
+        }
+        if fresh {
+            state.save(&serve)?;
+        }
+        let entry =
+            Entry { path, state, server: None, inbox: Inbox::default(), links_due: true, state_due: false, trouble: None, write_trouble: None, _lock: lock };
+        self.boards.insert(id.to_owned(), entry);
+        log.push(format!("[{id}] served"));
+        self.write_due(log);
+        Ok(())
+    }
+
+    /// Writes the `.serve` and `.links` files that are still to be written.
+    fn write_due(&mut self, log: &mut Vec<String>) {
+        for (id, board) in &mut self.boards {
+            if !board.state_due && !board.links_due {
+                continue;
+            }
+            let written = (|| -> Result<()> {
+                if board.state_due {
+                    board.state.save(&beside(&board.path, ".serve"))?;
+                    board.state_due = false;
+                }
+                if board.links_due {
+                    let revoke = format!("{} \"{id}\"", self.options.revoke);
+                    let text = links_text(&board.state.keys, &self.options.address, &self.options.web_page, &revoke)?;
+                    let path = beside(&board.path, ".links");
+                    write_private(&path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
+                    board.links_due = false;
+                    log.push(format!("[{id}] links written to {}", path.display()));
+                }
+                Ok(())
+            })();
+            // said once, and again only if the reason changes
+            let trouble = written.err().map(|why| format!("[{id}] ERROR: {why:#} (will try again)"));
+            if let Some(line) = &trouble
+                && board.write_trouble.as_ref() != Some(line)
+            {
+                log.push(line.clone());
+            }
+            board.write_trouble = trouble;
+        }
+    }
+
+    /// Reads the board and starts its session.
+    fn load(&self, board: &mut Entry) -> Result<Server> {
+        // the file may have changed since the last look at the folder
+        if !std::fs::symlink_metadata(&board.path).is_ok_and(|found| found.is_file()) {
+            bail!("the file is not there any more, or is not an ordinary file");
+        }
+        let opened = open_board(&board.path, false).map_err(|e| anyhow!(unreadable(&e)))?;
+        // counted and written before any number is given: a later load must start above them
+        let mut state = board.state.clone();
+        let first_participant = state.next_start()?;
+        state.save(&beside(&board.path, ".serve"))?;
+        (board.state, board.state_due) = (state, false);
+        let options = Options {
+            name: self.options.name.clone(),
+            max_guests: self.options.max_guests,
+            keys: board.state.keys.clone(),
+            first_participant,
+            entropy_seed: self.options.entropy_seed,
+        };
+        let mut server = Server::start(board.path.clone(), opened, options, Box::new(board.inbox.clone()))?;
+        server.saver.never_recreate();
+        Ok(server)
+    }
+
+    /// Hands a connection to its board, loading it at the first one.
+    fn deliver(&mut self, id: &str, mut connection: Box<dyn Connection>, log: &mut Vec<String>) {
+        let Some(mut board) = self.boards.remove(id) else { return connection.close() };
+        if board.server.is_none() {
+            match self.load(&mut board) {
+                Ok(server) => {
+                    log.push(format!("[{id}] loaded"));
+                    (board.server, board.trouble) = (Some(server), None);
+                }
+                Err(why) => {
+                    // the guest sees a server it cannot reach: nothing else can be said to it
+                    let why = format!("{why:#}");
+                    if board.trouble.as_ref() != Some(&why) {
+                        log.push(format!("[{id}] ERROR: not served: {why}"));
+                        board.trouble = Some(why);
+                    }
+                    connection.close();
+                }
+            }
+        }
+        if board.server.is_some() {
+            board.inbox.push(connection);
+        }
+        self.boards.insert(id.to_owned(), board);
+    }
+
+    /// Stops a board whose file is gone. What was not written goes to `removed/`, never back into the folder.
+    fn retire(&mut self, id: &str, now: u64, log: &mut Vec<String>) {
+        let Some(board) = self.boards.remove(id) else { return };
+        log.push(format!("[{id}] its file is gone: not served any more"));
+        let Some(mut server) = board.server else { return };
+        log.extend(server.receive(now).into_iter().map(|line| format!("[{id}] {line}")));
+        if server.saver.unsaved(&server.ed) {
+            let kept = Kept { id: id.to_owned(), doc: server.ed.doc.clone() };
+            // written before the guests are told
+            match keep(&self.folder.dir, &kept) {
+                Ok(path) => log.push(format!("[{id}] unsaved changes kept in {}", path.display())),
+                Err(why) => {
+                    log.push(format!("[{id}] ERROR: its unsaved changes cannot be written: {why} (will try again)"));
+                    self.kept.push(kept);
+                }
+            }
+        }
+        server.host.stop();
+    }
 }

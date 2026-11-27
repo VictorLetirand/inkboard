@@ -2,24 +2,33 @@
 //! measures a duration.
 
 use inkboard_core::editor::Editor;
-use inkboard_core::model::Document;
-use inkboard_host::{HostConfig, HostKeys, SessionHost};
-use inkboard_server::folder::{BadId, MAX_ID_CHARS, check_id, fold_id};
+use inkboard_core::geom::Frame;
+use inkboard_core::model::{Document, ImageObj, Kind, Object};
+use inkboard_core::style::Style;
+use inkboard_core::{BoxGeom, Label, serial};
+use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostConfig, HostKeys, HostTransport, SessionHost};
+use inkboard_server::folder::{
+    BadId, BoardInfo, DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, KEPT_DIR, MAX_ID_CHARS, Reply, Request, Revoke, SCAN_MS, SERVER_FILE, check_id,
+    fold_id,
+};
 use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_WAITING, MAX_WAITING_PER_PEER, Router, WAITING_GRACE_MS};
-use inkboard_server::state::{BoardState, ServerState, State, beside};
-use inkboard_session::crypto::{FrameCipher, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
-use inkboard_session::proto::Role;
-use inkboard_session::sim::{NetConfig, SimConn, SimNet};
+use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
+use inkboard_server::state::{BoardState, ServerState, State, beside, lock};
+use inkboard_session::assets::{chunks, hash_hex};
+use inkboard_session::crypto::{FrameCipher, Link, SecureChannel, SeededEntropy, Side, Ticket, join_proof};
+use inkboard_session::proto::{ByeReason, Message, Role};
+use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
-use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec};
-use std::path::PathBuf;
+use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec, WireOp};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const HOST_ID: &str = "host";
 
 /// A folder of its own for one test, removed at the end.
-struct Folder(PathBuf);
+struct Dir(PathBuf);
 
-impl Folder {
+impl Dir {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("inkboard-folder-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -31,7 +40,7 @@ impl Folder {
     }
 }
 
-impl Drop for Folder {
+impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
@@ -55,6 +64,16 @@ impl Guest {
         Self { client, conn, chan, events: Vec::new() }
     }
 
+    fn reconnect(&mut self, net: &SimNet, name: &str) {
+        self.conn = net.transport(name).connect(HOST_ID).unwrap();
+        self.client.connect(net.now());
+    }
+
+    fn lose_connection(&mut self) {
+        self.conn.close();
+        self.client.connection_lost();
+    }
+
     fn pump(&mut self, now: u64) {
         while let Some(frame) = self.conn.recv() {
             if let Ok(msg) = self.chan.open(&frame) {
@@ -69,6 +88,25 @@ impl Guest {
         }
         self.events.extend(self.client.take_events());
     }
+
+    fn has(&self, id: &str) -> bool {
+        has(self.client.doc(), id)
+    }
+
+    fn put(&mut self, o: Object, now: u64) -> bool {
+        let page = self.client.doc().pages[0].id.clone();
+        self.client.edit(vec![WireOp::Put { page, object: Box::new(o) }], now).is_some()
+    }
+}
+
+fn boxed(id: &str, x: f64) -> Object {
+    let mut o = Object::new_box(BoxGeom::Rect, Frame::new(x, 0.0, 100.0, 60.0), Style::default(), Label::default());
+    o.id = id.into();
+    o
+}
+
+fn has(doc: &Document, id: &str) -> bool {
+    doc.pages[0].get(&id.into()).is_some()
 }
 
 fn ticket_of(keys: &HostKeys, role: Role) -> Ticket {
@@ -137,7 +175,7 @@ fn identifiers_that_differ_by_case_only_are_the_same() {
 
 #[test]
 fn a_board_of_a_folder_keeps_two_keys_and_a_count_and_never_shows_them() {
-    let dir = Folder::new("board-state");
+    let dir = Dir::new("board-state");
     let path = beside(&dir.board("plan"), ".serve");
     assert_eq!(BoardState::load(&path).unwrap(), None);
     let mut state = BoardState::fresh().unwrap();
@@ -165,7 +203,7 @@ fn a_board_of_a_folder_keeps_two_keys_and_a_count_and_never_shows_them() {
 
 #[test]
 fn neither_mode_takes_over_the_state_of_the_other() {
-    let dir = Folder::new("versions");
+    let dir = Dir::new("versions");
     let path = beside(&dir.board("plan"), ".serve");
 
     State::fresh().unwrap().save(&path).unwrap();
@@ -185,7 +223,7 @@ fn neither_mode_takes_over_the_state_of_the_other() {
 
 #[test]
 fn the_identity_of_a_folder_is_kept_never_shown_and_never_replaced_when_damaged() {
-    let dir = Folder::new("server-state");
+    let dir = Dir::new("server-state");
     let path = dir.0.join("server.json");
     let mut state = ServerState::load_or_fresh(&path).unwrap();
     assert!(!path.exists(), "reading creates nothing");
@@ -376,4 +414,728 @@ fn each_link_reaches_its_own_session_through_one_listener() {
     for (n, name) in [(0, "Anna"), (1, "Bob")] {
         assert_eq!(sessions[n].0.members().iter().map(|m| m.name.clone()).collect::<Vec<_>>(), [name]);
     }
+}
+
+/* ------------------------------------------------------------------------------------------------------------------ server */
+
+fn options() -> FolderOptions {
+    FolderOptions {
+        name: "Server".to_owned(),
+        max_guests: 3,
+        max_boards: DEFAULT_MAX_BOARDS,
+        address: HostAddress { host: HOST_ID.to_owned(), relays: Vec::new() },
+        web_page: DEFAULT_WEB_PAGE.to_owned(),
+        revoke: "inkboard-server serve boards --new-links".to_owned(),
+        entropy_seed: Some(11),
+    }
+}
+
+struct Run {
+    net: SimNet,
+    server: FolderServer,
+    log: Vec<String>,
+}
+
+impl Run {
+    fn on(net: SimNet, dir: &Dir, options: FolderOptions) -> Self {
+        let folder = Folder::open(&dir.0).unwrap();
+        let listener = Box::new(net.transport(HOST_ID));
+        let (server, log) = FolderServer::start(folder, options, listener, net.now()).unwrap();
+        Self { net, server, log }
+    }
+
+    fn start(dir: &Dir) -> Self {
+        Self::on(SimNet::new(3, NetConfig::ideal()), dir, options())
+    }
+
+    /// `ms` of virtual time, in steps of 10.
+    fn pass(&mut self, ms: u64, guests: &mut [&mut Guest]) {
+        for _ in 0..ms.div_ceil(10) {
+            self.net.advance(10);
+            let now = self.net.now();
+            self.log.extend(self.server.step(now));
+            for g in guests.iter_mut() {
+                g.pump(now);
+            }
+        }
+    }
+
+    fn join(&mut self, name: &str, ticket: &Ticket) -> Guest {
+        let mut g = Guest::new(&self.net, name, ticket);
+        self.pass(100, &mut [&mut g]);
+        g
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.server.boards().into_iter().map(|b| b.id).collect()
+    }
+
+    fn loaded(&self) -> Vec<String> {
+        self.server.boards().into_iter().filter(|b| b.loaded).map(|b| b.id).collect()
+    }
+
+    fn said(&self, part: &str) -> usize {
+        self.log.iter().filter(|l| l.contains(part)).count()
+    }
+
+    fn stop(self) -> Vec<String> {
+        let (log, result) = self.server.shutdown(self.net.now());
+        result.unwrap();
+        log
+    }
+}
+
+/// The ticket of `role` in the `.links` file of a board.
+fn ticket(dir: &Dir, id: &str, role: Role) -> Ticket {
+    let text = std::fs::read_to_string(beside(&dir.board(id), ".links")).unwrap();
+    let mut tickets = text.lines().filter_map(|l| l.strip_prefix("  application: ")).map(|l| Link::parse(l).unwrap().ticket);
+    tickets.find(|t| t.role == role).unwrap()
+}
+
+fn make_board(dir: &Dir, id: &str) {
+    serial::save(&Document::new(id), &dir.board(id)).unwrap();
+}
+
+fn with_boards(name: &str, ids: &[&str]) -> Dir {
+    let dir = Dir::new(name);
+    for id in ids {
+        make_board(&dir, id);
+    }
+    dir
+}
+
+fn on_disk(path: &Path) -> Document {
+    serial::load(path).unwrap()
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// What changes were kept of removed boards.
+fn kept(dir: &Dir) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir.0.join(KEPT_DIR).join("removed")) else { return Vec::new() };
+    entries.map(|e| e.unwrap().path()).collect()
+}
+
+fn told_to_leave(g: &Guest) -> bool {
+    g.events.iter().any(|e| matches!(e, ClientEvent::Closed(ByeReason::HostLeft)))
+}
+
+fn send_image(g: &mut Guest, seed: u8) -> (String, Object) {
+    let data: Vec<u8> = [&b"\x89PNG\r\n\x1a\n"[..], &[seed; 3_000]].concat();
+    let hash = hash_hex(&data);
+    for c in chunks(&data, &hash, 1_024) {
+        g.client.send_ephemeral(Message::AssetChunk(c));
+    }
+    let image = ImageObj { frame: Frame::new(0.0, 0.0, 50.0, 50.0), asset: hash.as_str().into(), latex: None, mono: false, recolor: Vec::new() };
+    let mut picture = Object::new(Kind::Image(image), Style::default());
+    picture.id = "pic".into();
+    (hash, picture)
+}
+
+#[test]
+fn each_link_arrives_on_its_own_board_and_changes_and_files_stay_there() {
+    let dir = with_boards("two", &["Mon schéma", "Plan (v2)"]);
+    let mut run = Run::start(&dir);
+    assert_eq!(run.ids(), ["Mon schéma", "Plan (v2)"]);
+    assert!(run.loaded().is_empty(), "nothing is read before somebody comes");
+    for id in run.ids() {
+        assert_eq!(BoardState::load(&beside(&dir.board(&id), ".serve")).unwrap().unwrap().starts, 0);
+    }
+
+    let mut anna = run.join("Anna", &ticket(&dir, "Mon schéma", Role::Edit));
+    assert_eq!(anna.client.doc().name, "Mon schéma");
+    assert_eq!(run.loaded(), ["Mon schéma"]);
+    let mut bob = run.join("Bob", &ticket(&dir, "Plan (v2)", Role::Edit));
+    let mut vera = run.join("Vera", &ticket(&dir, "Plan (v2)", Role::View));
+    assert_eq!(bob.client.doc().name, "Plan (v2)");
+    assert!(!vera.put(boxed("nope", 0.0), run.net.now()), "read-only stays read-only");
+
+    let (hash, picture) = send_image(&mut anna, 7);
+    run.pass(100, &mut [&mut anna, &mut bob, &mut vera]);
+    assert!(anna.put(picture, run.net.now()));
+    assert!(anna.put(boxed("annas", 0.0), run.net.now()));
+    assert!(bob.put(boxed("bobs", 200.0), run.net.now()));
+    run.pass(QUIET_MS + 200, &mut [&mut anna, &mut bob, &mut vera]);
+
+    let first = on_disk(&dir.board("Mon schéma"));
+    let second = on_disk(&dir.board("Plan (v2)"));
+    assert!(has(&first, "annas") && has(&first, "pic") && !has(&first, "bobs"));
+    assert!(has(&second, "bobs") && !has(&second, "annas") && !has(&second, "pic"));
+    assert!(first.assets.contains_key(&hash.as_str().into()) && second.assets.is_empty());
+    assert!(vera.has("bobs") && !vera.has("annas") && !anna.has("bobs"));
+    let guests: Vec<usize> = run.server.boards().iter().map(|b| b.guests).collect();
+    assert_eq!(guests, [1, 2]);
+    assert_eq!(run.said("[Mon schéma] guest \"Anna\" joined"), 1, "{:?}", run.log);
+    assert_eq!(run.said("[Plan (v2)] guest \"Bob\" joined"), 1, "{:?}", run.log);
+
+    // neither the log nor anything shown holds a key, a link or content
+    let shown = format!("{:?} {:?}", run.server, Folder::open(&Dir::new("two-other").0).unwrap());
+    let log = run.log.join("\n");
+    for id in ["Mon schéma", "Plan (v2)"] {
+        let stored = read(&beside(&dir.board(id), ".serve"));
+        for role in [Role::Edit, Role::View] {
+            let link = ticket(&dir, id, role).encode();
+            assert!(!log.contains(&link) && !shown.contains(&link));
+        }
+        assert!(secrets(&stored).iter().all(|s| !log.contains(s) && !shown.contains(s)));
+    }
+    assert!(secrets(&read(&dir.0.join(SERVER_FILE))).iter().all(|s| !log.contains(s) && !shown.contains(s)));
+    assert!(!log.contains("inkboard://") && !log.contains("annas"));
+}
+
+#[test]
+fn a_first_frame_that_no_board_opens_loads_nothing() {
+    let dir = with_boards("stranger", &["plan"]);
+    let mut run = Run::start(&dir);
+    let right = ticket(&dir, "plan", Role::Edit);
+    for (name, frame) in
+        [("junk", b"junk".to_vec()), ("other", sealed(&ticket_of(&some_keys(7), Role::Edit), b"hello")), ("huge", sealed(&right, &vec![0; MAX_FIRST_FRAME]))]
+    {
+        let mut stranger = run.net.transport(name).connect(HOST_ID).unwrap();
+        stranger.send(&frame).unwrap();
+        run.pass(50, &mut []);
+        assert!(!stranger.is_open(), "{name}");
+        assert_eq!(stranger.recv(), None, "{name}");
+    }
+    assert!(run.loaded().is_empty(), "{:?}", run.loaded());
+    assert_eq!(BoardState::load(&beside(&dir.board("plan"), ".serve")).unwrap().unwrap().starts, 0, "no numbers used");
+}
+
+#[test]
+fn the_places_of_one_board_are_not_those_of_another() {
+    let dir = with_boards("places", &["a", "b"]);
+    let mut run = Run::on(SimNet::new(3, NetConfig::ideal()), &dir, FolderOptions { max_guests: 1, ..options() });
+    let anna = run.join("Anna", &ticket(&dir, "a", Role::Edit));
+    let bob = run.join("Bob", &ticket(&dir, "a", Role::Edit));
+    let carl = run.join("Carl", &ticket(&dir, "b", Role::Edit));
+    assert!(anna.client.has_snapshot() && carl.client.has_snapshot());
+    assert!(!bob.client.has_snapshot());
+}
+
+#[test]
+fn a_copied_serve_file_refuses_the_second_board() {
+    let dir = with_boards("copied", &["a"]);
+    Run::start(&dir).stop();
+    make_board(&dir, "b");
+    std::fs::copy(beside(&dir.board("a"), ".serve"), beside(&dir.board("b"), ".serve")).unwrap();
+    let copy = read(&beside(&dir.board("b"), ".serve"));
+    let mut run = Run::start(&dir);
+    run.pass(3 * SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["a"]);
+    assert_eq!(run.said("[b] not served: its link keys are those of \"a\""), 1, "{:?}", run.log);
+    assert_eq!(read(&beside(&dir.board("b"), ".serve")), copy);
+    let anna = run.join("Anna", &ticket(&dir, "a", Role::Edit));
+    assert_eq!(anna.client.doc().name, "a");
+
+    std::fs::remove_file(beside(&dir.board("b"), ".serve")).unwrap();
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["a", "b"]);
+}
+
+#[test]
+fn only_ordinary_files_with_safe_names_are_served() {
+    let dir = with_boards("names", &["Mon schéma", "Plan (v2)"]);
+    let long = "a".repeat(MAX_ID_CHARS + 1);
+    let hostile = [".cache", "pl\u{200B}an", "point.", &long];
+    for id in hostile {
+        make_board(&dir, id);
+    }
+    let text = read(&dir.board("Mon schéma"));
+    std::fs::write(dir.0.join("Upper.INKBOARD"), &text).unwrap();
+    std::fs::write(dir.0.join("notes.txt"), "not a board").unwrap();
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    std::fs::write(dir.0.join("sub").join("inner.inkboard"), &text).unwrap();
+    std::fs::create_dir(dir.0.join("folder.inkboard")).unwrap();
+    let outside = Dir::new("names-outside");
+    make_board(&outside, "target");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        make_board(&dir, "CON");
+        make_board(&dir, "mon SCHÉMA");
+        symlink(outside.board("target"), dir.board("link")).unwrap();
+        // a link planted where a side file of the server goes
+        make_board(&dir, "planted");
+        symlink(outside.0.join("elsewhere"), beside(&dir.board("planted"), ".lock")).unwrap();
+    }
+    let mut run = Run::start(&dir);
+    run.pass(3 * SCAN_MS, &mut []);
+    // on Unix the two names that differ by case are there: the first in order is served
+    let served = run.ids();
+    assert_eq!(served.len(), 2, "{served:?}");
+    assert!(served.contains(&"Plan (v2)".to_owned()), "{served:?}");
+    assert_eq!(run.said("sub-folders are not served"), 2, "{:?}", run.log);
+    for name in [".cache", "an.inkboard", "point.", &long, "Upper.INKBOARD"] {
+        assert_eq!(run.said(name), 1, "{name}: {:?}", run.log);
+    }
+    assert_eq!(run.said("notes.txt") + run.said("inner"), 0);
+    assert!(run.log.iter().all(|l| !l.contains('\u{200B}')), "hidden characters are shown for what they are");
+    for id in hostile {
+        assert!(!beside(&dir.board(id), ".serve").exists() && !beside(&dir.board(id), ".links").exists(), "{id:?}");
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(run.said("symbolic links are not served"), 2, "{:?}", run.log);
+        assert_eq!(run.said("[planted] not served"), 1, "{:?}", run.log);
+        assert_eq!(run.said("only by case"), 1, "{:?}", run.log);
+        assert_eq!(run.said("reserved by Windows"), 1, "{:?}", run.log);
+        assert!(!outside.0.join("elsewhere").exists(), "the planted link was not followed");
+        assert!(!beside(&outside.board("target"), ".serve").exists());
+    }
+}
+
+#[test]
+fn a_file_added_while_serving_is_served_with_links_of_its_own() {
+    let dir = Dir::new("added");
+    let mut run = Run::start(&dir);
+    assert!(run.ids().is_empty(), "{:?}", run.ids());
+    make_board(&dir, "late");
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["late"]);
+    assert!(read(&beside(&dir.board("late"), ".links")).contains("--new-links \"late\""));
+    let anna = run.join("Anna", &ticket(&dir, "late", Role::Edit));
+    assert!(anna.client.has_snapshot());
+}
+
+#[test]
+fn no_more_boards_than_allowed() {
+    let dir = with_boards("many", &["a", "b", "c"]);
+    let mut run = Run::on(SimNet::new(3, NetConfig::ideal()), &dir, FolderOptions { max_boards: 2, ..options() });
+    run.pass(3 * SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["a", "b"]);
+    assert_eq!(run.said("[c] not served: no more than 2 boards"), 1, "{:?}", run.log);
+    assert!(!beside(&dir.board("c"), ".serve").exists());
+    std::fs::remove_file(dir.board("a")).unwrap();
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["b", "c"]);
+}
+
+/// A board deleted while served, with a change not written yet: when the saver would write it, and when the folder is looked at
+/// first.
+#[test]
+fn a_removed_board_stops_and_is_never_written_again() {
+    for (name, edit_at) in [("removed-saver", 200), ("removed-scan", SCAN_MS - 300)] {
+        let dir = with_boards(name, &["plan", "other"]);
+        let mut run = Run::start(&dir);
+        let link = ticket(&dir, "plan", Role::Edit);
+        let mut anna = run.join("Anna", &link);
+        let mut bob = run.join("Bob", &ticket(&dir, "other", Role::Edit));
+        run.pass(edit_at - run.net.now().min(edit_at), &mut [&mut anna, &mut bob]);
+        assert!(anna.put(boxed("unwritten", 0.0), run.net.now()));
+        run.pass(100, &mut [&mut anna, &mut bob]);
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.pass(MAX_WAIT_MS, &mut [&mut anna, &mut bob]);
+
+        assert!(!dir.board("plan").exists(), "{name}: not brought back");
+        assert_eq!(run.ids(), ["other"], "{name}");
+        assert!(told_to_leave(&anna), "{name}: {:?}", anna.events);
+        assert!(!told_to_leave(&bob), "{name}");
+        let kept = kept(&dir);
+        assert_eq!(kept.len(), 1, "{name}: {:?}", run.log);
+        let file = kept[0].file_name().unwrap().to_str().unwrap();
+        assert!(file.starts_with("plan-2") && file.len() == "plan-20261127-101500.inkboard".len(), "{file}");
+        assert!(has(&on_disk(&kept[0]), "unwritten"), "{name}");
+
+        let gone = run.join("Late", &link);
+        assert!(!gone.client.has_snapshot(), "{name}");
+        // the others go on
+        assert!(bob.put(boxed("later", 0.0), run.net.now()));
+        run.pass(QUIET_MS + 200, &mut [&mut bob]);
+        assert!(has(&on_disk(&dir.board("other")), "later"), "{name}");
+        run.stop();
+        assert!(!dir.board("plan").exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_removed_board_with_everything_written_leaves_nothing_aside() {
+    let dir = with_boards("removed-clean", &["plan"]);
+    let mut run = Run::start(&dir);
+    let mut anna = run.join("Anna", &ticket(&dir, "plan", Role::Edit));
+    assert!(anna.put(boxed("written", 0.0), run.net.now()));
+    run.pass(QUIET_MS + 200, &mut [&mut anna]);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.pass(SCAN_MS, &mut [&mut anna]);
+    assert!(told_to_leave(&anna) && run.ids().is_empty());
+    assert!(kept(&dir).is_empty() && !dir.board("plan").exists());
+}
+
+#[test]
+fn stopping_just_after_a_board_was_removed_keeps_its_changes_aside() {
+    let dir = with_boards("removed-stop", &["plan"]);
+    let mut run = Run::start(&dir);
+    let mut anna = run.join("Anna", &ticket(&dir, "plan", Role::Edit));
+    assert!(anna.put(boxed("unwritten", 0.0), run.net.now()));
+    run.pass(50, &mut [&mut anna]);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.stop();
+    assert!(!dir.board("plan").exists());
+    assert!(has(&on_disk(&kept(&dir)[0]), "unwritten"));
+}
+
+#[test]
+fn changes_of_a_removed_board_that_cannot_be_kept_are_tried_again_and_reported_at_the_end() {
+    for repaired in [true, false] {
+        let dir = with_boards(&format!("unkept-{repaired}"), &["plan"]);
+        let mut run = Run::start(&dir);
+        // a file where the folder of the kept changes goes: nothing can be written there
+        std::fs::write(dir.0.join(KEPT_DIR), "in the way").unwrap();
+        let mut anna = run.join("Anna", &ticket(&dir, "plan", Role::Edit));
+        assert!(anna.put(boxed("held", 0.0), run.net.now()));
+        run.pass(50, &mut [&mut anna]);
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.pass(3 * SCAN_MS, &mut [&mut anna]);
+        assert!(told_to_leave(&anna));
+        assert_eq!(run.said("[plan] ERROR: its unsaved changes cannot be written"), 1, "{:?}", run.log);
+        assert!(!dir.board("plan").exists());
+        if repaired {
+            std::fs::remove_file(dir.0.join(KEPT_DIR)).unwrap();
+            run.pass(SCAN_MS, &mut []);
+            assert!(has(&on_disk(&kept(&dir)[0]), "held"), "{:?}", run.log);
+            run.stop();
+        } else {
+            let (_, result) = run.server.shutdown(run.net.now());
+            assert!(result.unwrap_err().to_string().contains("[plan]"));
+        }
+    }
+}
+
+#[test]
+fn a_renamed_board_gets_new_links() {
+    let dir = with_boards("renamed", &["plan"]);
+    let mut run = Run::start(&dir);
+    let old = ticket(&dir, "plan", Role::Edit);
+    std::fs::rename(dir.board("plan"), dir.board("Plan B")).unwrap();
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["Plan B"]);
+    assert_ne!(ticket(&dir, "Plan B", Role::Edit).key, old.key);
+    let stale = run.join("Stale", &old);
+    assert!(!stale.client.has_snapshot());
+}
+
+#[test]
+fn a_board_changed_by_another_program_is_saved_beside_and_that_file_is_no_board() {
+    let dir = with_boards("foreign-folder", &["plan"]);
+    let mut run = Run::start(&dir);
+    let mut anna = run.join("Anna", &ticket(&dir, "plan", Role::Edit));
+    let mut theirs = on_disk(&dir.board("plan"));
+    theirs.pages[0].objects.push(boxed("theirs", 0.0));
+    serial::save(&theirs, &dir.board("plan")).unwrap();
+    assert!(anna.put(boxed("ours", 200.0), run.net.now()));
+    run.pass(QUIET_MS + 3 * SCAN_MS, &mut [&mut anna]);
+    let kept = on_disk(&dir.board("plan"));
+    assert!(has(&kept, "theirs") && !has(&kept, "ours"));
+    let aside = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "inkboard") && p.to_string_lossy().contains("plan.conflict-"))
+        .expect("written beside");
+    assert!(has(&on_disk(&aside), "ours"));
+    assert_eq!(run.ids(), ["plan"], "{:?}", run.log);
+    assert!(!beside(&aside, ".serve").exists() && !beside(&aside, ".links").exists());
+}
+
+#[test]
+fn a_state_file_of_a_board_served_alone_is_not_taken_over() {
+    let dir = with_boards("alone", &["plan", "free"]);
+    let serve = beside(&dir.board("plan"), ".serve");
+    State::fresh().unwrap().save(&serve).unwrap();
+    let before = read(&serve);
+    let mut run = Run::start(&dir);
+    run.pass(3 * SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["free"]);
+    assert_eq!(run.said("[plan] not served"), 1, "{:?}", run.log);
+    assert_eq!(run.said("delete it to make new links"), 1, "{:?}", run.log);
+    assert_eq!(read(&serve), before);
+    assert!(!beside(&dir.board("plan"), ".links").exists());
+    std::fs::remove_file(&serve).unwrap();
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["free", "plan"]);
+}
+
+/// Notes what the board files held when the network was released.
+struct Watching {
+    inner: SimTransport,
+    boards: Vec<PathBuf>,
+    held_at_release: Arc<Mutex<Vec<Document>>>,
+}
+
+impl HostTransport for Watching {
+    fn accept(&mut self) -> Option<Box<dyn Connection>> {
+        Transport::accept(&mut self.inner).map(|c| Box::new(c) as Box<dyn Connection>)
+    }
+    fn release(self: Box<Self>) {
+        *self.held_at_release.lock().unwrap() = self.boards.iter().map(|b| on_disk(b)).collect();
+    }
+}
+
+#[test]
+fn stopping_writes_every_board_before_the_network_is_released() {
+    let dir = with_boards("order", &["a", "b"]);
+    let net = SimNet::new(3, NetConfig::ideal());
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let listener = Watching { inner: net.transport(HOST_ID), boards: vec![dir.board("a"), dir.board("b")], held_at_release: held.clone() };
+    let (server, log) = FolderServer::start(Folder::open(&dir.0).unwrap(), options(), Box::new(listener), net.now()).unwrap();
+    let mut run = Run { net, server, log };
+    let mut anna = run.join("Anna", &ticket(&dir, "a", Role::Edit));
+    let mut bob = run.join("Bob", &ticket(&dir, "b", Role::Edit));
+    assert!(anna.put(boxed("last-a", 0.0), run.net.now()));
+    assert!(bob.put(boxed("last-b", 0.0), run.net.now()));
+    run.pass(50, &mut [&mut anna, &mut bob]);
+    let net = run.net.clone();
+    run.stop();
+    {
+        let held = held.lock().unwrap();
+        assert!(has(&held[0], "last-a") && has(&held[1], "last-b"));
+    }
+    for _ in 0..10 {
+        net.advance(10);
+        anna.pump(net.now());
+        bob.pump(net.now());
+    }
+    assert!(told_to_leave(&anna) && told_to_leave(&bob));
+}
+
+#[test]
+fn after_a_restart_every_link_still_opens_its_board_and_numbers_go_up() {
+    let dir = with_boards("again", &["a", "b"]);
+    let mut run = Run::start(&dir);
+    let links: Vec<Ticket> = ["a", "b"].iter().flat_map(|id| [ticket(&dir, id, Role::Edit), ticket(&dir, id, Role::View)]).collect();
+    let identity = ServerState::load_or_fresh(&dir.0.join(SERVER_FILE)).unwrap().identity;
+    let mut anna = run.join("Anna", &links[0]);
+    let first = anna.client.participant().unwrap();
+    assert!(anna.put(boxed("kept", 0.0), run.net.now()));
+    run.pass(50, &mut [&mut anna]);
+    let net = run.net.clone();
+    run.stop();
+
+    let mut run = Run::on(net, &dir, options());
+    let after: Vec<Ticket> = ["a", "b"].iter().flat_map(|id| [ticket(&dir, id, Role::Edit), ticket(&dir, id, Role::View)]).collect();
+    assert_eq!(after, links);
+    assert_eq!(ServerState::load_or_fresh(&dir.0.join(SERVER_FILE)).unwrap().identity, identity);
+    let bob = run.join("Bob", &links[0]);
+    assert!(bob.has("kept"));
+    assert!(bob.client.participant().unwrap().0 > first.0 + 1_000, "above every number of the first start");
+}
+
+#[test]
+fn one_server_for_a_folder_and_one_for_a_board() {
+    let dir = with_boards("locks", &["plan", "taken"]);
+    // `serve <file>` holds one of the boards
+    let alone = lock(&dir.board("taken")).unwrap();
+    let mut run = Run::start(&dir);
+    run.pass(3 * SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["plan"]);
+    assert_eq!(run.said("[taken] not served: another server is already serving"), 1, "{:?}", run.log);
+
+    let second = Folder::open(&dir.0).unwrap_err();
+    assert!(second.to_string().contains("already serving"), "{second}");
+    assert!(lock(&dir.board("plan")).unwrap_err().to_string().contains("already serving"));
+
+    drop(alone);
+    run.pass(SCAN_MS, &mut []);
+    assert_eq!(run.ids(), ["plan", "taken"]);
+    run.stop();
+    lock(&dir.board("plan")).unwrap();
+    Folder::open(&dir.0).unwrap();
+}
+
+#[test]
+fn a_folder_that_cannot_be_used_is_refused_and_nothing_is_made_again() {
+    let dir = Dir::new("refused");
+    assert!(Folder::open(&dir.0.join("missing")).is_err());
+    assert!(!dir.0.join("missing").exists());
+    make_board(&dir, "plan");
+    assert!(Folder::open(&dir.board("plan")).is_err());
+    for damaged in ["", "{", "{\"version\": 7}"] {
+        std::fs::write(dir.0.join(SERVER_FILE), damaged).unwrap();
+        assert!(Folder::open(&dir.0).is_err(), "{damaged}");
+        assert_eq!(read(&dir.0.join(SERVER_FILE)), damaged);
+    }
+    std::fs::remove_file(dir.0.join(SERVER_FILE)).unwrap();
+    std::fs::create_dir(dir.0.join(SERVER_FILE)).unwrap();
+    assert!(Folder::open(&dir.0).is_err());
+    std::fs::remove_dir(dir.0.join(SERVER_FILE)).unwrap();
+    Folder::open(&dir.0).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().contains("probe")).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_board_that_cannot_be_read_does_not_stop_the_others_nor_show_its_content() {
+    let dir = with_boards("corrupt", &["good"]);
+    let broken = [
+        ("damaged", "not a board SECRETWORDS".to_owned()),
+        ("other-format", r#"{"format":"SECRETWORDS","version":1,"document":{}}"#.to_owned()),
+        ("wrong-type", r#"{"format":"inkboard","version":"SECRETWORDS","document":{}}"#.to_owned()),
+        ("newer", r#"{"format":"inkboard","version":999,"document":{"name":"x","pages":[]}}"#.to_owned()),
+    ];
+    for (id, content) in &broken {
+        std::fs::write(dir.board(id), content).unwrap();
+    }
+    let mut run = Run::start(&dir);
+    for (n, (id, content)) in broken.iter().enumerate() {
+        for attempt in 0..2 {
+            let guest = run.join(&format!("g{n}-{attempt}"), &ticket(&dir, id, Role::Edit));
+            assert!(!guest.client.has_snapshot() && !guest.conn.is_open(), "{id}");
+        }
+        assert_eq!(run.said(&format!("[{id}] ERROR: not served")), 1, "{:?}", run.log);
+        assert_eq!(&read(&dir.board(id)), content, "left alone");
+        assert_eq!(BoardState::load(&beside(&dir.board(id), ".serve")).unwrap().unwrap().starts, 0, "no numbers used");
+    }
+    assert_eq!(run.said("SECRETWORDS"), 0, "{:?}", run.log);
+    assert_eq!(run.said("newer version (v999)"), 1, "{:?}", run.log);
+    let good = run.join("Anna", &ticket(&dir, "good", Role::Edit));
+    assert!(good.client.has_snapshot());
+    // repaired, it is served to the next who comes
+    make_board(&dir, "damaged");
+    let late = run.join("Bob", &ticket(&dir, "damaged", Role::Edit));
+    assert!(late.client.has_snapshot());
+}
+
+/// Makes the content of a file unreadable, so that the saver cannot look at it before writing. `None` where it cannot be done (a
+/// user who may read anything).
+struct Blocked {
+    #[cfg(windows)]
+    _held: std::fs::File,
+    #[cfg(unix)]
+    path: PathBuf,
+}
+
+impl Blocked {
+    #[cfg(windows)]
+    #[allow(clippy::unnecessary_wraps, reason = "elsewhere it cannot always be done")]
+    fn new(path: &Path) -> Option<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        Some(Self { _held: std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap() })
+    }
+
+    #[cfg(unix)]
+    fn new(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked = Self { path: path.to_owned() };
+        std::fs::read(path).is_err().then_some(blocked)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Blocked {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[test]
+fn a_board_that_cannot_be_saved_does_not_hold_the_others_and_the_stop_says_so() {
+    for repaired in [true, false] {
+        let dir = with_boards(&format!("unsaved-{repaired}"), &["a", "b"]);
+        let mut run = Run::start(&dir);
+        let mut anna = run.join("Anna", &ticket(&dir, "a", Role::Edit));
+        let mut bob = run.join("Bob", &ticket(&dir, "b", Role::Edit));
+        let Some(blocked) = Blocked::new(&dir.board("a")) else { return };
+        assert!(anna.put(boxed("held", 0.0), run.net.now()));
+        assert!(bob.put(boxed("fine", 0.0), run.net.now()));
+        run.pass(4 * QUIET_MS, &mut [&mut anna, &mut bob]);
+        assert_eq!(run.said("[a] ERROR"), 1, "{:?}", run.log);
+        assert!(has(&on_disk(&dir.board("b")), "fine"));
+        assert_eq!(run.ids(), ["a", "b"]);
+        if repaired {
+            drop(blocked);
+            run.pass(2 * QUIET_MS, &mut [&mut anna, &mut bob]);
+            assert!(has(&on_disk(&dir.board("a")), "held"), "{:?}", run.log);
+            run.stop();
+        } else {
+            assert!(bob.put(boxed("last", 0.0), run.net.now()));
+            run.pass(50, &mut [&mut anna, &mut bob]);
+            let (_, result) = run.server.shutdown(run.net.now());
+            assert!(result.unwrap_err().to_string().contains("[a]"));
+            assert!(has(&on_disk(&dir.board("b")), "last"), "the others were written all the same");
+        }
+    }
+}
+
+#[test]
+fn new_links_asked_at_start_renew_the_boards_named_only() {
+    let dir = with_boards("revoke", &["a", "b"]);
+    Run::start(&dir).stop();
+    let state = |id: &str| read(&beside(&dir.board(id), ".serve"));
+    let (a, b) = (state("a"), state("b"));
+    let folder = Folder::open(&dir.0).unwrap();
+
+    for wrong in [vec!["a".to_owned(), "nope".to_owned()], vec!["../a".to_owned()]] {
+        assert!(folder.new_links(&Revoke::Boards(wrong)).is_err());
+        assert_eq!((state("a"), state("b")), (a.clone(), b.clone()), "nothing is renewed when one cannot be");
+    }
+    let log = folder.new_links(&Revoke::Boards(vec!["a".to_owned()])).unwrap();
+    assert!(state("a") != a && state("b") == b, "{log:?}");
+    assert!(!beside(&dir.board("a"), ".links").exists(), "the old links are not left for the new ones");
+    assert!(secrets(&state("a")).iter().all(|s| log.iter().all(|l| !l.contains(s))));
+
+    // a board served alone keeps its file; a board removed meanwhile does not keep its former links
+    make_board(&dir, "c");
+    State::fresh().unwrap().save(&beside(&dir.board("c"), ".serve")).unwrap();
+    let c = state("c");
+    assert!(folder.new_links(&Revoke::Boards(vec!["c".to_owned()])).is_err());
+    std::fs::remove_file(dir.board("b")).unwrap();
+    let log = folder.new_links(&Revoke::All).unwrap();
+    assert!(state("b") != b && state("c") == c, "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("[c] ERROR")), "{log:?}");
+}
+
+#[test]
+fn the_registry_lists_creates_and_renews_links_without_stopping() {
+    let dir = with_boards("registry", &["plan"]);
+    let mut run = Run::start(&dir);
+    let mut log = Vec::new();
+    let unloaded = BoardInfo { id: "plan".to_owned(), name: None, guests: 0, loaded: false };
+    assert_eq!(run.server.handle(Request::List, &mut log).unwrap(), Reply::Boards(vec![unloaded]));
+
+    assert_eq!(run.server.handle(Request::Create("Mon schéma".to_owned()), &mut log).unwrap(), Reply::Done);
+    assert_eq!(run.ids(), ["Mon schéma", "plan"]);
+    assert_eq!(on_disk(&dir.board("Mon schéma")).name, "Mon schéma");
+    for refused in ["Mon schéma", "PLAN", "../up", "CON", ".hidden", ""] {
+        assert!(run.server.handle(Request::Create(refused.to_owned()), &mut log).is_err(), "{refused:?}");
+    }
+    assert!(run.server.handle(Request::NewLinks("nope".to_owned()), &mut log).is_err());
+    assert_eq!(run.ids(), ["Mon schéma", "plan"]);
+
+    let old = ticket(&dir, "plan", Role::Edit);
+    let mut anna = run.join("Anna", &old);
+    let info = &run.server.boards()[1];
+    assert_eq!((info.name.as_deref(), info.guests, info.loaded), (Some("plan"), 1, true));
+    run.server.handle(Request::NewLinks("plan".to_owned()), &mut log).unwrap();
+    let new = ticket(&dir, "plan", Role::Edit);
+    assert_ne!(new.key, old.key);
+    let stale = run.join("Stale", &old);
+    assert!(!stale.client.has_snapshot());
+    let mut bob = run.join("Bob", &new);
+    assert!(bob.client.has_snapshot());
+
+    // a guest already in comes back with the former key: the router knows the revoked ones
+    anna.lose_connection();
+    assert!(bob.put(boxed("meanwhile", 0.0), run.net.now()));
+    run.pass(100, &mut [&mut bob]);
+    anna.reconnect(&run.net, "Anna");
+    run.pass(200, &mut [&mut anna, &mut bob]);
+    assert!(anna.has("meanwhile"), "{:?}", anna.events);
+
+    // a board nobody opened yet
+    let before = ticket(&dir, "Mon schéma", Role::Edit);
+    run.server.handle(Request::NewLinks("Mon schéma".to_owned()), &mut log).unwrap();
+    let stale = run.join("Stale 2", &before);
+    assert!(!stale.client.has_snapshot());
+    let carl = run.join("Carl", &ticket(&dir, "Mon schéma", Role::Edit));
+    assert!(carl.client.has_snapshot());
+
+    // a new board of a removed name does not let the former guests in
+    let removed = ticket(&dir, "Mon schéma", Role::Edit);
+    std::fs::remove_file(dir.board("Mon schéma")).unwrap();
+    run.pass(SCAN_MS, &mut [&mut anna, &mut bob]);
+    run.server.handle(Request::Create("Mon schéma".to_owned()), &mut log).unwrap();
+    assert_ne!(ticket(&dir, "Mon schéma", Role::Edit).key, removed.key);
+    assert!(secrets(&read(&beside(&dir.board("plan"), ".serve"))).iter().all(|s| log.iter().all(|l| !l.contains(s))));
 }
