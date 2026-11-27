@@ -729,6 +729,9 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
             let v = app.ed.page().view;
             app.set_view(View { zoom: 1.0, ..v });
         }
+        if theme::menu_item(ui, Some("arrow"), "Zoom into links", "", app.links.zoom_into, true) {
+            app.links.zoom_into = !app.links.zoom_into;
+        }
         timer_menu(app, ui);
         theme::menu_sep(ui);
         language_items(app, ui);

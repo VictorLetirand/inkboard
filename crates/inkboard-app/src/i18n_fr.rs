@@ -403,6 +403,7 @@ pub const FR: &[(&str, &str)] = &[
     ("This link points to the page it is on", "Ce lien pointe vers la page où se trouve l'objet"),
     ("The link was not changed: the object is locked or read-only.", "Le lien n'a pas été modifié : l'objet est verrouillé ou en lecture seule."),
     ("{} is already used by another command: \"{}\" has no shortcut.", "{} est déjà utilisé par une autre commande : « {} » n'a pas de raccourci."),
+    ("Zoom into links", "Zoomer dans les liens"),
     ("Select all", "Tout sélectionner"),
     ("Send backward", "Reculer"),
     ("Sending images… {}%", "Envoi des images… {}%"),

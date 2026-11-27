@@ -869,3 +869,155 @@ fn a_guest_announcing_protocol_7_gets_the_board_cannot_change_it_and_a_link_stay
     assert_eq!(kept, Some(b.detail.clone()), "the guest of protocol 7 removed the link on the host (edit accepted: {sent:?})");
     assert_eq!(b.t.app().ed.doc.pages, host_before.pages, "the host's board changed");
 }
+
+/* ------------------------------------------------ zooming into a link */
+
+/// A page whose only object is a big shape linked to "Detail", with the option on. Page 1 is shown, zoomed so that the shape covers a
+/// bit less than the window.
+fn zoom_board() -> (Board, Id) {
+    let mut b = board();
+    let big = b.t.add_rect(0.0, 0.0, 600.0, 400.0);
+    assert!(b.t.app().ed.set_link(&big, Some(b.detail.clone())));
+    b.t.app().links.zoom_into = true;
+    let rect = b.t.app().canvas_rect;
+    b.t.app().set_view(View { x: f64::from(rect.width()) / 2.0 - 300.0, y: f64::from(rect.height()) / 2.0 - 200.0, zoom: 1.0 });
+    b.t.app().sel.clear();
+    b.t.h.step();
+    (b, big)
+}
+
+fn set_raw_link(t: &mut T, object: &Id, target: Id) {
+    let page = t.app().ed.doc.pages.iter_mut().find(|p| p.get(object).is_some()).expect("the page");
+    page.objects.iter_mut().find(|o| o.id == *object).expect("the object").link = Some(target);
+}
+
+fn centre(t: &mut T) -> egui::Pos2 {
+    t.app().canvas_rect.center()
+}
+
+fn gesture(t: &mut T, zoom_in: bool, now: f64) {
+    let (cam, at) = (cam(t), centre(t));
+    crate::links_ui::zoom_gesture(t.app(), &cam, at, zoom_in, now);
+}
+
+fn zoom_to(t: &mut T, zoom: f64) {
+    let (rect, v) = (t.app().canvas_rect, t.app().ed.page().view);
+    let (c, z) = (rect.center() - rect.min, zoom / v.zoom);
+    t.app().set_view(View { x: f64::from(c.x) - (f64::from(c.x) - v.x) * z, y: f64::from(c.y) - (f64::from(c.y) - v.y) * z, zoom });
+}
+
+#[test]
+fn the_option_is_off_by_default_and_zooming_in_then_does_nothing() {
+    let (mut b, _) = zoom_board();
+    b.t.app().links.zoom_into = false;
+    assert!(!crate::links_ui::Links::default().zoom_into);
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.first);
+}
+
+#[test]
+fn zooming_in_on_a_linked_object_that_fills_the_window_opens_its_page_and_zooming_out_comes_back() {
+    let (mut b, _) = zoom_board();
+    let before = all_objects(&mut b.t);
+    let depth = b.t.app().ed.can_undo();
+    // not yet covering enough: nothing
+    zoom_to(&mut b.t, 1.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.first, "a small object does not open");
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.1);
+    assert_eq!(b.t.app().ed.current, b.detail, "it fills the window now");
+    assert_eq!(b.t.app().links.back, vec![b.first.clone()]);
+    assert_eq!(all_objects(&mut b.t), before, "the document is untouched");
+    assert_eq!(b.t.app().ed.can_undo(), depth, "and no undo step was made");
+    let arrival = b.t.app().ed.page().view.zoom;
+    // the same gesture goes on: nothing happens, in either direction
+    gesture(&mut b.t, true, 10.2);
+    zoom_to(&mut b.t, arrival * 0.5);
+    gesture(&mut b.t, false, 10.3);
+    assert_eq!(b.t.app().ed.current, b.detail, "no oscillation inside one gesture");
+    // a new gesture (after a pause) that zooms out below the arrival level goes back
+    gesture(&mut b.t, false, 11.0);
+    assert_eq!(b.t.app().ed.current, b.first);
+    assert!(b.t.app().links.back.is_empty());
+}
+
+#[test]
+fn zooming_out_above_the_arrival_level_stays_on_the_page() {
+    let (mut b, _) = zoom_board();
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    let arrival = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, arrival * 1.5);
+    gesture(&mut b.t, false, 11.0);
+    assert_eq!(b.t.app().ed.current, b.detail);
+    zoom_to(&mut b.t, arrival * 0.95);
+    gesture(&mut b.t, false, 12.0);
+    assert_eq!(b.t.app().ed.current, b.detail, "a small step out is not enough");
+}
+
+#[test]
+fn it_never_triggers_during_a_presentation_a_text_edit_a_drag_a_following_or_a_fit() {
+    type Setup = fn(&mut T);
+    let cases: [(&str, Setup); 5] = [
+        ("presentation", |t| t.app().presenting = true),
+        ("text editing", |t| {
+            let id = t.app().ed.page().objects[0].id.clone();
+            t.app().start_editing(&id, None);
+        }),
+        ("gesture in progress", |t| {
+            let view = t.app().ed.page().view;
+            t.app().drag = Some(crate::tools::Drag::Pan { from: egui::pos2(0.0, 0.0), view });
+        }),
+        ("following somebody", |t| t.app().agent.remote.following = Some(1)),
+        ("automatic fit", |t| t.app().fit_pending = true),
+    ];
+    for (name, setup) in cases {
+        let (mut b, _) = zoom_board();
+        zoom_to(&mut b.t, 2.0);
+        setup(&mut b.t);
+        gesture(&mut b.t, true, 10.0);
+        assert_eq!(b.t.app().ed.current, b.first, "{name}");
+        assert!(b.t.app().links.back.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn broken_and_self_links_do_nothing() {
+    let (mut b, big) = zoom_board();
+    zoom_to(&mut b.t, 2.0);
+    let first = b.first.clone();
+    set_raw_link(&mut b.t, &big, first.clone());
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, first, "a link to the page it is on");
+    set_raw_link(&mut b.t, &big, Id("gone".into()));
+    gesture(&mut b.t, true, 20.0);
+    assert_eq!(b.t.app().ed.current, first, "a link to a page that does not exist");
+}
+
+#[test]
+fn a_search_jump_or_a_click_on_the_badge_never_arms_a_zoom_back() {
+    let (mut b, big) = zoom_board();
+    click_badge(&mut b.t, &big);
+    assert_eq!(b.t.app().ed.current, b.detail);
+    let z = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, z * 0.3);
+    gesture(&mut b.t, false, 50.0);
+    assert_eq!(b.t.app().ed.current, b.detail, "only a zoom jump comes back by zooming out");
+}
+
+#[test]
+fn the_wheel_does_it_end_to_end() {
+    let (mut b, _) = zoom_board();
+    let at = centre(&mut b.t);
+    b.t.mv(at);
+    for _ in 0..12 {
+        b.t.h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 120.0), modifiers: Modifiers::NONE });
+        b.t.h.step();
+        if b.t.app().ed.current == b.detail {
+            break;
+        }
+    }
+    assert_eq!(b.t.app().ed.current, b.detail);
+}

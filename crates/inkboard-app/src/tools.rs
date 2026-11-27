@@ -875,6 +875,11 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
             let k = nz / cam.zoom;
             let o = p - (p - cam.origin) * k;
             app.set_view(View { x: f64::from(o.x - rect.min.x), y: f64::from(o.y - rect.min.y), zoom: f64::from(nz) });
+            let (v, now, pressed) = (app.ed.page().view, ctx.input(|i| i.time), ctx.input(|i| i.pointer.any_down()));
+            if !pressed {
+                let moved = Cam { origin: rect.min + vec2(num::f32(v.x), num::f32(v.y)), zoom: num::f32(v.zoom) };
+                crate::links_ui::zoom_gesture(app, &moved, p, factor > 1.0, now);
+            }
         } else if mods.shift || mods.alt {
             let d = if mods.shift { vec2(scroll.y, 0.0) } else { vec2(0.0, scroll.y) } + vec2(scroll.x, 0.0);
             let v = app.ed.page().view;
@@ -929,6 +934,7 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
     }
     draw_overlay(app, &painter, &cam, dark);
     crate::links_ui::paint(app, ui, &painter, &cam);
+    crate::links_ui::paint_transition(app, &ctx, &painter, rect, Color32::from_rgb(r, g, b));
     laser_trail(app, &painter, &ctx, if resp.contains_pointer() { ptr } else { None });
     app.agent.paint(&painter, &cam, &ctx, app.ed.page());
     crate::rich_edit::draw_text_editor(app, ui, &cam);
