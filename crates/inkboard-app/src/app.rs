@@ -32,7 +32,7 @@ pub struct ExportFile {
 }
 
 fn static_ext(ext: &str) -> &'static str {
-    ["png", "svg", "pdf", "excalidraw", "canvas"].into_iter().find(|e| *e == ext).unwrap_or("drawio")
+    ["png", "svg", "pdf", "excalidraw", "canvas", "mmd"].into_iter().find(|e| *e == ext).unwrap_or("drawio")
 }
 
 pub enum Dialog {
@@ -576,9 +576,30 @@ impl App {
                 let (json, dropped) = inkboard_formats::jsoncanvas::export(page);
                 (Some(json), dropped)
             }
+            "mmd" => {
+                let out = inkboard_formats::mermaid_export::export(page);
+                ((out.nodes > 0).then_some(out.text), out.skipped.total())
+            }
             "svg" | "png" | "pdf" => (inkboard_core::svg::export(&self.ed.doc, page, ids, &self.measurer, &inkboard_core::svg::SvgOptions::default()), 0),
             _ => (None, 0),
         }
+    }
+
+    /// What a Mermaid export leaves out of `page`, in words (`None`: nothing).
+    pub fn mermaid_note(page: &Page) -> Option<String> {
+        let skipped = inkboard_formats::mermaid_export::export(page).skipped;
+        let parts: Vec<String> = [
+            (skipped.freehand, "{} freehand stroke(s)"),
+            (skipped.images, "{} image(s)"),
+            (skipped.tables, "{} table(s)"),
+            (skipped.unlinked_arrows, "{} arrow(s) not linked to two shapes"),
+            (skipped.hidden, "{} object(s) on hidden layers"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, text)| crate::i18n::t(text).replacen("{}", &n.to_string(), 1))
+        .collect();
+        (!parts.is_empty()).then(|| tr!("Mermaid: {} left out ({})", skipped.total(), parts.join(", ")))
     }
 
     /// Builds the files of an export without writing anything; an empty error means "nothing to export".
@@ -652,7 +673,12 @@ impl App {
     pub fn run_export(&mut self, req: &ExportReq) {
         let (files, dropped) = self.export_files(req);
         if dropped > 0 {
-            self.toast(&tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped));
+            if req.ext == "mmd" {
+                let note = req.pages.first().and_then(|&i| self.ed.doc.pages.get(i)).and_then(Self::mermaid_note);
+                self.toast(&note.unwrap_or_default());
+            } else {
+                self.toast(&tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped));
+            }
         }
         let ext = req.ext;
         let mime = match ext {

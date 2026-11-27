@@ -560,6 +560,9 @@ fn export_items(app: &mut App, ui: &mut Ui) {
         if mi(ui, "download", "Export as JSON Canvas (.canvas)", "") {
             app.open_export("canvas");
         }
+        if mi(ui, "download", "Export as Mermaid (.mmd)", "") {
+            app.export("mmd");
+        }
     });
     if mi(ui, "copy", "Copy image to clipboard", "") {
         app.copy_as_image();

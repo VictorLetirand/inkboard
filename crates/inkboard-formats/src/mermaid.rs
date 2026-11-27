@@ -122,7 +122,27 @@ fn clean(s: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
     let s = BR.replace_all(s, "\n");
     let s = TAG.replace_all(&s, "");
-    s.trim().trim_matches('"').replace("&quot;", "\"").replace("#quot;", "\"")
+    decode_entities(&s.trim().trim_matches('"').replace("&quot;", "\""))
+}
+
+/// Mermaid's entity codes (`#quot;`, `#35;`, `#lt;`...), read after the tags were taken out, so that a text that holds `<b>` keeps it.
+/// One left-to-right pass: what a code produces is not read again.
+fn decode_entities(s: &str) -> String {
+    static ENTITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#(\d{1,7}|[A-Za-z]{2,6});").unwrap());
+    ENTITY
+        .replace_all(s, |c: &regex::Captures| {
+            let code = &c[1];
+            let decoded = match code {
+                "quot" => Some('"'),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "apos" => Some('\''),
+                number => number.parse::<u32>().ok().and_then(char::from_u32),
+            };
+            decoded.map_or_else(|| c[0].to_owned(), String::from)
+        })
+        .into_owned()
 }
 
 struct Tok {
@@ -1409,5 +1429,13 @@ mod tests {
     fn ordinary_nodes_are_kept_around_a_subgraph() {
         let o = objs("flowchart TD\n subgraph S\n  A --> B\n end\n C --> A");
         assert_eq!(boxes(&o).iter().filter(|x| x.0.style.dash != Dash::Dashed && x.1.geom != BoxGeom::Text).count(), 3);
+    }
+
+    #[test]
+    fn entity_codes_are_read_after_the_tags_and_only_once() {
+        assert_eq!(clean("a #lt;b#gt; #amp; #quot;q#quot; #35;"), "a <b> & \"q\" #");
+        // a code never produces another one, and a tag is still a tag
+        assert_eq!(clean("#35;35#59; <i>x</i>"), "#35; x");
+        assert_eq!(clean("#unknown; #99999999999; ok"), "#unknown; #99999999999; ok");
     }
 }

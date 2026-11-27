@@ -47,6 +47,7 @@ pub mod jsoncanvas;
 pub mod legacy;
 pub mod math;
 pub mod mermaid;
+pub mod mermaid_export;
 pub mod raster;
 mod xml;
 

@@ -2484,3 +2484,31 @@ fn text_lines_start_at_the_top_the_middle_or_the_bottom_of_their_area() {
         assert!((crate::render::line_origins(&lay, Align::Left, v, small)[0].1 - 100.0).abs() < 1e-9);
     }
 }
+
+/* ------------------------------------------------------------ Mermaid export */
+
+#[test]
+fn mermaid_export_names_the_file_and_tells_what_it_leaves_out() {
+    let mut t = T::new();
+    let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+    let ellipse = Object::new_box(BoxGeom::Ellipse, Frame::new(600.0, 100.0, 120.0, 80.0), Style::default(), Label::default());
+    let b = t.app().ed.insert(ellipse);
+    t.app().ed.connect(&a, &b);
+    t.app().ed.insert(Object::new_pen(vec![Pt::new(0.0, 0.0), Pt::new(9.0, 9.0)], false, Style::default()));
+    t.app().ed.doc.name = "My plan".to_owned();
+    let req = crate::app::ExportReq { ext: "mmd", pages: vec![0], selection_only: false, scale: 2 };
+    let (files, dropped) = t.app().export_files(&req);
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::path::Path::new(&files[0].name).extension().and_then(|e| e.to_str()), Some("mmd"), "{}", files[0].name);
+    let text = String::from_utf8(files[0].data.clone().expect("the export")).unwrap();
+    assert!(text.starts_with("flowchart ") && text.contains("-->"), "{text}");
+    assert_eq!(dropped, 1, "the freehand stroke is counted");
+    let page = t.app().ed.page().clone();
+    let note = App::mermaid_note(&page).expect("a note about what was left out");
+    assert!(note.contains('1') && note.to_lowercase().contains("freehand"), "{note}");
+    // an empty page has nothing to export
+    let mut empty = T::new();
+    let (files, _) = empty.app().export_files(&req);
+    assert_eq!(files[0].data.as_ref().err().map(String::as_str), Some(""), "an empty error means nothing to export");
+    assert_eq!(App::mermaid_note(&Page::new("x")), None);
+}
