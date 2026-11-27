@@ -32,6 +32,8 @@ pub struct RestoreUi {
     /// The window is shown.
     pub open: bool,
     listing: Option<Listing>,
+    /// What was read about the points already listed (the list is read again each time the window opens).
+    summaries: restore::SummaryCache,
     /// Time of the last automatic point, or of the first look at the board.
     last_auto: Option<u64>,
     /// Revision and text being typed at the last frame: what tells that the board changed.
@@ -46,7 +48,18 @@ pub struct RestoreUi {
 
 impl RestoreUi {
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, clock: system_clock, open: false, listing: None, last_auto: None, seen: None, changed: false, auto_failed: false, open_error: None }
+        Self {
+            dir,
+            clock: system_clock,
+            open: false,
+            listing: None,
+            summaries: restore::SummaryCache::default(),
+            last_auto: None,
+            seen: None,
+            changed: false,
+            auto_failed: false,
+            open_error: None,
+        }
     }
 
     #[cfg(test)]
@@ -69,6 +82,11 @@ impl RestoreUi {
         self.last_auto = None;
         self.seen = None;
         self.changed = false;
+    }
+
+    #[cfg(test)]
+    pub fn listed_name(&self, index: usize) -> Option<String> {
+        self.listing.as_ref()?.entries.get(index)?.summary.as_ref().ok().map(|s| s.name.clone())
     }
 
     /// Board the window's list was read for.
@@ -218,7 +236,7 @@ impl App {
 
     fn restore_refresh(&mut self) {
         let (Some(root), key) = (self.restore.dir.clone(), self.restore_key()) else { return };
-        self.restore.listing = Some(match restore::list(&root, &key) {
+        self.restore.listing = Some(match restore::list_cached(&root, &key, &mut self.restore.summaries) {
             Ok(entries) => Listing { key, entries, error: None },
             Err(e) => Listing { key, entries: Vec::new(), error: Some(e.to_string()) },
         });
