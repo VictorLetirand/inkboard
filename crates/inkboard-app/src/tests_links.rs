@@ -1008,6 +1008,45 @@ fn a_search_jump_or_a_click_on_the_badge_never_arms_a_zoom_back() {
 }
 
 #[test]
+fn only_objects_with_a_frame_open_a_page_not_arrows_or_strokes() {
+    let (mut b, _) = zoom_board();
+    // a linked arrow and a linked stroke that cover the window: nothing
+    let (x, y) = {
+        let ids: Vec<Id> = b.t.app().ed.page().objects.iter().map(|o| o.id.clone()).collect();
+        (ids[0].clone(), ids[1].clone())
+    };
+    let arrow = b.t.app().ed.connect(&x, &y);
+    let stroke = b.t.app().ed.insert(Object::new_pen(vec![Pt::new(-2000.0, -2000.0), Pt::new(4000.0, 4000.0)], false, Style::default()));
+    let detail = b.detail.clone();
+    set_raw_link(&mut b.t, &arrow, detail.clone());
+    set_raw_link(&mut b.t, &stroke, detail);
+    let big = b.t.app().ed.page().objects.iter().find(|o| o.link.is_some() && matches!(o.kind, Kind::Box(_)) && o.id != x).map(|o| o.id.clone());
+    if let Some(big) = big {
+        b.t.app().ed.update(&big, |o| o.link = None);
+    }
+    b.t.app().ed.update(&x, |o| o.link = None);
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.first, "an arrow or a stroke opened a page");
+}
+
+#[test]
+fn the_pause_that_re_arms_is_counted_from_the_first_frame_shown_after_the_jump() {
+    let (mut b, _) = zoom_board();
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.detail);
+    let arrival = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, arrival * 0.5);
+    // the page was only drawn at 10.6: the pause starts there, so 10.8 is still the same gesture
+    crate::links_ui::frame_shown(b.t.app(), 10.6);
+    gesture(&mut b.t, false, 10.8);
+    assert_eq!(b.t.app().ed.current, b.detail, "re-armed too early");
+    // a pause after the frame, and then a new gesture
+    gesture(&mut b.t, false, 11.5);
+    assert_eq!(b.t.app().ed.current, b.first);
+}
+#[test]
 fn the_wheel_does_it_end_to_end() {
     let (mut b, _) = zoom_board();
     let at = centre(&mut b.t);

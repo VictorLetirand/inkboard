@@ -42,6 +42,8 @@ pub struct Links {
     arrival: Option<ZoomJump>,
     /// Time the last zoom jump started, for the short fade.
     transition: Option<f64>,
+    /// The jump is waiting for the first frame drawn on the new page: the pause that re-arms is counted from it.
+    awaiting_frame: bool,
 }
 
 /// A page opened by zooming into a link.
@@ -254,6 +256,8 @@ fn covering_link(app: &App, cam: &Cam, at: egui::Pos2) -> Option<Id> {
     let page = app.ed.page();
     let canvas = app.canvas_rect;
     page.objects.iter().rev().find_map(|o| {
+        // only what has a frame: an arrow or a stroke is crossed by the pointer by chance and says nothing about what is looked at
+        o.frame()?;
         let target = o.link.as_ref().filter(|t| **t != app.ed.current && app.ed.doc.page(t).is_some())?;
         let rect = cam.rect_s(page.bounds_with(o, &|id| page.get(id)));
         (target != &app.ed.current && page.is_visible(o) && rect.contains(at) && rect.intersect(canvas).area() >= ZOOM_COVER * canvas.area())
@@ -297,12 +301,23 @@ pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now
     }
     app.links.armed = false;
     app.links.transition = Some(now);
+    app.links.awaiting_frame = true;
+}
+
+/// The first frame drawn after a jump by zooming: the zoom input that goes on (a wheel with inertia) is not a new gesture until a pause
+/// that starts here, and not at the time the jump was decided, which may be long before the page is on the screen.
+pub fn frame_shown(app: &mut App, now: f64) {
+    if std::mem::take(&mut app.links.awaiting_frame) {
+        app.links.last_zoom_input = Some(app.links.last_zoom_input.map_or(now, |t| t.max(now)));
+    }
 }
 
 /// The fade over the canvas just after a jump by zooming.
-pub fn paint_transition(app: &App, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, background: egui::Color32) {
+pub fn paint_transition(app: &mut App, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, background: egui::Color32) {
     let Some(start) = app.links.transition else { return };
-    let k = (ctx.input(|i| i.time) - start) / TRANSITION_SECS;
+    let now = ctx.input(|i| i.time);
+    frame_shown(app, now);
+    let k = (now - start) / TRANSITION_SECS;
     if !(0.0..1.0).contains(&k) {
         return;
     }
