@@ -17,6 +17,9 @@ cargo run --release -p inkboard-server -- serve plan.inkboard --create
 The links are written to `plan.inkboard.links` (add `--show-links` to also print them). Stop with Ctrl+C, SIGTERM or by closing the terminal (on Windows also Ctrl+Break): guests are told,
 the board is saved, the network is closed.
 
+A server started by a program that disabled Ctrl+C for it (on Windows, for instance in a new process group) ignores Ctrl+C: stop it
+another way, such as Ctrl+Break or closing its window, or SIGTERM elsewhere.
+
 With Docker:
 
 ```bash
@@ -130,7 +133,8 @@ holds a key, a link or anything of a board's content; it does show the names gue
 
 ## What survives a restart
 
-- The links: same identity, same keys, same relay.
+- The links given before are still accepted: same identity, same keys, same relay. Their text may differ after a restart, because it
+  also lists the server's direct addresses, which change; the `.links` file holds the current one.
 - The board, as last saved: about two seconds after changes stop, at the latest every ten seconds, and when the server stops.
 - A guest that was connected when the server **stopped normally** is told the session ended; opening the link again rejoins.
 - A guest connected when the server **crashed** reconnects by itself. Changes it had not sent are discarded, and it is told so.

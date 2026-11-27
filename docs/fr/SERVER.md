@@ -17,6 +17,9 @@ cargo run --release -p inkboard-server -- serve plan.inkboard --create
 Les liens sont écrits dans `plan.inkboard.links` (`--show-links` les affiche aussi). Arrêt par Ctrl+C, SIGTERM ou en fermant le terminal (sous Windows, Ctrl+Break aussi) : les invités sont
 prévenus, le tableau est enregistré, le réseau est fermé.
 
+Un serveur lancé par un programme qui a désactivé Ctrl+C pour lui (sous Windows, par exemple dans un nouveau groupe de processus)
+ignore Ctrl+C : arrêtez-le autrement, par Ctrl+Break ou en fermant sa fenêtre, ou par SIGTERM ailleurs.
+
 Avec Docker :
 
 ```bash
@@ -135,7 +138,8 @@ invités.
 
 ## Ce qui survit à un redémarrage
 
-- Les liens : même identité, mêmes clés, même relais.
+- Les liens déjà donnés restent acceptés : même identité, mêmes clés, même relais. Leur texte peut différer après un redémarrage, car il
+  contient aussi les adresses directes du serveur, qui changent ; le fichier `.links` contient le texte actuel.
 - Le tableau tel qu'enregistré : environ deux secondes après la dernière modification, au plus tard toutes les dix secondes, et à l'arrêt.
 - Un invité connecté lors d'un **arrêt normal** est prévenu que la session est finie ; rouvrir le lien le fait revenir.
 - Un invité connecté lors d'un **plantage** se reconnecte seul. Ses modifications non envoyées sont abandonnées, et il en est averti.
