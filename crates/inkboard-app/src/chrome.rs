@@ -623,6 +623,12 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         if mi(ui, "save", "Save as…", &key(app, Action::SaveAs)) {
             app.save_as();
         }
+        if mi_if(ui, "timer", "Create restore point", "", app.restore_available()) {
+            app.create_restore_point();
+        }
+        if mi_if(ui, "timer", "Restore points…", "", app.restore_available()) {
+            app.restore.open = true;
+        }
         export_items(app, ui);
         theme::menu_sep(ui);
         theme::menu_label(ui, "Insert");

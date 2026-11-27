@@ -59,6 +59,7 @@ mod pen_test;
 mod platform;
 mod presence;
 mod render;
+mod restore_ui;
 mod rich_edit;
 mod search_ui;
 mod session_guest;
@@ -310,6 +311,8 @@ mod tests_crowd;
 mod tests_crowd_ui;
 #[cfg(test)]
 mod tests_hostile_host;
+#[cfg(test)]
+mod tests_restore;
 #[cfg(test)]
 mod tests_search;
 #[cfg(test)]

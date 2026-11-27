@@ -141,6 +141,8 @@ pub struct App {
     pub layers_open: bool,
     /// Find bar (Ctrl+F), when open.
     pub search: Option<crate::search_ui::Search>,
+    /// Restore points: folder (empty in tests), clock, window.
+    pub restore: crate::restore_ui::RestoreUi,
     /// Interface language choice (system language, or forced).
     pub lang_pref: crate::i18n::Pref,
     /// Setting "Use built-in fonts" (the embedded set is also used during any shared session) and the set currently installed.
@@ -262,6 +264,7 @@ impl App {
             ui_dark: false,
             layers_open: false,
             search: None,
+            restore: crate::restore_ui::RestoreUi::new((restore && platform::PERSISTS).then(|| platform::data_dir().join("restore"))),
             lang_pref,
             fonts_pref,
             fonts_embedded,
@@ -1333,6 +1336,7 @@ impl eframe::App for App {
         ui::empty_hint(self, ctx);
         ui::dialogs(self, ctx);
         crate::search_ui::show(self, ctx);
+        crate::restore_ui::show(self, ctx);
         crate::join_ui::show(self, ctx);
         if !self.presenting {
             crate::share_ui::show(self, ctx);
@@ -1349,6 +1353,7 @@ impl eframe::App for App {
             self.last_title = title;
         }
         self.autosave();
+        self.restore_tick();
         self.screenshot_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.screenshot.is_none() {
             // what is being typed is validated first, then the autosave keeps the work: we let the window close
