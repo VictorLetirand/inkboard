@@ -142,3 +142,22 @@ fn nothing_is_written() {
     let _ = ink(&[&b], "check");
     assert_eq!(snapshot(&own), before, "a command created, removed or changed a file");
 }
+
+#[test]
+fn diff_refuses_files_that_are_not_native_boards_and_check_reports_the_import_on_stderr() {
+    let good = save("n-good.inkboard", &clean_board());
+    let mmd = dir().join("n-flow.mmd");
+    std::fs::write(&mmd, "flowchart TD\n  a --> b\n").unwrap();
+    for out in [ink(&[&good, &mmd], "diff"), ink(&[&mmd, &mmd], "diff")] {
+        assert_eq!(code(&out), 2);
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(message.contains("not a native board"), "{message}");
+    }
+    // a file of another format is still checked, and what its import lost is said on stderr, not mixed into the result
+    let canvas = dir().join("n-lossy.canvas");
+    std::fs::write(&canvas, r#"{"nodes":[{"id":"a","type":"text","text":"x","x":0,"y":0,"width":100,"height":50},{"id":"b","type":"file","file":"x.png","x":200,"y":0,"width":100,"height":50}],"edges":[]}"#).unwrap();
+    let out = ink(&[&canvas], "check");
+    assert!(code(&out) <= 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("note:"), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!text(&out).contains("note:"), "the note must not be on stdout: {}", text(&out));
+}

@@ -148,8 +148,18 @@ fn finish(result: Result<i32>) -> ! {
     }
 }
 
+/// Reads a board for `check` or `diff`: what the import could not keep goes to the error output, so that the result on the standard output
+/// stays what a script expects.
+fn read_reported(path: &Path) -> Result<Document> {
+    let (doc, report) = read(path)?;
+    if !report.is_empty() {
+        eprintln!("note: {}: {report}", path.display());
+    }
+    Ok(doc)
+}
+
 fn run_check(input: &Path, json: bool) -> Result<i32> {
-    let (doc, _) = read(input)?;
+    let doc = read_reported(input)?;
     let pages: Vec<_> = doc.pages.iter().map(|p| (p, inkboard_core::layout_check::check(p, &inkboard_core::layout_check::Options::default()))).collect();
     let any = pages.iter().any(|(_, r)| !r.issues.is_empty());
     println!("{}", if json { inkboard_core::diff::check_json(&pages) } else { inkboard_core::diff::check_text(&pages).trim_end().to_owned() });
@@ -157,7 +167,14 @@ fn run_check(input: &Path, json: bool) -> Result<i32> {
 }
 
 fn run_diff(before: &Path, after: &Path, json: bool) -> Result<i32> {
-    let ((a, _), (b, _)) = (read(before)?, read(after)?);
+    for path in [before, after] {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let content = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        if inkboard_formats::detect(name, &content) != Some(inkboard_formats::Format::Native) {
+            bail!("{name} is not a native board (.inkboard): other formats do not keep the identifiers that ink diff compares by");
+        }
+    }
+    let (a, b) = (read_reported(before)?, read_reported(after)?);
     let d = inkboard_core::diff::diff(&a, &b);
     println!("{}", if json { inkboard_core::diff::to_json(&d) } else { inkboard_core::diff::to_text(&d).trim_end().to_owned() });
     Ok(i32::from(!d.is_empty()))

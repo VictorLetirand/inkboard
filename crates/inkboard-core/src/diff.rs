@@ -40,6 +40,10 @@ pub struct Diff {
     pub added: Vec<ObjectRef>,
     pub removed: Vec<ObjectRef>,
     pub modified: Vec<ObjectChange>,
+    /// Pages whose layers (name, visibility, lock, number) differ.
+    pub layers_changed: Vec<Id>,
+    /// Pages where the objects that exist on both sides are stacked in a different order.
+    pub order_changed: Vec<Id>,
 }
 
 impl Diff {
@@ -52,7 +56,7 @@ impl Diff {
 /// A short description of an object: its kind and, for what carries text, the start of it.
 fn describe(o: &Object) -> String {
     let text = object_text(o);
-    let shown: String = text.chars().take(30).collect::<String>().replace('\n', " ");
+    let shown: String = safe(&text.chars().take(30).collect::<String>());
     let ellipsis = if text.chars().count() > 30 { "..." } else { "" };
     let kind = match &o.kind {
         Kind::Box(_) => "box",
@@ -62,6 +66,11 @@ fn describe(o: &Object) -> String {
         Kind::Table(_) => "table",
     };
     if shown.is_empty() { kind.to_owned() } else { format!("{kind} \"{shown}{ellipsis}\"") }
+}
+
+/// Control characters (escape sequences, bells, carriage returns) would act on the terminal of whoever reads the output: they are shown as spaces.
+fn safe(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
 /// The text an object carries: its label, the cells of a table, the label of an arrow, the source of a formula.
@@ -123,6 +132,36 @@ fn changed_style(a: &Object, b: &Object) -> Vec<String> {
     names
 }
 
+/// Names of what the other aspects already say (where an object is, what it is bound to) and, when the text itself changed, the text.
+const PLACE_KEYS: [&str; 6] = ["frame", "pts", "via", "origin", "col_w", "row_h"];
+const BINDING_KEYS: [&str; 2] = ["start", "end"];
+const TEXT_KEYS: [&str; 3] = ["text", "cells", "latex"];
+
+fn without(v: &mut Value, keys: &[&str]) {
+    match v {
+        Value::Object(m) => {
+            m.retain(|k, _| !keys.contains(&k.as_str()));
+            m.values_mut().for_each(|x| without(x, keys));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|x| without(x, keys)),
+        _ => {}
+    }
+}
+
+/// Does anything else differ in what the two objects are made of (arrowheads, route, label position, text formatting, code language,
+/// stroke kind and pressure, image colors, table header...)? Everything that is stored is compared; the places and the bindings, and the
+/// text when it changed, are left out because they have their own aspect.
+fn rest_of_kind(a: &Object, b: &Object, text_changed: bool) -> bool {
+    let (mut x, mut y) = (value(&a.kind), value(&b.kind));
+    let mut keys: Vec<&str> = PLACE_KEYS.iter().chain(BINDING_KEYS.iter()).copied().collect();
+    if text_changed {
+        keys.extend(TEXT_KEYS);
+    }
+    without(&mut x, &keys);
+    without(&mut y, &keys);
+    x != y
+}
+
 fn compare(a: &Object, b: &Object, page_before: &Id, page_after: &Id) -> Option<ObjectChange> {
     let mut aspects = Vec::new();
     if kind_name(a) != kind_name(b) {
@@ -157,6 +196,9 @@ fn compare(a: &Object, b: &Object, page_before: &Id, page_after: &Id) -> Option<
     }
     if page_before != page_after {
         aspects.push("page");
+    }
+    if !aspects.contains(&"kind") && rest_of_kind(a, b, text.is_some()) {
+        aspects.push("content");
     }
     (!aspects.is_empty()).then(|| ObjectChange { id: b.id.clone(), what: describe(b), aspects, text, style })
 }
@@ -216,6 +258,16 @@ pub fn diff(before: &Document, after: &Document) -> Diff {
             }
         }
     }
+    for p in &before.pages {
+        let Some(q) = pb.get(&p.id) else { continue };
+        if p.layers != q.layers {
+            d.layers_changed.push(p.id.clone());
+        }
+        let common = |from: &Page, other: &Page| -> Vec<Id> { from.objects.iter().filter(|o| other.get(&o.id).is_some()).map(|o| o.id.clone()).collect() };
+        if common(p, q) != common(q, p) {
+            d.order_changed.push(p.id.clone());
+        }
+    }
     d
 }
 
@@ -224,7 +276,7 @@ fn push(out: &mut String, line: &str) {
 }
 
 fn quote(s: &str) -> String {
-    let flat: String = s.chars().take(60).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat = safe(&s.chars().take(60).collect::<String>());
     format!("\"{flat}{}\"", if s.chars().count() > 60 { "..." } else { "" })
 }
 
@@ -250,22 +302,28 @@ pub fn to_text(d: &Diff) -> String {
         out.push_str("~ background\n");
     }
     for (id, name) in &d.pages_added {
-        push(&mut out, &format!("+ page {} ({})\n", quote(name), id.0));
+        push(&mut out, &format!("+ page {} ({})\n", quote(name), safe(&id.0)));
     }
     for (id, name) in &d.pages_removed {
-        push(&mut out, &format!("- page {} ({})\n", quote(name), id.0));
+        push(&mut out, &format!("- page {} ({})\n", quote(name), safe(&id.0)));
     }
     for (id, a, b) in &d.pages_renamed {
-        push(&mut out, &format!("~ page {} -> {} ({})\n", quote(a), quote(b), id.0));
+        push(&mut out, &format!("~ page {} -> {} ({})\n", quote(a), quote(b), safe(&id.0)));
+    }
+    for id in &d.layers_changed {
+        push(&mut out, &format!("~ layers of page {}\n", safe(&id.0)));
+    }
+    for id in &d.order_changed {
+        push(&mut out, &format!("~ stacking order of page {}\n", safe(&id.0)));
     }
     for o in &d.added {
-        push(&mut out, &format!("+ {} ({})\n", o.what, o.id.0));
+        push(&mut out, &format!("+ {} ({})\n", o.what, safe(&o.id.0)));
     }
     for o in &d.removed {
-        push(&mut out, &format!("- {} ({})\n", o.what, o.id.0));
+        push(&mut out, &format!("- {} ({})\n", o.what, safe(&o.id.0)));
     }
     for c in &d.modified {
-        push(&mut out, &format!("~ {} ({}): {}", c.what, c.id.0, c.aspects.join(", ")));
+        push(&mut out, &format!("~ {} ({}): {}", c.what, safe(&c.id.0), c.aspects.join(", ")));
         if let Some((a, b)) = &c.text {
             push(&mut out, &format!(" [text {} -> {}]", quote(a), quote(b)));
         }
@@ -301,6 +359,8 @@ pub fn to_json(d: &Diff) -> String {
         .collect();
     let v = json!({
         "identical": d.is_empty(),
+        "layers_changed": d.layers_changed.iter().map(|i| i.0.clone()).collect::<Vec<_>>(),
+        "order_changed": d.order_changed.iter().map(|i| i.0.clone()).collect::<Vec<_>>(),
         "name": d.name.as_ref().map(|(a, b)| json!({ "before": a, "after": b })),
         "background": d.background,
         "pages": {
@@ -327,10 +387,10 @@ pub fn check_text(pages: &[(&Page, Report)]) -> String {
             continue;
         }
         total += report.issues.len();
-        push(&mut out, &format!("page {} ({}): {} issue(s)\n", quote(&page.name), page.id.0, report.issues.len()));
+        push(&mut out, &format!("page {} ({}): {} issue(s)\n", quote(&page.name), safe(&page.id.0), report.issues.len()));
         for i in &report.issues {
-            let ids: Vec<&str> = i.ids.iter().map(|id| id.0.as_str()).collect();
-            push(&mut out, &format!("  [{}] {}: {} ({})\n", i.severity.name(), i.kind, i.message, ids.join(", ")));
+            let ids: Vec<String> = i.ids.iter().map(|id| safe(&id.0)).collect();
+            push(&mut out, &format!("  [{}] {}: {} ({})\n", i.severity.name(), safe(i.kind), safe(&i.message), ids.join(", ")));
         }
         if report.truncated {
             out.push_str("  (more issues were left out of this list)\n");
@@ -456,5 +516,165 @@ mod tests {
         assert_eq!(text.lines().count(), 2, "{text}");
         let json = to_json(&d);
         assert!(json.contains("\\n") && json.contains("\\\"quoted\\\""), "{json}");
+    }
+
+    fn rich_board() -> Document {
+        use crate::connector::{Connector, End};
+        let mut d = board();
+        let (a, b) = (d.pages[0].objects[0].id.clone(), d.pages[0].objects[1].id.clone());
+        let mut c = Connector::new(End::bound(a), End::bound(b));
+        c.label = Some(Label::new("go", 15.0, Align::Center));
+        let objects = &mut d.pages[0].objects;
+        objects.push(Object::new(Kind::Connector(c), Style::default()));
+        objects.push(Object::new_pen(vec![crate::geom::Pt::new(0.0, 0.0), crate::geom::Pt::new(9.0, 9.0)], false, Style::default()));
+        objects.push(Object::new(
+            Kind::Image(crate::model::ImageObj {
+                frame: Frame::new(0.0, 300.0, 50.0, 50.0),
+                asset: Id::from("img"),
+                latex: None,
+                mono: false,
+                recolor: Vec::new(),
+            }),
+            Style::default(),
+        ));
+        objects.push(Object::new(Kind::Table(crate::model::Table::new(crate::geom::Pt::new(0.0, 500.0), 2, 2)), Style::default()));
+        objects.push(shape("code", 600.0));
+        d
+    }
+
+    #[test]
+    fn every_kind_of_change_to_an_object_is_noticed() {
+        use crate::connector::{Arrowhead, Route};
+        type Change = fn(&mut Object);
+        let cases: [(&str, Change); 14] = [
+            ("arrowhead", |o| {
+                if let Kind::Connector(c) = &mut o.kind {
+                    c.head_start = Arrowhead::Triangle;
+                }
+            }),
+            ("route", |o| {
+                if let Kind::Connector(c) = &mut o.kind {
+                    c.route = Route::Curve;
+                }
+            }),
+            ("label position", |o| {
+                if let Kind::Connector(c) = &mut o.kind {
+                    c.label_pos = Some(0.2);
+                }
+            }),
+            ("label offset", |o| {
+                if let Kind::Connector(c) = &mut o.kind {
+                    c.label_offset = 12.0;
+                }
+            }),
+            ("text formatting", |o| {
+                if let Kind::Box(b) = &mut o.kind {
+                    b.label.text.toggle(0, 1, |s| s.bold, |s, v| s.bold = v);
+                }
+            }),
+            ("font size", |o| {
+                if let Kind::Box(b) = &mut o.kind {
+                    b.label.size += 4.0;
+                }
+            }),
+            ("code language", |o| {
+                if let Kind::Box(b) = &mut o.kind {
+                    b.lang = Some(crate::highlight::Lang::Rust);
+                }
+            }),
+            ("stroke kind", |o| {
+                if let Kind::Pen(p) = &mut o.kind {
+                    p.highlighter = true;
+                }
+            }),
+            ("stroke pressure", |o| {
+                if let Kind::Pen(p) = &mut o.kind {
+                    p.pressures = Some(std::sync::Arc::new(vec![0.2, 0.9]));
+                }
+            }),
+            ("stroke head", |o| {
+                if let Kind::Pen(p) = &mut o.kind {
+                    p.head_end = Arrowhead::Triangle;
+                }
+            }),
+            ("image recolor", |o| {
+                if let Kind::Image(i) = &mut o.kind {
+                    i.recolor = vec![(crate::style::Color::rgb(1, 2, 3), crate::style::Color::rgb(4, 5, 6))];
+                }
+            }),
+            ("image asset", |o| {
+                if let Kind::Image(i) = &mut o.kind {
+                    i.asset = Id::from("other");
+                }
+            }),
+            ("table header", |o| {
+                if let Kind::Table(t) = &mut o.kind {
+                    t.header = !t.header;
+                }
+            }),
+            ("table font size", |o| {
+                if let Kind::Table(t) = &mut o.kind {
+                    t.size += 2.0;
+                }
+            }),
+        ];
+        for (name, change) in cases {
+            let before = rich_board();
+            // the right object: the one of the kind the case is about
+            let wanted = |o: &Object| match name {
+                n if n.starts_with("arrowhead") || n.starts_with("route") || n.starts_with("label ") => matches!(o.kind, Kind::Connector(_)),
+                n if n.starts_with("stroke") => matches!(o.kind, Kind::Pen(_)),
+                n if n.starts_with("image") => matches!(o.kind, Kind::Image(_)),
+                n if n.starts_with("table") => matches!(o.kind, Kind::Table(_)),
+                "code language" => matches!(&o.kind, Kind::Box(b) if b.label.text.to_plain() == "code"),
+                _ => matches!(&o.kind, Kind::Box(b) if b.label.text.to_plain() == "A"),
+            };
+            let target = before.pages[0].objects.iter().position(wanted).expect(name);
+            let mut after = before.clone();
+            change(&mut after.pages[0].objects[target]);
+            let d = diff(&before, &after);
+            assert!(!d.is_empty(), "{name}: the difference was not noticed");
+            assert_eq!(d.modified.len(), 1, "{name}: {d:?}");
+            assert_eq!(d.modified[0].id, before.pages[0].objects[target].id, "{name}");
+            assert!(to_json(&d).contains("\"identical\": false"), "{name}");
+        }
+    }
+
+    #[test]
+    fn layers_and_the_stacking_order_are_compared() {
+        let before = rich_board();
+        let mut hidden = before.clone();
+        hidden.pages[0].layers[0].visible = false;
+        assert!(!diff(&before, &hidden).is_empty(), "a hidden layer");
+        let mut locked = before.clone();
+        locked.pages[0].layers[0].locked = true;
+        assert!(!diff(&before, &locked).is_empty(), "a locked layer");
+        let mut renamed = before.clone();
+        renamed.pages[0].layers[0].name = "Other".to_owned();
+        assert!(!diff(&before, &renamed).is_empty(), "a renamed layer");
+        let mut more = before.clone();
+        more.pages[0].layers.push(crate::model::Layer { id: Id::from("two"), name: "Two".into(), visible: true, locked: false });
+        assert!(!diff(&before, &more).is_empty(), "a new layer");
+        let mut reordered = before.clone();
+        reordered.pages[0].objects.swap(0, 1);
+        let d = diff(&before, &reordered);
+        assert!(!d.is_empty(), "the stacking order");
+        assert!(to_text(&d).contains("stacking order"), "{}", to_text(&d));
+        // an object added on top does not make the others look reordered
+        let mut added = before.clone();
+        added.pages[0].objects.push(shape("new", 900.0));
+        assert!(diff(&before, &added).order_changed.is_empty());
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_text_output() {
+        let before = board();
+        let mut after = before.clone();
+        after.name = "\u{1b}[31mred\u{7}".to_owned();
+        after.pages[0].name = "pa\u{1b}ge".to_owned();
+        after.pages[0].objects.push(shape("\u{1b}]0;title\u{7}x\r\ny", 900.0));
+        let text = to_text(&diff(&before, &after));
+        assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
+        assert!(text.contains("red") && text.contains('x'), "{text}");
     }
 }

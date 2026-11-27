@@ -16,4 +16,7 @@ Runs the layout check (overlaps, text that overflows, arrows through shapes, unb
 Compares two boards by page and object identifier: pages and objects added, removed and modified (text, position, style, bindings, group, lock, layer, link, page). The view of a page (zoom, scroll) and the order of the pages are not compared.
 
 - Exit code **0**: identical. **1**: different. **2**: a file could not be read.
+- Only native boards (.inkboard) can be compared: other formats get new random identifiers each time they are read. What check could not import is written on the error output as 
+ote: .... Control characters in names and texts are shown as spaces.
+- Everything stored is compared: besides text, position, style, bindings, group, lock, layer and link, a difference in arrowheads, route, label position, text formatting, code language, stroke kind or pressure, image colors or table header is an aspect content; layers and the stacking order of each page are compared too.
 - Text output: a summary line (`pages: +1 -0 ~0; objects: +2 -1 ~3`) then one line per difference; texts are shown on one line, shortened. `--json` gives the same information with exact before/after texts.
