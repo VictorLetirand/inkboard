@@ -19,6 +19,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 /// Longest board identifier, in characters.
 pub const MAX_ID_CHARS: usize = 100;
@@ -356,6 +357,9 @@ struct Entry {
     state_due: bool,
     /// Why the board could not be loaded, said once.
     trouble: Option<String>,
+    /// The file as it was when its content could not be read as a board: it is not read again before it changes, since reading a
+    /// large file for every guest who tries would hold all the other boards.
+    unreadable: Option<Stamp>,
     /// Why its files could not be written, said once.
     write_trouble: Option<String>,
     _lock: File,
@@ -459,6 +463,19 @@ fn unreadable(error: &anyhow::Error) -> String {
         Some(_) => "the file is not a board that can be read".to_owned(),
         None => error.downcast_ref::<std::io::Error>().map_or_else(|| "the file cannot be opened".to_owned(), |e| format!("the file cannot be read: {e}")),
     }
+}
+
+/// Whether the content of the file is what is wrong: reading it again is then useless until it changes.
+fn content_is_wrong(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<LoadError>().is_some() || error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::InvalidData)
+}
+
+/// What tells that a file changed without reading it: its size and modification time.
+type Stamp = (u64, SystemTime);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let found = std::fs::symlink_metadata(path).ok()?;
+    Some((found.len(), found.modified().ok()?))
 }
 
 /// `20261127-101500`, in universal time.
@@ -853,6 +870,7 @@ impl FolderServer {
             links_due: true,
             state_due: was_absent,
             trouble: None,
+            unreadable: None,
             write_trouble: None,
             _lock: lock,
         };
@@ -900,7 +918,13 @@ impl FolderServer {
         if !std::fs::symlink_metadata(&board.path).is_ok_and(|found| found.is_file()) {
             bail!("the file is not there any more, or is not an ordinary file");
         }
-        let opened = open_board(&board.path, false).map_err(|e| anyhow!(unreadable(&e)))?;
+        // taken before the read: a change made meanwhile is noticed
+        let before = stamp(&board.path);
+        let opened = open_board(&board.path, false).map_err(|e| {
+            board.unreadable = before.filter(|_| content_is_wrong(&e));
+            anyhow!(unreadable(&e))
+        })?;
+        board.unreadable = None;
         // counted and written before any number is given: a later load must start above them
         let mut state = board.state.clone();
         let first_participant = state.next_start()?;
@@ -921,25 +945,26 @@ impl FolderServer {
     /// Hands a connection to its board, loading it at the first one.
     fn deliver(&mut self, id: &str, mut connection: Box<dyn Connection>, log: &mut Vec<String>) {
         let Some(mut board) = self.boards.remove(id) else { return connection.close() };
-        if board.server.is_none() {
+        if board.server.is_none() && !(board.unreadable.is_some() && board.unreadable == stamp(&board.path)) {
             match self.load(&mut board) {
                 Ok(server) => {
                     log.push(format!("[{id}] loaded"));
                     (board.server, board.trouble) = (Some(server), None);
                 }
                 Err(why) => {
-                    // the guest sees a server it cannot reach: nothing else can be said to it
                     let why = format!("{why:#}");
                     if board.trouble.as_ref() != Some(&why) {
                         log.push(format!("[{id}] ERROR: not served: {why}"));
                         board.trouble = Some(why);
                     }
-                    connection.close();
                 }
             }
         }
         if board.server.is_some() {
             board.inbox.push(connection);
+        } else {
+            // the guest sees a server it cannot reach: nothing else can be said to it
+            connection.close();
         }
         self.boards.insert(id.to_owned(), board);
     }

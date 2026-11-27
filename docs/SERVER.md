@@ -62,7 +62,8 @@ an accented letter (macOS may produce either) count as two different names. A fi
   once, stop the server and delete `<name>.inkboard.serve`. While the server runs, setting the machine's clock changes nothing. The time
   spent stopped is read from that clock: set back, none of it is counted; set forwards in between, links can end early.
 - A board is read when its first guest arrives and then stays in memory until the server stops. A damaged file, or one from a newer
-  version, is therefore reported at that moment; its guests only see that the server cannot be reached, and the other boards go on.
+  version, is therefore reported at that moment; its guests only see that the server cannot be reached, and the other boards go on. It
+  is read again once its size or modification time changes, not for every guest who tries.
 - If another program changes a board file, the copy saved beside it (`<name>.conflict-<number>.inkboard`) is not served while this
   server runs. After a restart it is a board of the folder like any other.
 

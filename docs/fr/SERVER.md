@@ -67,7 +67,7 @@ l'autre) comptent comme deux noms différents. Un fichier refusé est signalé u
   les liens peuvent prendre fin plus tôt.
 - Un tableau est lu à l'arrivée de son premier invité, puis reste en mémoire jusqu'à l'arrêt du serveur. Un fichier abîmé, ou d'une
   version plus récente, est donc signalé à ce moment-là ; ses invités voient seulement que le serveur est injoignable, et les autres
-  tableaux continuent.
+  tableaux continuent. Il est relu quand sa taille ou sa date de modification change, pas à chaque invité qui essaie.
 - Si un autre programme modifie un fichier, la copie enregistrée à côté (`<nom>.conflict-<numéro>.inkboard`) n'est pas servie tant que
   ce serveur tourne. Après un redémarrage, c'est un tableau du dossier comme un autre.
 

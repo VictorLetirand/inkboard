@@ -25,6 +25,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 const HOST_ID: &str = "host";
 
@@ -1570,4 +1571,53 @@ fn a_flood_of_first_frames_is_looked_at_a_few_at_a_time_and_nobody_is_forgotten(
     }
     assert_eq!(got_in, 1);
     assert!(strangers.iter().all(|s| !s.is_open()));
+}
+
+/// Writes `content` and gives the file the modification time `modified`.
+fn write_dated(path: &Path, content: &str, modified: SystemTime) {
+    std::fs::write(path, content).unwrap();
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(modified).unwrap();
+}
+
+/// A board that could not be read is not read again for every guest who comes, only once its file changes.
+#[test]
+fn a_board_that_failed_to_load_is_read_again_only_when_its_file_changes() {
+    let newer = r#"{"format":"inkboard","version":999,"document":{"name":"x","pages":[]}}"#;
+    for (name, broken) in [("damaged", None), ("newer", Some(newer))] {
+        let dir = Dir::new(&format!("reread-{name}"));
+        let good = serial::to_json(&Document::new("plan"), false);
+        // as long as the good one, padded with blanks where that is shorter
+        let length = good.len().max(newer.len());
+        let good = format!("{good:<length$}");
+        let broken = broken.map_or_else(|| "x".repeat(length), |text| format!("{text:<length$}"));
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        write_dated(&dir.board("plan"), &broken, then);
+
+        let mut run = Run::start(&dir);
+        let link = ticket(&dir, "plan", Role::Edit);
+        let first = run.join("First", &link);
+        assert!(!first.client.has_snapshot());
+        // same size, same date: whatever it holds now, it is not looked at
+        write_dated(&dir.board("plan"), &good, then);
+        let second = run.join("Second", &link);
+        assert!(!second.client.has_snapshot() && !second.conn.is_open(), "{name}: read again for a guest");
+        assert_eq!(run.said("[plan] ERROR: not served"), 1, "{name}: {:?}", run.log);
+
+        write_dated(&dir.board("plan"), &good, then + Duration::from_secs(1));
+        let third = run.join("Third", &link);
+        assert!(third.client.has_snapshot(), "{name}: {:?}", run.log);
+    }
+}
+
+/// The same for a change of size alone.
+#[test]
+fn a_change_of_size_alone_has_a_failed_board_read_again() {
+    let dir = Dir::new("reread-size");
+    let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    write_dated(&dir.board("plan"), "x", then);
+    let mut run = Run::start(&dir);
+    let link = ticket(&dir, "plan", Role::Edit);
+    assert!(!run.join("First", &link).client.has_snapshot());
+    write_dated(&dir.board("plan"), &serial::to_json(&Document::new("plan"), false), then);
+    assert!(run.join("Second", &link).client.has_snapshot(), "{:?}", run.log);
 }
