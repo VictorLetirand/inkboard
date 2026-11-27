@@ -50,6 +50,7 @@ pub mod layout_check;
 pub mod model;
 pub mod num;
 pub mod pen;
+pub mod restore;
 pub mod route;
 pub mod search;
 pub mod serial;
