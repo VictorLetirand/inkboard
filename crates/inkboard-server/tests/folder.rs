@@ -1,5 +1,8 @@
 //! Every board of a folder from one server, on the simulated network with a virtual clock: nothing leaves the machine and no test
 //! measures a duration.
+//!
+//! No test here may start a process: on Unix a child holds copies of the locks of the tests running beside it until it execs, so
+//! that a lock one of them just released is still held for a moment. Tests that run the program are in `program.rs`.
 
 use inkboard_core::editor::Editor;
 use inkboard_core::geom::Frame;
@@ -1231,82 +1234,6 @@ fn the_registry_lists_creates_and_renews_links_without_stopping() {
     run.server.handle(Request::Create("Mon sch\u{e9}ma".to_owned()), &mut log).unwrap();
     assert_ne!(ticket(&dir, "Mon sch\u{e9}ma", Role::Edit).key, removed.key);
     assert!(secrets(&read(&beside(&dir.board("plan"), ".serve"))).iter().all(|s| log.iter().all(|l| !l.contains(s))));
-}
-
-/* ------------------------------------------------------------------------------------------------------------------ program */
-
-/// Runs the program and returns what it said on its error output; it must fail. Every call here stops before the network is opened:
-/// the relay given last is not one, should the check under test let it through.
-fn refused(args: &[&std::ffi::OsStr]) -> String {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server")).arg("serve").args(args).args(["--relay", "not-a-url"]).output().unwrap();
-    assert!(!out.status.success(), "{args:?}");
-    assert!(out.stdout.is_empty(), "{args:?}: no link is printed");
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
-macro_rules! refused {
-    ($($arg:expr),*) => {
-        refused(&[$(AsRef::<std::ffi::OsStr>::as_ref(&$arg)),*])
-    };
-}
-
-#[test]
-fn the_program_serves_a_folder_given_a_folder_and_renews_the_links_asked() {
-    let dir = with_boards("program", &["plan", "other"]);
-    Run::start(&dir).stop();
-    let state = |id: &str| read(&beside(&dir.board(id), ".serve"));
-    let (plan, other) = (state("plan"), state("other"));
-
-    assert!(refused!(dir.0, "--create").contains("--create is for one board"));
-    assert!(refused!(dir.0, "--new-links").contains("say whose links"));
-    assert!(refused!(dir.0, "--new-links", "plan", "--all").contains("not both"));
-    assert!(refused!(dir.0, "--new-links", "nope").contains("no new links for \"nope\""));
-    assert!(refused!(dir.0, "--all").contains("--new-links"));
-    assert_eq!((state("plan"), state("other")), (plan.clone(), other.clone()));
-
-    // a revocation holds even when the start fails afterwards
-    let said = refused!(dir.0, "--new-links", "plan");
-    assert!(said.contains("not-a-url"), "{said}");
-    assert!(state("plan") != plan && state("other") == other, "{said}");
-    assert!(secrets(&state("plan")).iter().all(|s| !said.contains(s)));
-    let plan = state("plan");
-    refused!("--new-links", "--all", dir.0);
-    assert!(state("plan") != plan && state("other") != other);
-
-    let held = Folder::open(&dir.0).unwrap();
-    assert!(refused!(dir.0).contains("already serving"));
-    drop(held);
-}
-
-#[test]
-fn the_program_keeps_serving_one_board_as_before() {
-    let dir = with_boards("program-file", &["plan"]);
-    let board = dir.board("plan");
-    let serve = beside(&board, ".serve");
-
-    for wrong in [["--max-boards", "3"], ["--new-links", "--all"]] {
-        assert!(refused!(board, wrong[0], wrong[1]).contains("are for a folder"), "{wrong:?}");
-    }
-    assert!(refused!(board, "--new-links", "plan").contains("takes no value"));
-    assert!(!serve.exists());
-
-    State::fresh().unwrap().save(&serve).unwrap();
-    let before = read(&serve);
-    // the option followed by the board, as it could be written before folders
-    assert!(refused!("--new-links", board).contains("not-a-url"));
-    let after = read(&serve);
-    assert_ne!(after, before);
-    assert!(refused!(board, "--new-links").contains("not-a-url"));
-    assert_ne!(read(&serve), after);
-
-    BoardState::fresh("plan").unwrap().save(&serve).unwrap();
-    let folded = read(&serve);
-    assert!(refused!(board, "--new-links").contains("served folder"));
-    assert_eq!(read(&serve), folded);
-
-    let held = lock(&board).unwrap();
-    assert!(refused!(board).contains("already serving"));
-    drop(held);
 }
 
 /* ----------------------------------------------------------------------------------------------------------------- absence */
