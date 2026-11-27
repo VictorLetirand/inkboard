@@ -655,6 +655,14 @@ pub fn call(srv: &Server, name: &str, a: &Value) -> Res<String> {
             served::refuse_reserved(Path::new(p))?;
         }
     }
+    // on a served board nothing leaves it for a file and no file of the machine enters it: said before anything is read or made
+    let takes_a_file = (matches!(name, "export" | "render") && os(&a, "output").is_some()) || (name == "add_image" && os(&a, "source").is_some());
+    if takes_a_file
+        && let Some(p) = os(&a, "path")
+        && served::is_served(&resolve(srv, p)?)
+    {
+        return Err(served::FILES_REFUSED.into());
+    }
     // paths are resolved (and confined to the root) here, never in the application
     for key in ["path", "output"] {
         if let Some(p) = os(&a, key) {

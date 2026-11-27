@@ -193,3 +193,32 @@ fn a_link_to_a_file_of_a_server_is_refused() {
     let error = dir.call("describe_board", json!({"path": "innocent.inkboard"})).unwrap_err();
     assert!(error.contains("reserved") && !error.contains(SECRET), "{error}");
 }
+
+#[test]
+fn nothing_leaves_a_served_board_for_a_file_and_no_file_enters_it() {
+    let dir = Dir::new("files");
+    let _lock = held(&dir.at("plan.inkboard.lock"));
+    for (tool, args) in [
+        ("export", json!({"path": "plan.inkboard", "output": "out/board.svg"})),
+        ("render", json!({"path": "plan.inkboard", "output": "out/board.png"})),
+        // the picture does not exist: the refusal comes before anything is read
+        ("add_image", json!({"path": "plan.inkboard", "source": "nowhere.png"})),
+    ] {
+        let error = dir.call(tool, args.clone()).expect_err(&format!("{tool} {args}"));
+        assert!(error.starts_with("Refused: on a server"), "{tool} {args}: {error}");
+    }
+    assert!(!dir.at("out").exists(), "no folder is made on the way to a refusal");
+    // looking at it stays possible
+    dir.call("describe_board", json!({"path": "plan.inkboard"})).unwrap();
+}
+
+#[test]
+fn the_copy_a_server_saves_beside_a_changed_board_is_not_written_either() {
+    let dir = Dir::new("conflict");
+    serial::save(&Document::new("plan"), &dir.at("plan.conflict-1795803967.inkboard")).unwrap();
+    let before = std::fs::read(dir.at("plan.conflict-1795803967.inkboard")).unwrap();
+    let _lock = held(&dir.at("plan.inkboard.lock"));
+    let error = dir.call("add_shape", json!({"path": "plan.conflict-1795803967.inkboard", "geom": "rect"})).unwrap_err();
+    assert!(error.contains("--live-file"), "{error}");
+    assert_eq!(std::fs::read(dir.at("plan.conflict-1795803967.inkboard")).unwrap(), before);
+}

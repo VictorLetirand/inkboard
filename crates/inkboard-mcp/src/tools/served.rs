@@ -69,13 +69,25 @@ fn beside(file: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// `plan.conflict-<seconds>.inkboard`, where a server saves once `plan.inkboard` was changed behind its back, is held by the lock of
+/// that board: the name it came from.
+fn conflict_of(path: &Path) -> Option<PathBuf> {
+    let (board, seconds) = path.file_stem()?.to_str()?.rsplit_once(".conflict-")?;
+    let extension = path.extension()?.to_str()?;
+    (!seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit())).then(|| path.with_file_name(format!("{board}.{extension}")))
+}
+
 fn board_locked(path: &Path) -> bool {
-    [Some(path.to_owned()), real(path)].into_iter().flatten().any(|p| locked(&beside(&p, ".lock")))
+    let held = |p: &Path| locked(&beside(p, ".lock"));
+    [Some(path.to_owned()), real(path)].into_iter().flatten().any(|p| held(&p) || conflict_of(&p).is_some_and(|board| held(&board)))
 }
 
 fn folder_served(path: &Path) -> bool {
     [Some(path.to_owned()), real(path)].into_iter().flatten().any(|p| p.parent().is_some_and(|dir| locked(&dir.join(FOLDER_LOCK))))
 }
+
+/// Said when a file would be made from a served board, or put on it.
+pub(super) const FILES_REFUSED: &str = "Refused: on a server, anyone who holds a link can write on the board: no file is made from it and none is put \n    on it, whether through the file or with --live-file. render without \"output\" shows it.";
 
 /// Whether a server holds the board of `path`, or the folder it is in.
 pub(super) fn is_served(path: &Path) -> bool {
