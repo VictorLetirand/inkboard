@@ -209,7 +209,8 @@ its content, read the log, change the password or an option. To delete a board, 
 only have a link. Build it with `scripts/build_web.sh` (or `.ps1`); the folder is `crates/inkboard-app/web/dist`. The build writes
 `inkboard-version.txt` there, and the server refuses to start with a client of another version. The links page then offers "Open here".
 With `--public-url` as well, the browser links (of the page and of the `.links` files) open `<public-url>/app/`; otherwise they keep
-using `--web-page`. No directory is listed and no symbolic link is followed. Compression is left to a proxy.
+using `--web-page`. No directory is listed and no symbolic link is followed. Compression is left to a proxy. Everything in that folder is public: the server refuses to start when the served folder or the
+password file is inside it.
 
 ### Behind a proxy, or on the local network
 

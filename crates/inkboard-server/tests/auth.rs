@@ -204,6 +204,11 @@ fn the_server_answers_to_its_own_names_only() {
     let every = Rules::new(at("0.0.0.0:8090"), None, &[]).unwrap();
     assert!(every.host_allowed("localhost:8090") && !every.host_allowed("0.0.0.0:8090") && !every.host_allowed("192.168.1.5:8090"));
     assert!(Rules::new(at("127.0.0.1:8090"), None, &["http://x".to_owned()]).is_err());
+    // a browser leaves the default port out
+    let default_port = Rules::new(at("127.0.0.1:80"), None, &[]).unwrap();
+    for host in ["127.0.0.1", "localhost", "[::1]", "localhost:80"] {
+        assert!(default_port.host_allowed(host), "{host}");
+    }
 }
 
 #[test]

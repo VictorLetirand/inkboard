@@ -501,9 +501,10 @@ impl Context {
         }
         let within = self.settings.timing.request;
         if path == "/login" {
-            return match read_body(body, MAX_FORM_BYTES, within).await.ok().and_then(|b| Form::parse(&b)) {
-                Some(form) => self.log_in(peer, form.get("password")).await,
-                None => self.message(StatusCode::PAYLOAD_TOO_LARGE, "Refused: this is not the login form."),
+            return match read_body(body, MAX_FORM_BYTES, within).await.map(|bytes| Form::parse(&bytes)) {
+                Ok(Some(form)) => self.log_in(peer, form.get("password")).await,
+                Ok(None) => self.message(StatusCode::BAD_REQUEST, "Refused: this is not the login form."),
+                Err(status) => self.message(status, "Refused: this is not the login form."),
             };
         }
         let Some((token, csrf)) = self.session(parts) else { return self.login_page(StatusCode::UNAUTHORIZED, Some("Log in first.")) };

@@ -152,11 +152,17 @@ impl Serve {
 }
 
 /// Everything about the home page that can be refused, checked before anything is written: the port is taken here.
-fn prepare_page(args: &Serve) -> Result<Option<(TcpListener, Settings)>> {
+fn prepare_page(args: &Serve, folder: &Path) -> Result<Option<(TcpListener, Settings)>> {
     let Some(address) = args.http else { return Ok(None) };
     listen_allowed(address, args.public_url.is_some(), args.plain_http)?;
     let password = Password::read(args.password_file.as_deref(), std::env::var_os(PASSWORD_ENV))?;
     let web = args.web_dir.as_deref().map(|dir| WebDir::open(dir, env!("CARGO_PKG_VERSION"))).transpose()?;
+    // the client is served without the password: no secret may be in its folder
+    for secret in [Some(folder), args.password_file.as_deref()].into_iter().flatten() {
+        if web.as_ref().is_some_and(|web| web.holds(secret)) {
+            bail!("{} is inside --web-dir, from which everybody could download it", secret.display());
+        }
+    }
     let listener = TcpListener::bind(address).with_context(|| format!("cannot listen on {address}"))?;
     let settings = Settings {
         password,
@@ -399,7 +405,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     }
     let revoke = revocation(args.all, new_links)?;
     // first: a home page that cannot be protected starts nothing and writes nothing
-    let page = prepare_page(args)?;
+    let page = prepare_page(args, dir)?;
     let mut folder = Folder::open(dir)?;
     if let Some(which) = &revoke {
         // a revocation holds even if this start fails afterwards

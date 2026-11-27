@@ -221,7 +221,8 @@ n'ont qu'un lien. Le construire avec `scripts/build_web.sh` (ou `.ps1`) ; le dos
 construction y écrit `inkboard-version.txt`, et le serveur refuse de démarrer avec un client d'une autre version. La page des liens
 propose alors « Open here ». Avec `--public-url` en plus, les liens navigateur (de la page et des fichiers `.links`) ouvrent
 `<public-url>/app/` ; sinon ils gardent `--web-page`. Aucun dossier n'est listé et aucun lien symbolique n'est suivi. La compression
-est laissée à un proxy.
+est laissée à un proxy. Tout ce que contient ce dossier est public : le serveur refuse de démarrer si le dossier servi ou le fichier
+du mot de passe s'y trouve.
 
 ### Derrière un proxy, ou sur le réseau local
 

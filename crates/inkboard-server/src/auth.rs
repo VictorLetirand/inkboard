@@ -288,9 +288,11 @@ impl Rules {
         let mut hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")];
         if !listen.ip().is_unspecified() {
             hosts.push(listen.to_string());
-            if port == 80 {
-                hosts.extend(listen.to_string().strip_suffix(":80").map(str::to_owned));
-            }
+        }
+        // a browser leaves the default port out of `Host`
+        if port == 80 {
+            let bare: Vec<String> = hosts.iter().filter_map(|h| h.strip_suffix(":80")).map(str::to_owned).collect();
+            hosts.extend(bare);
         }
         for name in allow_hosts {
             let name = name.to_ascii_lowercase();

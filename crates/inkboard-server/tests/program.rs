@@ -230,6 +230,16 @@ fn the_program_refuses_a_home_page_it_cannot_protect_and_writes_nothing() {
     assert!(refused!(dir.board("plan"), "--http", any, "--password-file", good).contains("--http is for a folder"));
     let missing = dir.0.join("no-client");
     assert!(refused!(dir.0, "--http", any, "--password-file", good, "--web-dir", missing).contains("web client"));
+    // a client folder from which the secrets could be downloaded
+    let outside = Dir(std::env::temp_dir().join(format!("inkboard-program-{}-open", std::process::id())));
+    let _ = std::fs::remove_dir_all(&outside.0);
+    std::fs::create_dir_all(outside.0.join("boards")).unwrap();
+    std::fs::write(outside.0.join("index.html"), "client").unwrap();
+    std::fs::write(outside.0.join("inkboard-version.txt"), env!("CARGO_PKG_VERSION")).unwrap();
+    std::fs::write(outside.0.join("password"), "correct horse battery").unwrap();
+    let inside = outside.0.join("password");
+    assert!(refused!(dir.0, "--http", any, "--password-file", inside, "--web-dir", outside.0).contains("everybody could download"));
+    assert!(refused!(outside.0.join("boards"), "--http", any, "--password-file", good, "--web-dir", outside.0).contains("everybody could download"));
     for alone in [["--web-dir", "x"], ["--password-file", "x"], ["--public-url", "https://x"], ["--allow-host", "x"], ["--max-import-mb", "3"]] {
         assert!(refused!(dir.0, alone[0], alone[1]).contains("--http"), "{alone:?}");
     }

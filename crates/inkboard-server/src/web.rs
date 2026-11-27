@@ -43,6 +43,12 @@ impl WebDir {
         Ok(web)
     }
 
+    /// Whether `path` is in the folder, so that anybody could ask for it.
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
+        path.canonicalize().is_ok_and(|real| real.starts_with(&self.0))
+    }
+
     /// The file at `path`, relative to the folder, as written in the address: nothing is decoded, and only the plain names a build
     /// makes are accepted.
     #[must_use]
