@@ -6,7 +6,6 @@ use crate::i18n::t;
 use crate::presence::{Action, AgentEvent};
 use eframe::egui;
 use inkboard_core::geom::Pt;
-use inkboard_core::model::Id;
 pub use inkboard_host::*;
 
 /// The host's texts in the language of the interface.
@@ -26,9 +25,7 @@ pub trait ForwardAgent {
 
 impl ForwardAgent for SessionHost {
     fn forward_agent(&mut self, ev: &AgentEvent) {
-        let targets: Vec<Id> = ev.targets().map(|t| t.id.clone()).collect();
-        let at = ev.targets().map(|t| t.frame).reduce(|a, b| a.union(&b)).map(|r| r.center());
-        let action = if ev.action == Action::Look { "look".to_owned() } else { ev.tool.clone() };
+        let (action, targets, at) = inkboard_host::agent::relayed(&ev.tool, ev.action == Action::Look, ev.targets());
         self.send_agent(ev.name.clone(), action, targets, at);
     }
 }

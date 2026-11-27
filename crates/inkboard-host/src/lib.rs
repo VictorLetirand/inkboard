@@ -15,6 +15,7 @@
 // nothing starts a host in the browser: only the checks it shares with the guest side are used there
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+pub mod agent;
 pub mod names;
 
 use inkboard_core::editor::Editor;
