@@ -139,6 +139,8 @@ pub struct App {
     pub ui_dark: bool,
     /// The style panel shows the layer list.
     pub layers_open: bool,
+    /// Find bar (Ctrl+F), when open.
+    pub search: Option<crate::search_ui::Search>,
     /// Interface language choice (system language, or forced).
     pub lang_pref: crate::i18n::Pref,
     /// Setting "Use built-in fonts" (the embedded set is also used during any shared session) and the set currently installed.
@@ -259,6 +261,7 @@ impl App {
             keymap_path: None,
             ui_dark: false,
             layers_open: false,
+            search: None,
             lang_pref,
             fonts_pref,
             fonts_embedded,
@@ -1021,6 +1024,7 @@ impl App {
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::SelectAll => self.select_all(),
+            Action::Find => self.open_search(),
             Action::Duplicate => self.sel = self.ed.duplicate(&sel, Pt::new(24.0, 24.0)),
             Action::Delete => self.delete_selection(),
             Action::Group => self.ed.group(&sel),
@@ -1328,6 +1332,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| crate::tools::canvas(self, ui));
         ui::empty_hint(self, ctx);
         ui::dialogs(self, ctx);
+        crate::search_ui::show(self, ctx);
         crate::join_ui::show(self, ctx);
         if !self.presenting {
             crate::share_ui::show(self, ctx);

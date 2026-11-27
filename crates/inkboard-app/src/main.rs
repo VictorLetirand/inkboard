@@ -60,6 +60,7 @@ mod platform;
 mod presence;
 mod render;
 mod rich_edit;
+mod search_ui;
 mod session_guest;
 // the guest side uses a few checks of the host side: it stays compiled on the web, but nothing starts it there
 mod session_host;
@@ -309,6 +310,8 @@ mod tests_crowd;
 mod tests_crowd_ui;
 #[cfg(test)]
 mod tests_hostile_host;
+#[cfg(test)]
+mod tests_search;
 #[cfg(test)]
 mod tests_session_e2e;
 #[cfg(test)]

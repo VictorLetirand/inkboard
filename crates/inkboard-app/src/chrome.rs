@@ -658,6 +658,9 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         if mi(ui, "all", "Select all", &key(app, Action::SelectAll)) {
             app.select_all();
         }
+        if mi_if(ui, "all", "Find in board", &key(app, Action::Find), !app.presenting) {
+            app.open_search();
+        }
         if mi(ui, "layers", "Layers…", "") {
             app.layers_open = !app.layers_open;
         }
