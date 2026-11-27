@@ -18,6 +18,7 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Longest board identifier, in characters.
 pub const MAX_ID_CHARS: usize = 100;
@@ -25,6 +26,8 @@ pub const MAX_ID_CHARS: usize = 100;
 pub const DEFAULT_MAX_BOARDS: usize = 50;
 /// The folder is looked at again this often.
 pub const SCAN_MS: u64 = 5_000;
+/// A board absent for this long loses its links; a shorter absence changes nothing.
+pub const ABSENCE_MS: u64 = 5 * 60 * 1_000;
 /// The identity, the relay and the number of starts of a served folder. **Secret**.
 pub const SERVER_FILE: &str = ".inkboard-server.json";
 /// Lets one server only serve a folder.
@@ -253,14 +256,7 @@ impl Folder {
         let ids: BTreeSet<String> = match which {
             Revoke::Boards(ids) => ids.iter().cloned().collect(),
             // also the states left by boards that were removed: their links would work again if the file came back
-            Revoke::All => {
-                let left = std::fs::read_dir(&self.dir)?.filter_map(|e| {
-                    let name = e.ok()?.file_name();
-                    let id = name.to_str()?.strip_suffix(".inkboard.serve")?;
-                    check_id(id).is_ok().then(|| id.to_owned())
-                });
-                boards.iter().cloned().chain(left).collect()
-            }
+            Revoke::All => boards.iter().cloned().chain(state_ids(&self.dir)?).collect(),
         };
         let mut log = Vec::new();
         let mut renewed = Vec::new();
@@ -301,6 +297,34 @@ impl Folder {
 
 /* ------------------------------------------------------------------------------------------------------------- the server */
 
+/// The time of day, in seconds since 1970. Unlike the clock of the loop it goes on while the server is stopped, and it may be set
+/// backwards or forwards at any moment.
+#[derive(Clone)]
+pub struct WallClock(Rc<dyn Fn() -> u64>);
+
+impl WallClock {
+    #[must_use]
+    pub fn new(seconds: impl Fn() -> u64 + 'static) -> Self {
+        Self(Rc::new(seconds))
+    }
+
+    /// The clock of the machine.
+    #[must_use]
+    pub fn system() -> Self {
+        Self::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    }
+
+    fn seconds(&self) -> u64 {
+        (self.0)()
+    }
+}
+
+impl fmt::Debug for WallClock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "WallClock({})", self.seconds())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FolderOptions {
     /// Name of the server in the list of participants.
@@ -313,6 +337,8 @@ pub struct FolderOptions {
     pub address: HostAddress,
     /// Web page the browser links open.
     pub web_page: String,
+    /// Only used to count, across restarts, how long a board has been absent.
+    pub wall: WallClock,
     /// Tests only: reproducible randomness.
     pub entropy_seed: Option<u64>,
 }
@@ -339,6 +365,28 @@ struct Entry {
 struct Kept {
     id: String,
     doc: Document,
+}
+
+/// A board whose file is missing while its state file is there.
+struct Absence {
+    /// Time of day when it was first seen missing, as recorded in its state file.
+    since: u64,
+    /// When its links end, on the clock of the loop.
+    ends: u64,
+}
+
+/// The identifiers that have a state file in `dir`.
+fn state_ids(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        if let Some(id) = entry?.file_name().to_str().and_then(|n| n.strip_suffix(".inkboard.serve"))
+            && check_id(id).is_ok()
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    ids.sort();
+    Ok(ids)
 }
 
 /// One board as the registry shows it.
@@ -378,6 +426,7 @@ pub struct FolderServer {
     /// Files our savers moved to because another program changed a board file: not boards of their own while we run.
     asides: HashSet<PathBuf>,
     kept: Vec<Kept>,
+    absent: BTreeMap<String, Absence>,
     /// `.links` files written since the caller last asked.
     written: Vec<(String, PathBuf)>,
     next_scan: u64,
@@ -474,6 +523,7 @@ impl FolderServer {
             said: BTreeMap::new(),
             asides: HashSet::new(),
             kept: Vec::new(),
+            absent: BTreeMap::new(),
             written: Vec::new(),
             next_scan: 0,
         };
@@ -597,8 +647,10 @@ impl FolderServer {
         // left by a board of that name that was removed: a new board does not give its former guests a way in
         if let Some(mut state) = BoardState::load(&serve, id)? {
             state.new_links()?;
+            state.missing_since = None;
             state.save(&serve)?;
         }
+        self.absent.remove(id);
         let bytes = serial::to_json(&Document::new(id), false);
         let mut file = OpenOptions::new().write(true).create_new(true).open(&path).with_context(|| format!("cannot create {}", path.display()))?;
         let written = file.write_all(bytes.as_bytes()).and_then(|()| file.sync_all());
@@ -651,6 +703,8 @@ impl FolderServer {
                 self.retire(&id, now, log);
             }
         }
+        // before the newcomers: a board that is back is found as it should be
+        self.watch_absences(now, log);
         let mut names = HashSet::new();
         for (name, found) in listing.entries {
             names.insert(name.clone());
@@ -669,7 +723,7 @@ impl FolderServer {
                 },
             }
         }
-        self.said.retain(|name, _| name.is_empty() || names.contains(name));
+        self.said.retain(|name, _| name.is_empty() || names.contains(name) || name.to_string_lossy().ends_with(".serve"));
         self.write_due(log);
         let mut waiting = Vec::new();
         for kept in std::mem::take(&mut self.kept) {
@@ -679,6 +733,87 @@ impl FolderServer {
             }
         }
         self.kept = waiting;
+    }
+
+    /// Counts how long each board that has a state file has been missing, and ends the links of those gone for [`ABSENCE_MS`]. While
+    /// the server runs the time is that of its loop, whatever is done to the time of day; the time of day only credits what passed
+    /// before this run, and nothing when it was set back.
+    fn watch_absences(&mut self, now: u64, log: &mut Vec<String>) {
+        let Ok(ids) = state_ids(&self.folder.dir) else { return };
+        self.absent.retain(|id, _| ids.contains(id));
+        for id in ids {
+            let path = board_path(&self.folder.dir, &id);
+            // the file system's own answer: where it ignores case, a board renamed by case alone is still there
+            let there = match std::fs::symlink_metadata(&path) {
+                Ok(found) => found.is_file(),
+                Err(e) if e.kind() == ErrorKind::NotFound => false,
+                Err(_) => continue,
+            };
+            let done = if there { self.back(&id, &path) } else { self.missing(&id, &path, now, log) };
+            // a key no file name can take: what is said of the file itself in the listing is kept apart
+            let name = OsString::from(format!("{id}/.serve"));
+            match done {
+                Ok(()) => {
+                    self.said.remove(&name);
+                }
+                Err(why) => self.say_once(name, format!("[{id}] ERROR: {why:#} (will try again)"), log),
+            }
+        }
+    }
+
+    /// The board file is there: what was counted of an absence is forgotten.
+    fn back(&mut self, id: &str, path: &Path) -> Result<()> {
+        self.absent.remove(id);
+        // a served board had its own forgotten when it was taken
+        if self.boards.contains_key(id) {
+            return Ok(());
+        }
+        let serve = beside(path, ".serve");
+        plain_or_absent(&serve)?;
+        if !matches!(BoardState::load(&serve, id), Ok(Some(BoardState { missing_since: Some(_), .. }))) {
+            return Ok(());
+        }
+        let _lock = lock(path)?;
+        if let Some(mut state) = BoardState::load(&serve, id)? {
+            state.missing_since = None;
+            state.save(&serve)?;
+        }
+        Ok(())
+    }
+
+    /// The board file is not there: the absence is recorded, and once long enough the state and links files are removed.
+    fn missing(&mut self, id: &str, path: &Path, now: u64, log: &mut Vec<String>) -> Result<()> {
+        let serve = beside(path, ".serve");
+        plain_or_absent(&serve)?;
+        // the file of a board served alone, a damaged one, or one made for another name is not for a folder to remove
+        if !matches!(BoardState::load(&serve, id), Ok(Some(_))) {
+            self.absent.remove(id);
+            return Ok(());
+        }
+        let _lock = lock(path)?;
+        let Some(mut state) = BoardState::load(&serve, id)? else { return Ok(()) };
+        let time_of_day = self.options.wall.seconds();
+        let absence = self.absent.entry(id.to_owned()).or_insert_with(|| {
+            let since = state.missing_since.unwrap_or(time_of_day);
+            let passed = time_of_day.saturating_sub(since).saturating_mul(1_000);
+            Absence { since, ends: now.saturating_add(ABSENCE_MS.saturating_sub(passed)) }
+        });
+        if now < absence.ends {
+            if state.missing_since.is_none() {
+                state.missing_since = Some(absence.since);
+                state.save(&serve)?;
+            }
+            return Ok(());
+        }
+        // the state first: without it no former link opens anything
+        std::fs::remove_file(&serve).with_context(|| format!("cannot remove {}", serve.display()))?;
+        self.absent.remove(id);
+        log.push(format!("[{id}] gone for {} minutes: its former links are ended", ABSENCE_MS / 60_000));
+        let links = beside(path, ".links");
+        match std::fs::remove_file(&links) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("cannot remove {}", links.display())),
+            _ => Ok(()),
+        }
     }
 
     /// Takes a board of the folder: its lock, its keys (made when it has none) and its links. The document is not read yet.
@@ -696,10 +831,12 @@ impl FolderServer {
         }
         let lock = lock(&path)?;
         let serve = beside(&path, ".serve");
-        let (state, fresh) = match BoardState::load(&serve, id)? {
+        let (mut state, fresh) = match BoardState::load(&serve, id)? {
             Some(state) => (state, false),
             None => (BoardState::fresh(id)?, true),
         };
+        // seen again: what was counted of an absence is forgotten
+        let was_absent = state.missing_since.take().is_some();
         let keys = [&state.keys.edit, &state.keys.view];
         // a first frame must name one board only
         if let Some((other, _)) = self.boards.iter().find(|(_, b)| keys.iter().any(|k| **k == b.state.keys.edit || **k == b.state.keys.view)) {
@@ -708,8 +845,17 @@ impl FolderServer {
         if fresh {
             state.save(&serve)?;
         }
-        let entry =
-            Entry { path, state, server: None, inbox: Inbox::default(), links_due: true, state_due: false, trouble: None, write_trouble: None, _lock: lock };
+        let entry = Entry {
+            path,
+            state,
+            server: None,
+            inbox: Inbox::default(),
+            links_due: true,
+            state_due: was_absent,
+            trouble: None,
+            write_trouble: None,
+            _lock: lock,
+        };
         self.boards.insert(id.to_owned(), entry);
         log.push(format!("[{id}] served"));
         self.write_due(log);

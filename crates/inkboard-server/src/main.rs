@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
-use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke};
+use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::transport::{Connection, Transport};
@@ -297,6 +297,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         max_boards: args.max_boards.map_or(DEFAULT_MAX_BOARDS, NonZeroUsize::get),
         address,
         web_page: args.web_page.clone(),
+        wall: WallClock::system(),
         entropy_seed: None,
     };
 

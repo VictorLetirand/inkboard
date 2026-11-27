@@ -8,8 +8,8 @@ use inkboard_core::style::Style;
 use inkboard_core::{BoxGeom, Label, serial};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostConfig, HostKeys, HostTransport, SessionHost};
 use inkboard_server::folder::{
-    BadId, BoardInfo, DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, KEPT_DIR, MAX_ID_CHARS, Reply, Request, Revoke, SCAN_MS, SERVER_FILE, check_id,
-    fold_id,
+    ABSENCE_MS, BadId, BoardInfo, DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, KEPT_DIR, MAX_ID_CHARS, Reply, Request, Revoke, SCAN_MS,
+    SERVER_FILE, WallClock, check_id, fold_id,
 };
 use inkboard_server::router::{FIRST_FRAME_MS, Inbox, MAX_FIRST_FRAME, MAX_WAITING, MAX_WAITING_PER_PEER, Router, WAITING_GRACE_MS};
 use inkboard_server::save::{MAX_WAIT_MS, QUIET_MS};
@@ -20,7 +20,9 @@ use inkboard_session::proto::{ByeReason, Message, Role};
 use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_session::{Client, ClientConfig, ClientEvent, JsonCodec, WireOp};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 const HOST_ID: &str = "host";
@@ -432,6 +434,7 @@ fn options() -> FolderOptions {
         max_boards: DEFAULT_MAX_BOARDS,
         address: HostAddress { host: HOST_ID.to_owned(), relays: Vec::new() },
         web_page: DEFAULT_WEB_PAGE.to_owned(),
+        wall: WallClock::system(),
         entropy_seed: Some(11),
     }
 }
@@ -1284,4 +1287,203 @@ fn the_program_keeps_serving_one_board_as_before() {
     let held = lock(&board).unwrap();
     assert!(refused!(board).contains("already serving"));
     drop(held);
+}
+
+/* ----------------------------------------------------------------------------------------------------------------- absence */
+
+const MINUTE: u64 = 60_000;
+
+/// A time of day that follows the simulated network, and can be set backwards or forwards at will.
+struct Wall {
+    net: SimNet,
+    offset: Rc<Cell<i64>>,
+}
+
+impl Wall {
+    fn new() -> Self {
+        Self { net: SimNet::new(3, NetConfig::ideal()), offset: Rc::default() }
+    }
+
+    /// Moves the time of day alone, in seconds: time passing while the server is stopped, or a clock being set.
+    fn jump(&self, seconds: i64) {
+        self.offset.set(self.offset.get() + seconds);
+    }
+
+    fn serve(&self, dir: &Dir) -> Run {
+        self.serve_with(dir, options())
+    }
+
+    fn serve_with(&self, dir: &Dir, options: FolderOptions) -> Run {
+        let (net, offset) = (self.net.clone(), self.offset.clone());
+        let wall = WallClock::new(move || (1_800_000_000 + net.now() / 1_000).checked_add_signed(offset.get()).unwrap());
+        Run::on(self.net.clone(), dir, FolderOptions { wall, ..options })
+    }
+}
+
+impl Run {
+    /// `ms` of virtual time with nobody connected, in big steps.
+    fn wait(&mut self, ms: u64) {
+        for _ in 0..ms.div_ceil(500) {
+            self.net.advance(500);
+            self.log.extend(self.server.step(self.net.now()));
+        }
+    }
+}
+
+/// Whether the state and links files of `plan` are there.
+fn links_stand(dir: &Dir) -> bool {
+    let state = beside(&dir.board("plan"), ".serve").exists();
+    assert_eq!(state, beside(&dir.board("plan"), ".links").exists(), "both go together");
+    state
+}
+
+#[test]
+fn a_board_back_before_five_minutes_keeps_its_links() {
+    let dir = with_boards("gone-back", &["plan"]);
+    let mut run = Wall::new().serve(&dir);
+    let link = ticket(&dir, "plan", Role::Edit);
+    let board = std::fs::read(dir.board("plan")).unwrap();
+    // absences do not add up
+    for _ in 0..3 {
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.wait(4 * MINUTE);
+        assert!(links_stand(&dir));
+        std::fs::write(dir.board("plan"), &board).unwrap();
+        run.wait(SCAN_MS);
+        assert_eq!(run.ids(), ["plan"]);
+        assert_eq!(ticket(&dir, "plan", Role::Edit), link);
+        run.wait(2 * MINUTE);
+    }
+    assert!(!read(&beside(&dir.board("plan"), ".serve")).contains("missing_since"));
+    let anna = run.join("Anna", &link);
+    assert!(anna.client.has_snapshot());
+}
+
+#[test]
+fn a_board_gone_for_five_minutes_loses_its_links() {
+    let dir = with_boards("gone-long", &["plan"]);
+    let mut run = Wall::new().serve(&dir);
+    let link = ticket(&dir, "plan", Role::Edit);
+    let stored = read(&beside(&dir.board("plan"), ".serve"));
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(ABSENCE_MS - 10_000);
+    assert!(links_stand(&dir), "{:?}", run.log);
+    run.wait(20_000);
+    assert!(!links_stand(&dir), "{:?}", run.log);
+    run.wait(2 * ABSENCE_MS);
+    assert_eq!(run.said("[plan] gone for 5 minutes: its former links are ended"), 1, "{:?}", run.log);
+    assert!(secrets(&stored).iter().all(|s| run.said(s) == 0));
+    assert_eq!(run.said("inkboard://"), 0);
+
+    make_board(&dir, "plan");
+    run.wait(SCAN_MS);
+    assert_ne!(ticket(&dir, "plan", Role::Edit).key, link.key);
+    let stale = run.join("Stale", &link);
+    assert!(!stale.client.has_snapshot());
+}
+
+#[test]
+fn restarting_neither_restarts_nor_skips_the_delay() {
+    let dir = with_boards("gone-restart", &["plan"]);
+    let wall = Wall::new();
+    let mut run = wall.serve(&dir);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(3 * MINUTE);
+    run.stop();
+    wall.jump(60);
+    let mut run = wall.serve(&dir);
+    run.wait(MINUTE / 2);
+    assert!(links_stand(&dir), "four minutes and a half: {:?}", run.log);
+    run.wait(MINUTE);
+    assert!(!links_stand(&dir), "{:?}", run.log);
+
+    // removed while the server was stopped: counted from the next start, across as many restarts as there are
+    make_board(&dir, "plan");
+    run.wait(SCAN_MS);
+    run.stop();
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    wall.jump(3_600);
+    let run = wall.serve(&dir);
+    assert!(links_stand(&dir), "not seen missing before: {:?}", run.log);
+    assert!(read(&beside(&dir.board("plan"), ".serve")).contains("missing_since"));
+    run.stop();
+    for _ in 0..2 {
+        wall.jump(120);
+        let run = wall.serve(&dir);
+        assert!(links_stand(&dir));
+        run.stop();
+    }
+    wall.jump(120);
+    let run = wall.serve(&dir);
+    assert!(!links_stand(&dir), "six minutes: ended at once, {:?}", run.log);
+    assert_eq!(run.said("former links are ended"), 1);
+}
+
+/// The limit: what happens while the server is stopped cannot be seen.
+#[test]
+fn a_board_back_when_the_server_starts_keeps_its_links_however_long_it_was_stopped() {
+    let dir = with_boards("gone-stopped", &["plan"]);
+    let wall = Wall::new();
+    let mut run = wall.serve(&dir);
+    let link = ticket(&dir, "plan", Role::Edit);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(MINUTE);
+    run.stop();
+    make_board(&dir, "plan");
+    wall.jump(86_400);
+    let mut run = wall.serve(&dir);
+    assert_eq!(ticket(&dir, "plan", Role::Edit), link);
+    assert!(!read(&beside(&dir.board("plan"), ".serve")).contains("missing_since"));
+    // and the next absence is counted from nothing
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(4 * MINUTE);
+    assert!(links_stand(&dir), "{:?}", run.log);
+}
+
+#[test]
+fn a_clock_that_is_set_does_not_end_links_early() {
+    for (name, jump) in [("backwards", -86_400), ("forwards", 86_400)] {
+        let dir = with_boards(&format!("gone-clock-{name}"), &["plan"]);
+        let wall = Wall::new();
+        let mut run = wall.serve(&dir);
+        std::fs::remove_file(dir.board("plan")).unwrap();
+        run.wait(2 * MINUTE);
+        // while the server runs, only its own count of time matters
+        wall.jump(jump);
+        run.wait(2 * MINUTE);
+        assert!(links_stand(&dir), "{name}: {:?}", run.log);
+        run.wait(MINUTE + 2 * SCAN_MS);
+        assert!(!links_stand(&dir), "{name}: {:?}", run.log);
+    }
+
+    // set back while the server was stopped: nothing is known of the time passed, and none is invented
+    let dir = with_boards("gone-clock-restart", &["plan"]);
+    let wall = Wall::new();
+    let mut run = wall.serve(&dir);
+    std::fs::remove_file(dir.board("plan")).unwrap();
+    run.wait(2 * MINUTE);
+    run.stop();
+    wall.jump(-86_400);
+    let mut run = wall.serve(&dir);
+    run.wait(4 * MINUTE);
+    assert!(links_stand(&dir), "{:?}", run.log);
+    run.wait(MINUTE + 2 * SCAN_MS);
+    assert!(!links_stand(&dir), "{:?}", run.log);
+}
+
+#[test]
+fn only_state_files_of_the_folder_for_boards_that_are_gone_are_removed() {
+    let dir = with_boards("gone-others", &["a", "b"]);
+    let wall = Wall::new();
+    wall.serve(&dir).stop();
+    // a board served alone that is gone, and a file copied under a name it was not made for
+    State::fresh().unwrap().save(&beside(&dir.board("alone"), ".serve")).unwrap();
+    BoardState::fresh("elsewhere").unwrap().save(&beside(&dir.board("copied"), ".serve")).unwrap();
+    // `b` is there but not served, for want of a place
+    let mut run = wall.serve_with(&dir, FolderOptions { max_boards: 1, ..options() });
+    run.wait(2 * ABSENCE_MS);
+    for id in ["a", "b", "alone", "copied"] {
+        assert!(beside(&dir.board(id), ".serve").exists(), "{id}: {:?}", run.log);
+    }
+    assert_eq!(run.said("former links are ended"), 0);
 }

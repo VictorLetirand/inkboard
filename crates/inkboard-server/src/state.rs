@@ -60,6 +60,8 @@ pub struct BoardState {
     pub keys: HostKeys,
     /// Number of times the board was loaded so far.
     pub starts: u32,
+    /// Since when the board file has been seen to be missing (seconds since 1970), while it is.
+    pub missing_since: Option<u64>,
 }
 
 /// Never shows a secret.
@@ -106,6 +108,8 @@ struct StoredBoard {
     edit: String,
     view: String,
     starts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    missing_since: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,7 +257,7 @@ impl BoardState {
     /// # Errors
     /// When the system gives no randomness.
     pub fn fresh(id: &str) -> Result<Self> {
-        Ok(Self { board: fold_id(id), keys: HostKeys::generate(&mut OsEntropy)?, starts: 0 })
+        Ok(Self { board: fold_id(id), keys: HostKeys::generate(&mut OsEntropy)?, starts: 0, missing_since: None })
     }
 
     /// Reads `path`, the state file of the board `id`; `None` when there is no such file. A file that cannot be understood, that
@@ -286,7 +290,7 @@ impl BoardState {
         if keys.edit == keys.view {
             bail!("its two keys are the same");
         }
-        Ok(Self { board: s.board, keys, starts: s.starts })
+        Ok(Self { board: s.board, keys, starts: s.starts, missing_since: s.missing_since })
     }
 
     /// New link keys: the links given so far stop working.
@@ -319,6 +323,7 @@ impl BoardState {
             edit: to_hex(self.keys.edit.as_bytes()),
             view: to_hex(self.keys.view.as_bytes()),
             starts: self.starts,
+            missing_since: self.missing_since,
         };
         save_private(&stored, path)
     }

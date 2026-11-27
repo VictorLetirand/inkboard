@@ -51,8 +51,16 @@ an accented letter (macOS may produce either) count as two different names. A fi
 - A new file is served, with new keys and links. The server does not make boards by itself: `--create` is for one file.
 - A removed file stops its board and its guests are told. Changes not yet written go to
   `.inkboard-server/removed/<name>-<date>.inkboard` (date in universal time), never back into the folder.
-- Renaming is removing and adding: the board gets new links. The `.serve` file of the former name stays, so a file given that name again
-  gets the former links back; delete `<name>.inkboard.serve` to end them for good.
+- Renaming is removing and adding: the board gets new links.
+- **The links of a removed board end after 5 minutes.** A file that is back sooner (a synchronization tool replacing it, a file moved
+  away and back) keeps its links. After 5 minutes the server removes `<name>.inkboard.serve` and `<name>.inkboard.links` and says so in
+  the log; a file given that name later gets new links. Until then, a file of that name, whatever it holds, opens to the former links.
+  The `.serve` file notes since when the board is missing, so restarting the server neither restarts nor skips the delay; a board found
+  missing at start with nothing noted is counted from that start.
+- **Limits of that rule.** What happens while the server is stopped cannot be seen: a board removed and put back, or replaced by another
+  file of the same name, while the server is stopped keeps its links, even if it was missing when the server stopped. To end links at
+  once, stop the server and delete `<name>.inkboard.serve`. While the server runs, setting the machine's clock changes nothing. The time
+  spent stopped is read from that clock: set back, none of it is counted; set forwards in between, links can end early.
 - A board is read when its first guest arrives and then stays in memory until the server stops. A damaged file, or one from a newer
   version, is therefore reported at that moment; its guests only see that the server cannot be reached, and the other boards go on.
 - If another program changes a board file, the copy saved beside it (`<name>.conflict-<number>.inkboard`) is not served while this
@@ -102,7 +110,8 @@ each board opens with its own keys only.
 | `<board>.links` | the links, rewritten at each start. **Secret** as well. |
 | `<board>.lock` | lets one server only serve a board |
 
-For a folder, `<name>.inkboard.serve` only holds the two link keys of the board and a counter, and the folder gets:
+For a folder, `<name>.inkboard.serve` only holds the board's name, its two link keys, a counter and, while the board is missing, since
+when. The folder gets:
 
 | File | Content |
 |---|---|

@@ -54,8 +54,17 @@ l'autre) comptent comme deux noms différents. Un fichier refusé est signalé u
   `--create` vaut pour un fichier.
 - Un fichier retiré arrête son tableau et ses invités sont prévenus. Les modifications pas encore écrites vont dans
   `.inkboard-server/removed/<nom>-<date>.inkboard` (date en temps universel), jamais de nouveau dans le dossier.
-- Renommer, c'est retirer puis ajouter : le tableau reçoit de nouveaux liens. Le fichier `.serve` de l'ancien nom reste : un fichier qui
-  reprend ce nom retrouve les anciens liens ; supprimez `<nom>.inkboard.serve` pour y mettre fin pour de bon.
+- Renommer, c'est retirer puis ajouter : le tableau reçoit de nouveaux liens.
+- **Les liens d'un tableau retiré prennent fin après 5 minutes.** Un fichier revenu avant (un outil de synchronisation qui le remplace,
+  un fichier déplacé puis remis) garde ses liens. Après 5 minutes, le serveur supprime `<nom>.inkboard.serve` et `<nom>.inkboard.links`
+  et le dit au journal ; un fichier qui reprend ensuite ce nom reçoit de nouveaux liens. Jusque-là, un fichier de ce nom, quel que soit
+  son contenu, s'ouvre aux anciens liens. Le fichier `.serve` note depuis quand le tableau manque : redémarrer le serveur ne relance ni
+  ne saute le délai ; un tableau trouvé absent au démarrage sans rien de noté est compté à partir de ce démarrage.
+- **Limites de cette règle.** Ce qui se passe pendant que le serveur est arrêté ne se voit pas : un tableau retiré puis remis, ou
+  remplacé par un autre fichier du même nom, pendant l'arrêt garde ses liens, même s'il manquait quand le serveur s'est arrêté. Pour
+  couper les liens tout de suite, arrêtez le serveur et supprimez `<nom>.inkboard.serve`. Pendant que le serveur tourne, régler l'horloge
+  de la machine ne change rien. Le temps passé à l'arrêt est lu sur cette horloge : reculée, rien n'en est compté ; avancée entre-temps,
+  les liens peuvent prendre fin plus tôt.
 - Un tableau est lu à l'arrivée de son premier invité, puis reste en mémoire jusqu'à l'arrêt du serveur. Un fichier abîmé, ou d'une
   version plus récente, est donc signalé à ce moment-là ; ses invités voient seulement que le serveur est injoignable, et les autres
   tableaux continuent.
@@ -107,7 +116,8 @@ qui a le lien de l'un sait joindre le serveur, mais chaque tableau ne s'ouvre qu
 | `<tableau>.links` | les liens, réécrits à chaque démarrage. **Secret** aussi. |
 | `<tableau>.lock` | un seul serveur par tableau |
 
-Pour un dossier, `<nom>.inkboard.serve` ne contient que les deux clés de lien du tableau et un compteur, et le dossier reçoit :
+Pour un dossier, `<nom>.inkboard.serve` ne contient que le nom du tableau, ses deux clés de lien, un compteur et, tant que le tableau
+manque, depuis quand. Le dossier reçoit :
 
 | Fichier | Contenu |
 |---|---|
