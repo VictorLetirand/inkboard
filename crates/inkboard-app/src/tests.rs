@@ -2632,3 +2632,76 @@ fn the_landmarks_and_the_planned_point_are_shown_while_dragging_an_end() {
     let (_, plan) = preview(&mut t, Pt::new(500.0, 150.0)).unwrap();
     assert_eq!(plan, None, "nothing is planned in the middle (automatic)");
 }
+
+/* ------------------------------------------------ review follow-ups: clicks, grid, preview */
+
+fn selected_arrow_end(t: &mut T) -> (Id, Pt) {
+    let a = add_shape(t, BoxGeom::Rect, 100.0, 100.0, 120.0, 80.0);
+    let b = add_shape(t, BoxGeom::Rect, 500.0, 100.0, 120.0, 80.0);
+    let id = t.app().ed.connect(&a, &b);
+    t.app().sel = vec![id.clone()];
+    t.h.step();
+    let page = t.app().ed.page().clone();
+    let Kind::Connector(c) = &page.get(&id).unwrap().kind else { unreachable!() };
+    (id, *page.connector_path(c).unwrap().last().unwrap())
+}
+
+#[test]
+fn a_click_on_the_end_handle_of_an_arrow_changes_nothing_and_leaves_nothing_to_undo() {
+    for jitter in [0.0, 1.0, 2.0] {
+        let mut t = T::new();
+        let (id, end) = selected_arrow_end(&mut t);
+        let before = t.app().ed.doc.clone();
+        let undo_before = t.app().ed.can_undo();
+        // a click is a press and a release, with no or almost no move, on the shape the end is attached to
+        t.drag((end.x, end.y), (end.x - jitter, end.y - jitter));
+        assert_eq!(t.app().ed.doc, before, "jitter {jitter}: the click changed the board");
+        assert_eq!(t.app().ed.can_undo(), undo_before, "jitter {jitter}: the click made an undo step");
+        let Kind::Connector(c) = &t.app().ed.page().get(&id).unwrap().kind else { unreachable!() };
+        assert!(!c.end.is_fixed(), "jitter {jitter}: the end was fixed by a click");
+    }
+}
+
+#[test]
+fn the_start_anchor_is_read_where_the_pointer_was_pressed_not_on_the_grid() {
+    let mut t = T::new();
+    t.app().set_view(View { x: 0.0, y: 0.0, zoom: 1.0 });
+    t.app().snap = true;
+    let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+    t.add_rect(700.0, 100.0, 120.0, 80.0);
+    let page = t.app().ed.page().clone();
+    let object = page.get(&a).unwrap();
+    let pressed = Pt::new(330.0, 102.0);
+    let snapped = Pt::new(336.0, 96.0);
+    let expected = inkboard_core::connector::pick_anchor(object, pressed, 1.0);
+    assert_ne!(expected, inkboard_core::connector::pick_anchor(object, snapped, 1.0), "the test needs the grid to change the anchor");
+    t.tool(Tool::Arrow);
+    t.drag((pressed.x, pressed.y), (760.0, 140.0));
+    assert_eq!(only_connector(&mut t).start.anchor(), expected);
+}
+
+#[test]
+fn the_preview_aims_at_what_the_release_will_attach_to() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let mut t = T::new();
+        t.app().set_view(View { x: 100.0, y: 100.0, zoom });
+        let a = t.add_rect(300.0, 100.0, 120.0, 80.0);
+        let b = t.add_rect(700.0, 100.0, 120.0, 80.0);
+        t.tool(Tool::Arrow);
+        let press = t.at(360.0, 140.0);
+        t.mv(press);
+        t.button(press, true, Modifiers::NONE);
+        let over_start = t.at(380.0, 150.0);
+        t.mv(over_start);
+        let further = t.at(390.0, 150.0);
+        t.mv(further);
+        assert_eq!(t.app().aimed_target(Pt::new(390.0, 150.0)), None, "zoom {zoom}: the shape the arrow starts from is not a target");
+        assert_eq!(t.app().aimed_target(Pt::new(760.0, 140.0)), Some(b.clone()), "zoom {zoom}");
+        // the margin is the same size on the screen at every zoom, as on release
+        let edge = 4.0 / zoom;
+        assert_eq!(t.app().aimed_target(Pt::new(820.0 + edge * 0.5, 140.0)), Some(b.clone()), "zoom {zoom}: just outside");
+        assert_eq!(t.app().aimed_target(Pt::new(820.0 + edge * 3.0, 140.0)), None, "zoom {zoom}: too far");
+        t.button(further, false, Modifiers::NONE);
+        assert_ne!(a, b);
+    }
+}

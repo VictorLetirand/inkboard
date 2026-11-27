@@ -1,5 +1,8 @@
 //! Canvas interactions: tools, selection, handles, text editing.
 
+/// Distance, in screen points, the pointer must go from where it was pressed before a press on an arrow handle is a drag.
+const CLICK_SLOP: f64 = 3.0;
+
 use crate::app::App;
 use crate::i18n::t;
 use crate::render::{Cam, Renderer};
@@ -57,6 +60,10 @@ pub enum Drag {
     Endpoint {
         orig: Object,
         is_start: bool,
+        /// Where the handle was pressed (world), and whether the pointer has gone further than `CLICK_SLOP` from it since: a click that
+        /// does not move changes nothing.
+        from: Pt,
+        moved: bool,
     },
     /// Waypoint of a connector; `inserted`: the point has just been created from a segment-midpoint handle.
     Via {
@@ -77,6 +84,8 @@ pub enum Drag {
         tool: Tool,
         start: Pt,
         start_target: Option<Id>,
+        /// Anchor read where the pointer was pressed, not on the grid point `start` is snapped to.
+        start_anchor: Anchor,
     },
     Erase {
         hit: Vec<Id>,
@@ -250,7 +259,7 @@ impl App {
                 }
                 HandleKind::Start | HandleKind::End => {
                     if let Some(o) = orig.into_iter().next() {
-                        self.drag = Some(Drag::Endpoint { orig: o, is_start: h == HandleKind::Start });
+                        self.drag = Some(Drag::Endpoint { orig: o, is_start: h == HandleKind::Start, from: w, moved: false });
                     }
                 }
                 HandleKind::Via(i) => {
@@ -325,7 +334,9 @@ impl App {
             Tool::Text | Tool::Sticky | Tool::Shape(_) | Tool::Line | Tool::Arrow | Tool::Table => {
                 let start = if self.snap { snap_point(w, f64::from(crate::render::GRID)) } else { w };
                 let target = matches!(tool, Tool::Line | Tool::Arrow).then(|| self.ed.page().attach_target(w, 4.0 / f64::from(cam.zoom), &[])).flatten();
-                self.drag = Some(Drag::Create { tool, start, start_target: target });
+                let wpp = 1.0 / f64::from(cam.zoom);
+                let start_anchor = target.as_ref().and_then(|id| self.ed.page().get(id)).map_or(Anchor::Auto, |o| pick_anchor(o, w, wpp));
+                self.drag = Some(Drag::Create { tool, start, start_target: target, start_anchor });
             }
         }
     }
@@ -456,8 +467,13 @@ impl App {
                 self.rotate_objects(&orig, center, a0, w, shift);
                 Drag::Rotate { center, a0, orig }
             }
-            Drag::Endpoint { orig, is_start } => {
-                let target = self.ed.page().attach_target(w, 4.0 / zoom, std::slice::from_ref(&orig.id));
+            Drag::Endpoint { orig, is_start, from, moved } => {
+                let moved = moved || from.dist(w) * zoom >= CLICK_SLOP;
+                if !moved {
+                    self.drag = Some(Drag::Endpoint { orig, is_start, from, moved });
+                    return;
+                }
+                let target = self.aimed_target(w);
                 let mut o = orig.clone();
                 if let Kind::Connector(c) = &mut o.kind {
                     let other_free = if is_start { &c.end } else { &c.start };
@@ -474,7 +490,7 @@ impl App {
                     if is_start { c.start = end } else { c.end = end }
                 }
                 self.set_live(&[o]);
-                Drag::Endpoint { orig, is_start }
+                Drag::Endpoint { orig, is_start, from, moved }
             }
             Drag::Via { orig, idx, inserted } => {
                 let mut o = orig.clone();
@@ -505,9 +521,9 @@ impl App {
                 }
                 Drag::Draw { pts, pressures, has_force }
             }
-            Drag::Create { tool, start, start_target } => {
-                self.draft = self.make_draft(tool, start, start_target.as_ref(), w, shift, alt);
-                Drag::Create { tool, start, start_target }
+            Drag::Create { tool, start, start_target, start_anchor } => {
+                self.draft = self.make_draft(tool, (start, start_target.as_ref(), start_anchor), w, shift, alt);
+                Drag::Create { tool, start, start_target, start_anchor }
             }
             Drag::Erase { hit, last } => {
                 self.drag = Some(Drag::Erase { hit, last: w });
@@ -524,6 +540,17 @@ impl App {
 
     /// The end of an arrow released on `target` at `at`: fixed at a landmark or a point of the outline when that is where it was released,
     /// automatic when it was released in the middle of the shape (see `inkboard_core::connector::pick_anchor`).
+    /// The shape an arrow end released at `at` would attach to: the same margin on the screen at every zoom, and never the shape the
+    /// arrow starts from or the arrow being edited. The preview and the release both ask this.
+    pub(crate) fn aimed_target(&self, at: Pt) -> Option<Id> {
+        let exclude: Vec<Id> = match &self.drag {
+            Some(Drag::Create { start_target, .. }) => start_target.iter().cloned().collect(),
+            Some(Drag::Endpoint { orig, .. }) => vec![orig.id.clone()],
+            _ => Vec::new(),
+        };
+        self.ed.page().attach_target(at, 4.0 / self.ed.page().view.zoom, &exclude)
+    }
+
     fn anchored_end(&self, target: Id, at: Pt) -> End {
         let wpp = 1.0 / self.ed.page().view.zoom;
         let anchor = self.ed.page().get(&target).map_or(Anchor::Auto, |o| pick_anchor(o, at, wpp));
@@ -548,12 +575,12 @@ impl App {
         Some((marks, plan))
     }
 
-    fn make_draft(&self, tool: Tool, start: Pt, start_target: Option<&Id>, w: Pt, shift: bool, alt: bool) -> Option<Object> {
+    fn make_draft(&self, tool: Tool, (start, start_target, start_anchor): (Pt, Option<&Id>, Anchor), w: Pt, shift: bool, alt: bool) -> Option<Object> {
         let cur = if self.snap { snap_point(w, f64::from(crate::render::GRID)) } else { w };
         match tool {
             Tool::Line | Tool::Arrow => {
-                let target = self.ed.page().attach_target(w, 4.0, start_target.map(std::slice::from_ref).unwrap_or_default());
-                let s = start_target.cloned().map_or(End::free(start), |t| self.anchored_end(t, start));
+                let target = self.aimed_target(w);
+                let s = start_target.cloned().map_or(End::free(start), |t| End::bound_at(t, start_anchor));
                 let end = match target {
                     Some(t) => self.anchored_end(t, w),
                     None => End::free(if shift { constrain_angle(start, cur, std::f64::consts::PI / 12.0) } else { cur }),
@@ -611,8 +638,8 @@ impl App {
                 }
             }
             Drag::Resize { orig, .. } | Drag::Rotate { orig, .. } => self.commit_live(&orig),
+            Drag::Endpoint { moved: false, .. } | Drag::Marquee { .. } | Drag::Pan { .. } => {}
             Drag::Endpoint { orig, .. } | Drag::Via { orig, .. } => self.commit_live(std::slice::from_ref(&orig)),
-            Drag::Marquee { .. } | Drag::Pan { .. } => {}
             Drag::Draw { pts, pressures, has_force } => {
                 let hl = self.tool == Tool::Highlighter;
                 let eps = 0.45 / zoom;
@@ -637,21 +664,21 @@ impl App {
                     self.sel.retain(|s| !hit.contains(s));
                 }
             }
-            Drag::Create { tool, start, start_target } => {
+            Drag::Create { tool, start, start_target, start_anchor } => {
                 self.draft = None;
-                self.finish_create(tool, start, start_target, w, shift);
+                self.finish_create(tool, (start, start_target, start_anchor), w, shift);
             }
         }
     }
 
-    fn finish_create(&mut self, tool: Tool, start: Pt, start_target: Option<Id>, w: Pt, shift: bool) {
+    fn finish_create(&mut self, tool: Tool, (start, start_target, start_anchor): (Pt, Option<Id>, Anchor), w: Pt, shift: bool) {
         let end_pt = if self.snap { snap_point(w, f64::from(crate::render::GRID)) } else { w };
         let dragged = start.dist(end_pt) > 6.0;
         let new_id: Option<Id> = match tool {
             Tool::Line | Tool::Arrow => {
-                let target = self.ed.page().attach_target(w, 4.0, start_target.as_slice());
+                let target = self.aimed_target(w);
                 let had_start = start_target.is_some();
-                let s = start_target.map_or(End::free(start), |t| self.anchored_end(t, start));
+                let s = start_target.map_or(End::free(start), |t| End::bound_at(t, start_anchor));
                 let e = match target.clone() {
                     Some(t) => self.anchored_end(t, w),
                     None => End::free(if shift { constrain_angle(start, end_pt, std::f64::consts::PI / 12.0) } else { end_pt }),
@@ -699,7 +726,7 @@ impl App {
     }
 
     fn draft_rect(&self, tool: Tool, start: Pt, end: Pt, shift: bool) -> Option<Rect> {
-        self.make_draft(tool, start, None, end, shift, false).and_then(|o| o.frame().map(|f| f.rect()))
+        self.make_draft(tool, (start, None, Anchor::Auto), end, shift, false).and_then(|o| o.frame().map(|f| f.rect()))
     }
 
     /* ----------------------------------------------- Texte */
@@ -1022,7 +1049,7 @@ fn draw_overlay(app: &mut App, painter: &egui::Painter, cam: &Cam, dark: bool) {
     let hover_target = match (&app.drag, app.ed.page()) {
         (Some(Drag::Create { tool: Tool::Line | Tool::Arrow, .. } | Drag::Endpoint { .. }), _) => {
             let p = painter.ctx().input(|i| i.pointer.hover_pos());
-            p.and_then(|p| app.ed.page().attach_target(cam.w(p), 4.0 / f64::from(cam.zoom), &[]))
+            p.and_then(|p| app.aimed_target(cam.w(p)))
         }
         _ => None,
     };
