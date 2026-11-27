@@ -441,6 +441,7 @@ impl App {
 
     pub fn new_document(&mut self) {
         self.ed.reset(Document::default());
+        self.restore.reset_tracking();
         self.path = None;
         self.sel.clear();
         self.textures.clear();
@@ -475,6 +476,7 @@ impl App {
                     Path::new(name).file_stem().and_then(|n| n.to_str()).unwrap_or("Imported").clone_into(&mut doc.name);
                 }
                 self.ed.reset(doc);
+                self.restore.reset_tracking();
                 self.sel.clear();
                 self.textures.clear();
                 self.fit_pending = true;
@@ -707,6 +709,7 @@ impl App {
             let mut doc = Document::new("Mermaid");
             doc.pages[0].objects = objs;
             self.ed.reset(doc);
+            self.restore.reset_tracking();
             self.path = None;
             self.sel.clear();
             self.fit_pending = true;

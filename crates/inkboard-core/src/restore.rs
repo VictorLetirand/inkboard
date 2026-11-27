@@ -166,6 +166,15 @@ fn write_point(doc: &Document, path: &Path) -> Result<(), LoadError> {
 ///
 /// [`LoadError::Io`] when the folder cannot be created or the file cannot be written; nothing is left half-written under a point name.
 pub fn create(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64) -> Result<Point, LoadError> {
+    create_sparing(root, key, doc, kind, now, None)
+}
+
+/// [`create`], also sparing `spare` (the point being opened) from the purge that follows.
+///
+/// # Errors
+///
+/// As [`create`].
+pub fn create_sparing(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64, spare: Option<&Point>) -> Result<Point, LoadError> {
     let dir = board_dir(root, key);
     std::fs::create_dir_all(&dir)?;
     let mut seq = 0;
@@ -181,7 +190,7 @@ pub fn create(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64) -> R
         }
     };
     write_point(doc, &point.path)?;
-    let _ = purge_keeping(root, key, Some(&point.path));
+    let _ = purge_sparing(root, key, Some(&point), spare);
     Ok(point)
 }
 
@@ -191,27 +200,22 @@ pub fn create(root: &Path, key: &str, doc: &Document, kind: Kind, now: u64) -> R
 ///
 /// The I/O error of listing the folder or of the first deletion that fails (the others are still attempted).
 pub fn purge(root: &Path, key: &str) -> std::io::Result<usize> {
-    purge_keeping(root, key, None)
+    purge_sparing(root, key, None, None)
 }
 
-/// [`purge`], sparing `keep` (counted among the [`KEEP`] of its kind) wherever it falls in the order.
-fn purge_keeping(root: &Path, key: &str, keep: Option<&Path>) -> std::io::Result<usize> {
+/// [`purge`], sparing `new` and `opened` (each counted among the [`KEEP`] of its kind) wherever they fall in the order.
+/// When `new` is given, the points dated after it (a clock that was ahead) go first, the furthest in the future first, then the oldest.
+fn purge_sparing(root: &Path, key: &str, new: Option<&Point>, opened: Option<&Point>) -> std::io::Result<usize> {
     let all = points(root, key)?;
+    let spared = |p: &Point| new.is_some_and(|n| n.path == p.path) || opened.is_some_and(|o| o.path == p.path);
     let mut removed = 0;
     let mut first_error = None;
     for kind in [Kind::Manual, Kind::Auto] {
-        let of_kind: Vec<&Point> = all.iter().filter(|p| p.kind == kind).collect();
-        let spared = keep.is_some_and(|k| of_kind.iter().any(|p| p.path == k));
-        let allowed = if spared { KEEP - 1 } else { KEEP };
-        let mut kept = 0;
-        for point in of_kind {
-            if keep == Some(point.path.as_path()) {
-                continue;
-            }
-            if kept < allowed {
-                kept += 1;
-                continue;
-            }
+        let (kept_anyway, others): (Vec<&Point>, Vec<&Point>) = all.iter().filter(|p| p.kind == kind).partition(|p| spared(p));
+        let excess = others.len().saturating_sub(KEEP.saturating_sub(kept_anyway.len()));
+        // `others` is newest first: the points after `new` come first in it, the oldest are at its end
+        let (later, earlier): (Vec<&Point>, Vec<&Point>) = others.into_iter().partition(|p| new.is_some_and(|n| (p.time, p.seq) > (n.time, n.seq)));
+        for point in later.into_iter().chain(earlier.into_iter().rev()).take(excess) {
             match std::fs::remove_file(&point.path) {
                 Ok(()) => removed += 1,
                 Err(e) => {
@@ -222,7 +226,6 @@ fn purge_keeping(root: &Path, key: &str, keep: Option<&Path>) -> std::io::Result
     }
     first_error.map_or(Ok(removed), Err)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,7 +383,8 @@ mod tests {
         let times: Vec<u64> = points(&dir.0, "k").unwrap().iter().map(|p| p.time).collect();
         assert_eq!(times.len(), KEEP);
         assert!(times.contains(&500));
-        assert!(!times.contains(&1_000), "the oldest of the others should be the one to go: {times:?}");
+        // the others are all dated after the new point: the furthest in the future goes first (second review)
+        assert!(!times.contains(&1_019) && times.contains(&1_000), "{times:?}");
     }
 
     #[test]
@@ -398,5 +402,20 @@ mod tests {
         let absolute = std::path::absolute(relative).unwrap();
         assert_eq!(board_key(Some(relative)), board_key(Some(&absolute)));
         assert_ne!(board_key(Some(Path::new("a/plan.inkboard"))), board_key(Some(Path::new("b/plan.inkboard"))));
+    }
+
+    #[test]
+    fn points_dated_after_the_new_one_are_purged_first() {
+        let dir = Dir::new();
+        let doc = Document::new("a");
+        for t in 0..KEEP as u64 {
+            create(&dir.0, "k", &doc, Kind::Auto, 6_000 + t).unwrap();
+        }
+        let point = create(&dir.0, "k", &doc, Kind::Auto, 1_000).unwrap();
+        let times: Vec<u64> = points(&dir.0, "k").unwrap().iter().map(|p| p.time).collect();
+        assert_eq!(times.len(), KEEP);
+        assert!(point.path.exists());
+        assert!(times.contains(&6_000), "an old point went before the ones dated in the future: {times:?}");
+        assert!(!times.contains(&6_019), "the furthest in the future should go first: {times:?}");
     }
 }

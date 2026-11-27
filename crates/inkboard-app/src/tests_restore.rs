@@ -359,18 +359,17 @@ fn automatic_points_resume_when_the_clock_goes_back() {
 #[test]
 fn a_replaced_board_does_not_inherit_the_change_flag() {
     let dir = TempDir::new();
+    let other = dir.0.join("other.inkboard.json");
+    inkboard_core::serial::save(&Document::new("other"), &other).unwrap();
     let mut t = app(&dir);
     t.add_rect(0.0, 0.0, 40.0, 40.0);
     t.h.step();
-    t.app().ed.reset(Document::default());
-    t.app().saved_rev = t.app().ed.revision();
-    t.app().path = None;
+    t.app().open_path(&other);
     t.h.step();
     set_now(1_000 + 5_000);
     t.h.step();
-    assert!(points_of(&dir, None).is_empty(), "an unchanged new board got a point from the previous one's changes");
+    assert!(points_of(&dir, None).is_empty() && points_of(&dir, Some(&other)).is_empty(), "the opened board inherited the previous one's changes");
 }
-
 #[test]
 fn an_opened_point_does_not_trigger_another_automatic_point() {
     let dir = TempDir::new();
@@ -386,18 +385,6 @@ fn an_opened_point_does_not_trigger_another_automatic_point() {
     set_now(1_000 + 5_000);
     t.h.step();
     assert_eq!(points_of(&dir, None).len(), after_open, "the restored content is already in the point it came from");
-}
-
-#[test]
-fn the_message_says_where_the_previous_board_went() {
-    let dir = TempDir::new();
-    let mut t = app(&dir);
-    t.add_rect(0.0, 0.0, 40.0, 40.0);
-    t.app().create_restore_point();
-    let point = points_of(&dir, None).remove(0);
-    t.app().open_restore_point(&point);
-    let toast = t.app().toast.clone().map(|(m, _)| m).unwrap_or_default();
-    assert!(toast.contains("previous board") && toast.contains("automatic"), "{toast}");
 }
 
 #[test]
@@ -431,4 +418,138 @@ fn reopening_the_window_reads_the_list_again_and_clears_the_error() {
     t.h.step();
     t.h.step();
     assert_eq!(t.app().restore.listed_count(), Some(2), "the list was not read again");
+}
+
+#[test]
+fn deleting_then_undoing_page_one_keeps_the_change_flag() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.app().ed.add_page("Page 2");
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    let first = t.app().ed.doc.pages[0].id.clone();
+    t.app().ed.remove_page(&first);
+    t.h.step();
+    t.app().ed.undo();
+    t.h.step();
+    set_now(1_000 + 700);
+    t.h.step();
+    assert_eq!(points_of(&dir, None).len(), 1, "removing the first page made the tracker forget the changes");
+}
+
+#[test]
+fn reopening_the_same_file_resets_the_tracking() {
+    let dir = TempDir::new();
+    let file = dir.0.join("board.inkboard.json");
+    let mut t = app(&dir);
+    inkboard_core::serial::save(&t.app().ed.doc, &file).unwrap();
+    t.app().path = Some(file.clone());
+    t.app().saved_rev = t.app().ed.revision();
+    t.h.step();
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    t.app().open_path(&file);
+    t.h.step();
+    set_now(1_000 + 700);
+    t.h.step();
+    assert!(points_of(&dir, Some(&file)).is_empty(), "the reopened file got a point from the changes that were discarded");
+}
+
+#[test]
+fn a_new_mermaid_board_resets_the_tracking() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.h.step();
+    t.app().import_mermaid("flowchart TD\n  A --> B", true).unwrap();
+    t.app().saved_rev = t.app().ed.revision();
+    t.h.step();
+    set_now(1_000 + 700);
+    t.h.step();
+    assert!(points_of(&dir, None).is_empty(), "the new board inherited the previous board's changes");
+}
+
+#[test]
+fn a_new_board_resets_the_tracking() {
+    // "New board" deletes the safety copy of the data folder: it only runs in a child process whose data folder is a throw-away one
+    crate::tests_ui::isolated_in("tests_restore", "a_new_board_resets_the_tracking", |_| {
+        let dir = TempDir::new();
+        let mut t = app(&dir);
+        t.add_rect(0.0, 0.0, 40.0, 40.0);
+        t.h.step();
+        t.app().new_document();
+        t.h.step();
+        set_now(1_000 + 700);
+        t.h.step();
+        assert!(points_of(&dir, None).is_empty(), "the new board inherited the previous board's changes");
+    });
+}
+
+fn opened_message(t: &mut T) -> String {
+    t.app().toast.clone().map(|(m, _)| m).unwrap_or_default()
+}
+
+#[test]
+fn the_message_of_a_saved_board_says_to_reopen_its_file() {
+    let dir = TempDir::new();
+    let file = dir.0.join("board.inkboard.json");
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    inkboard_core::serial::save(&t.app().ed.doc, &file).unwrap();
+    t.app().path = Some(file.clone());
+    t.app().create_restore_point();
+    let point = points_of(&dir, Some(&file)).remove(0);
+    t.app().open_restore_point(&point);
+    let message = opened_message(&mut t);
+    assert!(message.contains("reopen its file"), "{message}");
+}
+
+#[test]
+fn the_message_of_an_unsaved_board_points_to_this_list() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    t.app().create_restore_point();
+    let point = points_of(&dir, None).remove(0);
+    t.app().open_restore_point(&point);
+    let message = opened_message(&mut t);
+    assert!(message.contains("in this list") && !message.contains("reopen its file"), "{message}");
+}
+
+#[test]
+fn successive_openings_with_future_dated_points_keep_what_each_one_saved() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    let doc = t.app().ed.doc.clone();
+    let key = restore::board_key(None);
+    restore::create(&dir.root(), &key, &doc, Kind::Manual, 5_000).unwrap();
+    for i in 0..20 {
+        restore::create(&dir.root(), &key, &doc, Kind::Auto, 6_000 + i).unwrap();
+    }
+    let manual = points_of(&dir, None).into_iter().find(|p| p.kind == Kind::Manual).expect("manual");
+    t.app().open_restore_point(&manual);
+    let first = points_of(&dir, None).into_iter().find(|p| p.kind == Kind::Auto && p.time == 1_000).expect("the first kept board");
+    set_now(1_001);
+    t.add_rect(100.0, 0.0, 40.0, 40.0);
+    t.app().open_restore_point(&manual);
+    assert!(first.path.exists(), "the board kept by the first opening was purged by the second");
+    assert!(points_of(&dir, None).iter().any(|p| p.time == 1_001), "the board kept by the second opening is missing");
+}
+
+#[test]
+fn opening_the_oldest_point_does_not_purge_it() {
+    let dir = TempDir::new();
+    let mut t = app(&dir);
+    t.add_rect(0.0, 0.0, 40.0, 40.0);
+    let doc = t.app().ed.doc.clone();
+    let key = restore::board_key(None);
+    for i in 0..20 {
+        restore::create(&dir.root(), &key, &doc, Kind::Auto, 100 + i).unwrap();
+    }
+    let oldest = points_of(&dir, None).pop().expect("points");
+    assert_eq!(oldest.time, 100);
+    t.app().open_restore_point(&oldest);
+    assert!(oldest.path.exists(), "the point that was being opened was purged");
+    assert!(points_of(&dir, None).iter().any(|p| p.time == 1_000), "the board kept by the opening is missing");
 }
