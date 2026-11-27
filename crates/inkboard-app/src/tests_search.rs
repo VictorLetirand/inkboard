@@ -222,3 +222,17 @@ fn the_bar_covers_neither_the_toolbar_nor_the_title_at_1024_and_420_wide() {
         }
     }
 }
+
+#[test]
+fn an_editor_in_read_only_mode_can_still_search_and_jump() {
+    // the editor of a read-only guest refuses every modification; the search only moves the view
+    let (mut t, [a, b, c], first) = board();
+    t.app().ed.set_read_only(true);
+    open_and_search(&mut t, "alpha");
+    assert_eq!(t.app().sel, vec![a]);
+    t.key(Key::Enter);
+    assert_eq!(t.app().sel, vec![b]);
+    t.key(Key::Enter);
+    assert_eq!(t.app().sel, vec![c]);
+    assert_ne!(t.app().ed.current, first, "the jump to another page did not happen");
+}
