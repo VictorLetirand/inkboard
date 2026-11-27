@@ -74,14 +74,15 @@ for the gesture (`App::eraser_probe`, substitutable in tests). It is the only cr
 
 ## Live sharing
 
-Live sharing is split across three crates and the application (details: [SHARING.md](SHARING.md)).
+Live sharing is split across four crates and the application (details: [SHARING.md](SHARING.md)).
 
 - `inkboard-session`: the protocol, independent of the network and of the interface; it builds natively and for `wasm32`. `proto` holds the versioned messages, `codec` their encoding,
   `crypto` the invitation link and the end-to-end encryption (ChaCha20-Poly1305, one key for the edit link and one for the read-only link, on top of the transport's own encryption).
   `sequencer` is the host side of consistency (it orders the accepted modifications, ignores duplicates, answers "what did I miss"); `client` is the optimistic guest; `limits` validates everything a guest sends.
 - `inkboard-net`: the transport, `inkboard_session::transport` over iroh (QUIC, direct path or relay; public n0 relays by default, a custom list, or none), and its browser counterpart (guest side only, through a relay).
 - `inkboard-crowd`: load tests with simulated guests, each one the real `Client` with a degraded link (latency, loss, freeze); the host side is in `inkboard-app` (`tests_crowd`).
-- The host manager (permissions, quotas, relaying) and the guest side live in `inkboard-app` (`session_host.rs`, `session_guest.rs`).
+- `inkboard-host`: the host manager (consent, permissions, quotas, relaying, undo per author). It has no user interface: its caller owns the `Editor`, accepts newcomers and calls `poll` with a clock, and gives the translated texts (`HostConfig::text`).
+- The application drives the host from its frames (`session_host.rs` re-exports the crate and adds what is its own); the guest side lives in `inkboard-app` (`session_guest.rs`).
 
 ### Why egui?
 
@@ -99,6 +100,7 @@ limited accessibility. If rendering ever outgrew egui
 | `inkboard-mcp` | full session on the real binary (handshake, tools, root confinement, exports, resources and notifications); live mode and live `board_changes` are tested in `inkboard-app` (editing with undo, targeting the open file, token, resources and notifications, changes and images) |
 | `inkboard-app` | creation, moving with bound arrows, resizing, rotation, lasso, eraser, undoing a gesture, text, tables, import, zoom; **rich text** (typing, keyboard selection, bold/color/highlight); **shortcuts** (reassigning, removing, recording a key, persistence, shortcuts while editing); **waypoints**, obstacle avoidance, code block (colored), typeset formula (insert, edit, tinted export), vote, pen eraser, presentation, timer, clipboard, pen, languages; **live sharing** (host, guest, images, end to end, simulated crowds); visual regression (`tests_visual`, run by the `Visual` workflow only) |
 | `inkboard-session` | protocol, encryption, hostile inputs sent by a guest |
+| `inkboard-host` | a session run without any interface (join, changes both ways, stop), translated texts, display names |
 | `inkboard-net` | loopback transport, relay policy and diagnostics, wire format |
 | `inkboard-crowd` | seed boards, generated PNGs, load profiles and statistics |
 | `inkboard-cli` | saving interrupted by a kill, native file extensions, release metadata |

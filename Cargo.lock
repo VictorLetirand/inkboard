@@ -2623,6 +2623,7 @@ dependencies = [
  "inkboard-crowd",
  "inkboard-fonts",
  "inkboard-formats",
+ "inkboard-host",
  "inkboard-icons",
  "inkboard-mcp",
  "inkboard-net",
@@ -2704,6 +2705,16 @@ dependencies = [
  "serde_json",
  "svg2pdf",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "inkboard-host"
+version = "0.2.0-rc.5"
+dependencies = [
+ "image",
+ "inkboard-core",
+ "inkboard-formats",
+ "inkboard-session",
 ]
 
 [[package]]

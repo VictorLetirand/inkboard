@@ -27,6 +27,7 @@ inkboard-pen = { path = "../inkboard-pen" }
 inkboard-formats = { path = "../inkboard-formats" }
 inkboard-icons = { path = "../inkboard-icons" }
 inkboard-session = { path = "../inkboard-session" }
+inkboard-host = { path = "../inkboard-host" }
 inkboard-net = { path = "../inkboard-net" }
 
 # Desktop only: system clipboard, window handle, MCP server (live mode, data folder), system language, the embedded icon pack (the web
@@ -58,6 +59,7 @@ workspace = true
 [dev-dependencies]
 base64 = "0.23.1"
 inkboard-crowd = { path = "../inkboard-crowd" }
+inkboard-host = { path = "../inkboard-host", features = ["test-hooks"] }
 egui_kittest = { version = "0.33.3", features = ["eframe", "snapshot", "wgpu"] }
 # Counting allocator of the robustness tests (memory growth after a flood of hostile frames); tests only.
 peak_alloc = "0.3.0"

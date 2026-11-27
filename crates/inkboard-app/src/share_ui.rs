@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::presence::{Participant, ParticipantKind, PresenceState, RemoteGhost, RemotePerson};
 use crate::session_host::{
-    HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult, load_display_name, save_display_name,
-    world_point,
+    ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult, host_text,
+    load_display_name, save_display_name, world_point,
 };
 use crate::theme;
 use crate::tools::Drag;
@@ -212,6 +212,7 @@ fn poll_start(app: &mut App, ctx: &egui::Context) {
 /// The network side is open: the session starts on the current board.
 fn begin_host(app: &mut App, transport: Box<dyn HostTransport>, addr: HostAddress) {
     let cfg = HostConfig {
+        text: host_text,
         host_name: crate::session_host::sanitize_name(&app.share.host_name, &t("Host")),
         max_participants: app.share.max_participants,
         auto_accept_view: app.share.auto_accept_view,

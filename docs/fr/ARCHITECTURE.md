@@ -73,14 +73,15 @@ pour le geste (`App::eraser_probe`, substituable dans les tests). C'est le seul 
 
 ## Partage en direct
 
-Le partage en direct est réparti sur trois crates et l'application (détails : [SHARING.md](SHARING.md)).
+Le partage en direct est réparti sur quatre crates et l'application (détails : [SHARING.md](SHARING.md)).
 
 - `inkboard-session` : le protocole, indépendant du réseau et de l'interface ; il se compile en natif et pour `wasm32`. `proto` contient les messages versionnés, `codec` leur encodage,
   `crypto` le lien d'invitation et le chiffrement de bout en bout (ChaCha20-Poly1305, une clé pour le lien d'édition et une pour le lien en lecture seule, par-dessus le chiffrement propre au transport).
   `sequencer` est le côté hôte de la cohérence (il ordonne les modifications acceptées, ignore les doublons, répond à « qu'ai-je manqué ») ; `client` est l'invité optimiste ; `limits` valide tout ce qu'envoie un invité.
 - `inkboard-net` : le transport, `inkboard_session::transport` au-dessus d'iroh (QUIC, chemin direct ou relais ; relais publics n0 par défaut, liste personnalisée, ou aucun), et son équivalent navigateur (côté invité seulement, via un relais).
 - `inkboard-crowd` : tests de charge avec des invités simulés, chacun étant le vrai `Client` avec une liaison dégradée (latence, perte, gel) ; le côté hôte est dans `inkboard-app` (`tests_crowd`).
-- Le gestionnaire d'hôte (permissions, quotas, relais) et le côté invité vivent dans `inkboard-app` (`session_host.rs`, `session_guest.rs`).
+- `inkboard-host` : le gestionnaire d'hôte (accord, permissions, quotas, relais, annulation par auteur). Il n'a pas d'interface : son appelant possède l'`Editor`, accepte les arrivants, appelle `poll` avec une horloge et fournit les textes traduits (`HostConfig::text`).
+- L'application fait avancer l'hôte à chaque image (`session_host.rs` réexporte la crate et ajoute ce qui lui est propre) ; le côté invité vit dans `inkboard-app` (`session_guest.rs`).
 
 ### Pourquoi egui ?
 
@@ -98,6 +99,7 @@ accessibilité limitée. Si le rendu devait dépasser egui
 | `inkboard-mcp` | session complète sur le vrai binaire (poignée de main, outils, confinement à la racine, exports, ressources et notifications) ; le mode direct et `board_changes` en direct sont testés dans `inkboard-app` (édition annulable, ciblage du fichier ouvert, jeton, ressources et notifications, changements et images) |
 | `inkboard-app` | création, déplacement avec flèches liées, redimensionnement, rotation, lasso, gomme, annulation d'un geste, texte, tableaux, import, zoom ; **texte riche** (frappe, sélection au clavier, gras/couleur/surlignage) ; **raccourcis** (réaffectation, retrait, enregistrement d'une touche, persistance, raccourcis en édition) ; **points de passage**, contournement d'obstacles, bloc de code (coloré), formule composée (insertion, modification, export teinté), vote, gomme du stylet, présentation, minuteur, presse-papiers, stylet, langues ; **partage en direct** (hôte, invité, images, de bout en bout, foules simulées) ; régression visuelle (`tests_visual`, exécutée par le seul workflow `Visual`) |
 | `inkboard-session` | protocole, chiffrement, entrées hostiles envoyées par un invité |
+| `inkboard-host` | une session menée sans interface (arrivée, modifications dans les deux sens, arrêt), textes traduits, noms affichés |
 | `inkboard-net` | transport en boucle locale, politique de relais et diagnostics, format sur le réseau |
 | `inkboard-crowd` | tableaux de départ, PNG générés, profils de charge et statistiques |
 | `inkboard-cli` | sauvegarde interrompue par un arrêt brutal, extensions de fichier natives, métadonnées de publication |
