@@ -90,6 +90,19 @@ L'application ouvre un serveur local sur `127.0.0.1` (port éphémère, jamais e
 d'interface. Une demande sans jeton valide est refusée sans rien exécuter. Les chemins (`path`, `output`) sont résolus et confinés à `--root` par `inkboard-mcp`
 avant la transmission. Options : `--no-live` désactive le mode direct ; `--live-file` change le fichier de découverte.
 
+### Un tableau servi par `inkboard-server`
+
+`inkboard-server serve <tableau ou dossier> --agent` publie son propre fichier de découverte : donnez-le avec `--live-file` (et le dossier
+avec `--root`). Les outils et le protocole sont les mêmes ; voir [SERVER.md](SERVER.md#un-agent-sur-le-serveur---agent) pour ce que le
+serveur refuse et signale comme non fiable.
+
+En mode fichier, `inkboard-mcp` n'écrit jamais un tableau tenu par un serveur, ni rien dans un dossier tenu par un serveur, sauf un nouveau
+tableau `.inkboard` créé par `create_board` (sans `overwrite`) : l'erreur indique d'utiliser `--live-file`. Un tableau lu depuis son
+fichier pendant qu'un serveur le tient porte `untrusted_text`. Les noms des fichiers du serveur sont refusés en lecture comme en écriture,
+même sans serveur en marche : `.inkboard-server*` (dont le dossier `.inkboard-server/`), `*.serve`, `*.links`, `*.lock`, `*.live.json`.
+
+Avec un dossier servi, `inkboard://live` ne sert qu'aux notifications : sa lecture demande un `path`, elle répond donc par une erreur.
+
 ## Outils
 
 | Outil | Rôle |

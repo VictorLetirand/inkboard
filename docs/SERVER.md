@@ -90,6 +90,72 @@ links. Conversely, `serve <file>` refuses the `.serve` file of a folder.
 backtick: put it between single quotes, never double quotes (a name that holds an apostrophe needs your shell's own way of writing
 it). The `.links` files give no ready-made command for that reason.
 
+## An agent on the server (`--agent`)
+
+An MCP agent running **on the same machine** can draw on the served boards with the usual [`inkboard-mcp`](MCP.md) program and its
+usual tools. Guests see its changes as they happen, and where it works. Nothing of this exists without `--agent`: no port is opened.
+
+```bash
+inkboard-server serve boards/ --agent
+```
+
+Then configure the agent's MCP client with the command `inkboard-mcp` and the arguments
+
+```
+--root boards/ --live-file boards/.inkboard-server.live.json
+```
+
+For one board, `serve plan.inkboard --agent` publishes `plan.inkboard.live.json`. The server says which file at start. Without
+`--live-file`, `inkboard-mcp` talks to the application, not to the server. With Docker the agent runs inside the container (the port is
+never published):
+
+```bash
+docker run -d --name boards -v "$PWD/boards:/data" inkboard-server serve /data --agent
+docker exec -i boards inkboard-mcp --root /data --live-file /data/.inkboard-server.live.json
+```
+
+**Which board.** `path` names it. For a folder it is required; for one board it is optional. A path in the served folder that is not
+served (refused name, over `--max-boards`, in a sub-folder, missing) is an error. A path outside the folder is handled by
+`inkboard-mcp` itself on the file, within `--root`. The server only takes absolute paths: run `inkboard-mcp` with `--root`.
+
+**What it does.** The agent writes as the host. A guest's undo only takes back that guest's own changes, and leaves alone what the agent
+changed afterwards. The agent has no undo of its own: going back means a [restore point](#restore-points). Changes are saved like
+those of guests (`save_board` writes at once). The log says `agent: <tool> on <board>`, never an argument, a text or the token.
+
+**What guests wrote is untrusted.** Anyone with a link can put text on a board, including text meant to make the agent read or overwrite
+files. Every answer of the server therefore carries `untrusted_text`, and objects last changed by a guest of the running session carry
+`author`. The server always refuses `export`, `add_image` and `render` with `output`; `render` without `output` works. In the served
+folder the agent may create a new `.inkboard` board (served within 5 seconds) but never overwrite a file. These rules only bind the
+Inkboard tools: an agent that also has a shell or file tools is not restrained by them. Do not give it more than it needs.
+
+**Who can reach it.** The port is on `127.0.0.1`: every account of the machine can connect to it, and only the token protects it. The
+token is new at each start and is in the discovery file, readable by its owner only on Linux and macOS (on Windows the rights of the
+folder apply). The file is removed when the server stops; after a crash a stale one remains, which the next start with `--agent`
+replaces. After three wrong tokens each further one waits a second, and the log mentions them at most once a minute.
+
+**One call at a time.** The server runs one call per turn of its loop, and **nothing else is served while a call runs**: a very large
+`render` or `batch` makes the guests of every board wait. A call that cannot be answered in 29 seconds gets "the server is busy". A turn
+longer than 2 seconds is logged.
+
+## Restore points
+
+With `--agent`, the server keeps a copy of a board before the agent changes it: before the first change of a session (a session ends
+after ten minutes without a change from the agent) and before any call that deletes something. If the copy cannot be written, the call is
+refused and nothing changes. The 20 newest are kept per board, in `.inkboard-server/restore/` beside the board; while a session lasts
+the copy it started from is not removed to make room.
+
+To list them, or to put one back **with the server stopped**:
+
+```bash
+inkboard-server restore boards/plan.inkboard
+inkboard-server restore boards/plan.inkboard auto-001800000000-000.inkboard.json
+```
+
+A restore replaces the whole board, **including what guests did after the point**. What the file held is first kept as a new point (or, if
+it could not be read, as a `damaged-...` file beside the points), so a restore can be taken back. Points are found by the absolute path
+of the board: name it as it was served. After moving or renaming a folder or a board, its former points stay on disk but are no longer
+listed for it.
+
 ## Options
 
 | Option | Effect |
@@ -103,6 +169,7 @@ it). The `.links` files give no ready-made command for that reason.
 | `--new-links` | new link keys: the links given so far stop working. For a folder: `--new-links <name>` or `--new-links --all` |
 | `--show-links` | also print the links |
 | `--web-page <url>` | page the browser links open |
+| `--agent` | let an agent on this machine draw, through `inkboard-mcp` ([above](#an-agent-on-the-server---agent)) |
 
 ## A link is access
 
@@ -118,6 +185,8 @@ each board opens with its own keys only.
 | `<board>.serve` | the server's network identity, the two link keys, the relay. **Secret**: with it, anyone can pose as this server. Back it up if you want the links to survive a new machine. |
 | `<board>.links` | the links, rewritten at each start. **Secret** as well. |
 | `<board>.lock` | lets one server only serve a board |
+| `<board>.live.json` | with `--agent`: port, token and process of the local server. **Secret**; removed at stop. |
+| `.inkboard-server/restore/` | with `--agent`: restore points |
 
 For a folder, `<name>.inkboard.serve` only holds the board's name, its two link keys, a counter and, while the board is missing, since
 when. The folder gets:
@@ -127,6 +196,8 @@ when. The folder gets:
 | `.inkboard-server.json` | the server's network identity, the relay, the number of starts. **Secret**: back it up with the `.serve` files. |
 | `.inkboard-server.lock` | lets one server only serve the folder |
 | `.inkboard-server/removed/` | unwritten changes of boards removed while served; the server never deletes them |
+| `.inkboard-server.live.json` | with `--agent`: port, token and process of the local server. **Secret**; removed at stop. |
+| `.inkboard-server/restore/` | with `--agent`: restore points; they stay when a board is removed |
 
 On Linux and macOS the files holding secrets are readable by their owner only; on Windows the rights of the folder apply. The log never
 holds a key, a link or anything of a board's content; it does show the names guests choose.
@@ -153,7 +224,7 @@ Links also carry the addresses of the server (public and local), so that guests 
 them. `--hide-addresses` leaves them out: guests then go through the relay, though a guest that gets connected may still learn them
 when a direct path is set up.
 
-No port has to be opened, and the server serves no web page: browser links open the published page, which must speak the same version
+No port has to be opened (`--agent` listens on `127.0.0.1` only), and the server serves no web page: browser links open the published page, which must speak the same version
 of the sharing protocol as the server.
 
 ## Limits

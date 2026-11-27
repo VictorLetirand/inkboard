@@ -91,6 +91,19 @@ The application opens a local server on `127.0.0.1` (ephemeral port, never expos
 thread. A request without a valid token is refused without running anything. Paths (`path`, `output`) are resolved and confined to `--root` by `inkboard-mcp`
 before forwarding. Options: `--no-live` disables live mode; `--live-file` changes the discovery file.
 
+### A board served by `inkboard-server`
+
+`inkboard-server serve <board or folder> --agent` publishes its own discovery file; give it with `--live-file` (and the folder with
+`--root`). Tools and protocol are the same; see [SERVER.md](SERVER.md#an-agent-on-the-server---agent) for what the server refuses and
+marks untrusted.
+
+In file mode, `inkboard-mcp` never writes a board a server holds, nor anything in a folder a server holds, except a new `.inkboard`
+board made by `create_board` (no `overwrite`): the error says to use `--live-file`. A board read from its file while a server holds it
+carries `untrusted_text`. The names of a server's own files are refused for reading and writing, even when no server runs:
+`.inkboard-server*` (including the `.inkboard-server/` folder), `*.serve`, `*.links`, `*.lock`, `*.live.json`.
+
+With a served folder, `inkboard://live` only serves for notifications: reading it needs a `path`, so it answers with an error.
+
 ## Tools
 
 | Tool | Purpose |

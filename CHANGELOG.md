@@ -9,11 +9,13 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 - **A board server without a screen:** `inkboard-server serve plan.inkboard` shares a board from a machine that has none, saves it as guests work, and keeps its links across restarts. Anyone who holds a link gets in with its rights. Built from the source or with Docker; see [docs/SERVER.md](docs/SERVER.md).
 - **A whole folder of boards from one server:** `inkboard-server serve boards/` serves every `.inkboard` file of the folder with one network identity, each board keeping its own links, guests and file. Files added or removed are picked up while it runs, and a board gone for 5 minutes loses its links; `--max-boards` bounds them and `--new-links <name>` or `--new-links --all` renews links. Links made by serving a board alone are not taken over by a folder. The application and the web page need no change.
+- **An agent on the board server:** with `inkboard-server serve ... --agent`, an MCP agent on the same machine draws on the served boards through `inkboard-mcp --live-file`; guests see it work. What it reads from a board is marked as untrusted, it cannot export or add image files, and the server keeps a restore point before its changes. `inkboard-server restore <board>` lists them and puts one back with the server stopped. See [docs/SERVER.md](docs/SERVER.md).
 - **Restore points:** "Create restore point" in the main menu saves a full copy of the board (text being typed included), and "Restore points…" lists the copies of the current board with their age, kind (manual or automatic) and page count. An automatic point is made at most every ten minutes, and only if the board changed. The last 20 manual and 20 automatic points are kept per board. Opening a point never overwrites a file: it opens as a new unsaved board, and the board it replaces is kept first as an automatic point. Not available in the browser, nor while hosting or joining a shared session.
 - **Find in board (Ctrl+F):** a small search bar looks for text in shapes, notes, texts, code blocks, table cells, arrow labels and formula sources on every page. Enter and Shift+Enter go to the next and previous result, the board jumps to its page and centers it, and Esc closes the bar. It never modifies the board and also works in read-only mode.
 
 ### Changed
 
+- **MCP, files of a server:** `inkboard-mcp` does not write a board served by `inkboard-server`, or anything in a served folder except a new board, and refuses to read or write names reserved for a server's files (`*.serve`, `*.links`, `*.lock`, `*.live.json`, `.inkboard-server*`).
 - **Live sharing protocol v7:** update every app that hosts or joins a session. From this version on, a neighbouring version joins read-only instead of being refused, with a message telling the guest to update Inkboard (or reload the page) to edit.
 - **File format version 3:** a board that uses shadow, SVG recoloring, arrowhead size, stroke arrows, connector attachment side, label position or vertical text alignment is now saved as version 3, so versions before 0.2.0 refuse it cleanly instead of silently dropping those settings. A board that uses none of them is saved exactly as before (version 2).
 - **Empty board help:** an empty board now shows a discreet hint (pick a tool, double-click to type, and the shortcut to open a draw.io, Excalidraw or Mermaid file). It disappears with the first object and is never part of a screenshot or export.
@@ -22,6 +24,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Fixed
 
+- **Live mode (MCP), shared boards:** an `add_image` written `inkboard_add_image` inside a `batch` is now refused like `add_image` while guests can edit.
 - **Automatic backup:** a failed backup (full disk, unreadable folder) is now reported by a message, once, instead of being ignored silently.
 - **Live mode (MCP):** the token that protects the local server now comes from the operating system's random source, and on Linux and macOS the file that holds it is readable by its owner only.
 

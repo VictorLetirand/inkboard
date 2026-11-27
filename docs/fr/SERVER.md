@@ -94,6 +94,77 @@ caractères que votre terminal lit comme des commandes, tels que `$` ou un accen
 jamais entre guillemets (un nom qui contient une apostrophe demande l'écriture propre à votre terminal). C'est pourquoi les fichiers
 `.links` ne donnent aucune commande toute faite.
 
+## Un agent sur le serveur (`--agent`)
+
+Un agent MCP lancé **sur la même machine** peut dessiner sur les tableaux servis avec le programme habituel [`inkboard-mcp`](MCP.md) et
+ses outils habituels. Les invités voient ses modifications en direct, et l'endroit où il travaille. Sans `--agent`, rien de tout cela
+n'existe : aucun port n'est ouvert.
+
+```bash
+inkboard-server serve boards/ --agent
+```
+
+Configurez ensuite le client MCP de l'agent avec la commande `inkboard-mcp` et les arguments
+
+```
+--root boards/ --live-file boards/.inkboard-server.live.json
+```
+
+Pour un seul tableau, `serve plan.inkboard --agent` publie `plan.inkboard.live.json`. Le serveur indique le fichier au démarrage. Sans
+`--live-file`, `inkboard-mcp` s'adresse à l'application, pas au serveur. Avec Docker, l'agent tourne dans le conteneur (le port n'est
+jamais publié) :
+
+```bash
+docker run -d --name boards -v "$PWD/boards:/data" inkboard-server serve /data --agent
+docker exec -i boards inkboard-mcp --root /data --live-file /data/.inkboard-server.live.json
+```
+
+**Quel tableau.** `path` le désigne. Pour un dossier il est obligatoire ; pour un seul tableau il est facultatif. Un chemin du dossier
+servi qui n'est pas servi (nom refusé, au-delà de `--max-boards`, dans un sous-dossier, absent) est une erreur. Un chemin hors du dossier
+est traité par `inkboard-mcp` lui-même sur le fichier, dans la limite de `--root`. Le serveur n'accepte que des chemins absolus : lancez
+`inkboard-mcp` avec `--root`.
+
+**Ce qu'il fait.** L'agent écrit en tant qu'hôte. L'annulation d'un invité ne retire que ses propres modifications, et laisse tel quel ce
+que l'agent a changé ensuite. L'agent n'a pas d'outil d'annulation : revenir en arrière passe par un
+[point de restauration](#points-de-restauration). Les modifications sont enregistrées comme celles des invités (`save_board` écrit tout de
+suite). Le journal dit `agent: <outil> on <tableau>`, jamais un argument, un texte ni le jeton.
+
+**Ce que les invités écrivent n'est pas fiable.** Quiconque a un lien peut poser du texte sur un tableau, y compris pour pousser l'agent à
+lire ou écraser des fichiers. Chaque réponse du serveur porte donc `untrusted_text`, et les objets modifiés en dernier par un invité de la
+session en cours portent `author`. Le serveur refuse toujours `export`, `add_image` et `render` avec `output` ; `render` sans `output`
+reste permis. Dans le dossier servi, l'agent peut créer un nouveau tableau `.inkboard` (servi dans les 5 secondes) mais jamais écraser un
+fichier. Ces règles ne lient que les outils d'Inkboard : un agent qui dispose aussi d'un terminal ou d'outils de fichiers n'est pas
+retenu par elles. Ne lui donnez pas plus que nécessaire.
+
+**Qui peut l'atteindre.** Le port est sur `127.0.0.1` : tous les comptes de la machine peuvent s'y connecter, et seul le jeton protège. Le
+jeton change à chaque démarrage et figure dans le fichier de découverte, lisible par son seul propriétaire sous Linux et macOS (sous
+Windows, les droits du dossier s'appliquent). Le fichier est supprimé à l'arrêt ; après un plantage il en reste un périmé, que le
+démarrage suivant avec `--agent` remplace. Après trois jetons faux, chaque autre attend une seconde, et le journal les signale au plus une
+fois par minute.
+
+**Un appel à la fois.** Le serveur exécute un appel par tour de boucle, et **rien d'autre n'est servi pendant qu'un appel tourne** : un très
+gros `render` ou `batch` fait attendre les invités de tous les tableaux. Un appel sans réponse après 29 secondes reçoit « the server is
+busy ». Un tour de plus de 2 secondes est signalé dans le journal.
+
+## Points de restauration
+
+Avec `--agent`, le serveur garde une copie du tableau avant que l'agent ne le modifie : avant la première modification d'une séance (une
+séance se termine après dix minutes sans modification de l'agent) et avant tout appel qui supprime quelque chose. Si la copie ne peut pas
+être écrite, l'appel est refusé et rien ne change. Les 20 plus récentes sont gardées par tableau, dans `.inkboard-server/restore/` à côté
+du tableau ; tant que la séance dure, la copie de son début n'est pas supprimée pour faire de la place.
+
+Pour les lister, ou en remettre une, **serveur arrêté** :
+
+```bash
+inkboard-server restore boards/plan.inkboard
+inkboard-server restore boards/plan.inkboard auto-001800000000-000.inkboard.json
+```
+
+Une restauration remplace tout le tableau, **y compris ce que les invités ont fait après le point**. Le contenu du fichier est d'abord
+gardé comme nouveau point (ou, s'il est illisible, comme fichier `damaged-...` à côté des points) : une restauration peut donc être
+défaite. Les points sont retrouvés par le chemin absolu du tableau : désignez-le comme il était servi. Après le déplacement ou le
+renommage d'un dossier ou d'un tableau, ses anciens points restent sur le disque mais ne sont plus listés pour lui.
+
 ## Options
 
 | Option | Effet |
@@ -107,6 +178,7 @@ jamais entre guillemets (un nom qui contient une apostrophe demande l'écriture 
 | `--new-links` | nouvelles clés : les liens déjà donnés ne marchent plus. Pour un dossier : `--new-links <nom>` ou `--new-links --all` |
 | `--show-links` | affiche aussi les liens |
 | `--web-page <url>` | page ouverte par les liens navigateur |
+| `--agent` | permet à un agent de la machine de dessiner, par `inkboard-mcp` ([ci-dessus](#un-agent-sur-le-serveur---agent)) |
 
 ## Un lien vaut accès
 
@@ -131,6 +203,8 @@ manque, depuis quand. Le dossier reçoit :
 | `.inkboard-server.json` | identité réseau du serveur, relais, nombre de démarrages. **Secret** : sauvegardez-le avec les fichiers `.serve`. |
 | `.inkboard-server.lock` | un seul serveur par dossier |
 | `.inkboard-server/removed/` | modifications non écrites de tableaux retirés pendant qu'ils étaient servis ; le serveur ne les supprime jamais |
+| `.inkboard-server.live.json`, `<tableau>.live.json` | avec `--agent` : port, jeton et processus du serveur local. **Secret** ; supprimé à l'arrêt. |
+| `.inkboard-server/restore/` | avec `--agent` : points de restauration ; ils restent quand un tableau est retiré |
 
 Sous Linux et macOS, les fichiers qui contiennent des secrets ne sont lisibles que par leur propriétaire ; sous Windows, les droits du
 dossier s'appliquent. Le journal ne contient jamais de clé, de lien ni de contenu d'un tableau ; il montre les noms choisis par les
