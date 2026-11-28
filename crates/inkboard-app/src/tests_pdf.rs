@@ -2,7 +2,7 @@
 
 use crate::tests::T;
 use crate::tests_ui::isolated_in;
-use eframe::egui::{Event, Key};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use egui_kittest::kittest::Queryable;
 use inkboard_core::*;
 use std::path::PathBuf;
@@ -246,7 +246,9 @@ fn escape_that_leaves_a_text_or_closes_another_box_does_not_cancel_the_import() 
     t.h.key_press(Key::Escape);
     t.h.step();
     t.h.step();
-    assert!(t.app().pdf_job.is_some(), "still reading after Escape closed the box");
+    assert!(t.app().pdf_job.is_some(), "still reading after Escape in a box");
+    // Escape does not close this box in the harness, and the pages wait while it is open
+    t.app().dialog = None;
     finish(&mut t, 60);
     assert_eq!(t.app().ed.doc.pages.len(), 61);
 }
@@ -275,4 +277,49 @@ fn the_entry_that_opens_a_file_dialog_ends_with_an_ellipsis_in_both_languages() 
     let at = table.find("(\"Import a PDF to annotate").unwrap();
     let line = &table[at..table[at..].find('\n').map_or(table.len(), |n| at + n)];
     assert!(line.contains("\u{2026}\"),"), "the French text ends with an ellipsis: {line}");
+}
+
+#[test]
+fn the_pages_wait_while_a_box_is_open_and_a_formula_being_edited_is_kept() {
+    let mut t = app();
+    t.app().insert_formula("x^2", None).unwrap();
+    let id = t.app().ed.doc.pages[0].objects[0].id.clone();
+    t.app().start_pdf_import(&pdf_file("formula.pdf", 2));
+    t.app().dialog = Some(crate::app::Dialog::Formula { src: "y^3".to_owned(), editing: Some(id.clone()), preview: crate::app::FormulaPreview::default() });
+    frames_for(&mut t, 2_000);
+    assert_eq!(t.app().ed.doc.pages.len(), 1, "nothing is added while a box is open");
+    assert!(t.app().pdf_job.is_some(), "the import waits");
+    t.h.get_by_label("Apply").click();
+    t.h.step();
+    finish(&mut t, 30);
+    assert_eq!(t.app().ed.doc.pages.len(), 3, "the pages arrive once the box is closed");
+    let Kind::Image(image) = &t.app().ed.doc.pages[0].get(&id).unwrap().kind else { unreachable!() };
+    assert_eq!(image.latex.as_deref(), Some("y^3"), "what was typed is applied");
+}
+
+#[test]
+fn the_pages_wait_while_a_style_value_is_held_and_the_change_keeps_its_own_undo_step() {
+    let mut t = app();
+    let a = t.add_rect(400.0, 300.0, 100.0, 80.0);
+    t.app().sel = vec![a.clone()];
+    t.h.step();
+    let width = |t: &mut T| t.app().ed.doc.pages[0].get(&a).unwrap().style.width;
+    let before = width(&mut t);
+    t.app().start_pdf_import(&pdf_file("slider.pdf", 2));
+    // the pointer held on the style panel, a value being slid
+    let at = pos2(30.0, 200.0);
+    t.h.event(Event::PointerMoved(at));
+    t.h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    t.h.step();
+    t.app().live_apply(&|o| o.style.width = 9.0);
+    frames_for(&mut t, 2_000);
+    assert!(t.app().drag.is_none() && t.app().prop_edit.is_some(), "a value is held, not a gesture on the board");
+    assert_eq!(t.app().ed.doc.pages.len(), 1, "nothing is added while a value is held");
+    t.h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    finish(&mut t, 30);
+    assert_eq!(t.app().ed.doc.pages.len(), 3);
+    assert!(t.app().ed.undo());
+    assert_eq!((t.app().ed.doc.pages.len(), width(&mut t)), (1, 9.0), "the last step is the import");
+    assert!(t.app().ed.undo());
+    assert!((width(&mut t) - before).abs() < f64::EPSILON, "the one before is the style");
 }

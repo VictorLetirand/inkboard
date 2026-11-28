@@ -37,7 +37,7 @@ pub struct PdfJob {
     drawn: usize,
     failed: usize,
     bytes: usize,
-    /// Every page is drawn: they are added as soon as no text is being typed and no gesture is under way.
+    /// Every page is drawn: they are added as soon as nothing is being typed, held or filled in.
     finished: bool,
 }
 
@@ -160,8 +160,12 @@ impl App {
         if let Some(why) = failure {
             return self.toast(&failure_text(&why));
         }
-        // the pages wait for the end of what the user is doing: a text being typed is never cut short
-        if job.finished && self.editing.is_none() && self.drag.is_none() {
+        // The pages wait for the end of what the user is doing: they change the current page, so a text being typed, an open box or a
+        // style value being slid would lose what it holds.
+        let holding = self.prop_edit.is_some() && ctx.input(|i| i.pointer.any_down());
+        if job.finished && self.editing.is_none() && self.drag.is_none() && self.dialog.is_none() && !holding {
+            // a value let go but not yet recorded is recorded first, on the page it was set on
+            self.live_end();
             return self.apply_pdf(&job);
         }
         let mut cancelled = false;
