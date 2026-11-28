@@ -357,8 +357,8 @@ const PAGES_MARGIN: f32 = 12.0;
 const CARD_PAD: f32 = 10.0;
 /// From this many pages the page list of the compact mode gets a search field.
 const PAGES_SEARCH: usize = 12;
-/// Previous page, next page, and the mark of the list of pages.
-pub const PAGE_SIGNS: [&str; 3] = ["◀", "▶", "▼"];
+/// Previous page and next page (the mark of the list of pages is drawn: no font has it everywhere).
+pub const PAGE_SIGNS: [&str; 2] = ["◀", "▶"];
 /// Below this room between the two bottom cards, the pages go on a row of their own above them.
 const PAGES_MIN: f32 = 200.0;
 
@@ -528,7 +528,9 @@ fn compact_pages(app: &mut App, ui: &mut Ui, pages: &[(Id, String)], room: f32) 
     let (rect, resp) = ui.allocate_exact_size(vec2(width, TAB_H), Sense::click());
     ui.painter().rect_filled(rect, 8.0, if resp.hovered() { pal.ui2 } else { pal.acbg });
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - gal.size().y / 2.0), gal, pal.ac);
-    ui.painter().text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, PAGE_SIGNS[2], FontId::proportional(9.0), pal.ac);
+    let tip = egui::pos2(rect.right() - 13.0, rect.center().y + 2.5);
+    let mark = vec![tip + vec2(-4.0, -5.0), tip + vec2(4.0, -5.0), tip];
+    ui.painter().add(egui::Shape::convex_polygon(mark, pal.ac, Stroke::NONE));
     let resp = resp.on_hover_text(name);
     resp.context_menu(|ui| page_menu(app, ui, id, name, pages.len()));
     egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(240.0).show(|ui| {
