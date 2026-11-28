@@ -2,6 +2,7 @@
 
 use crate::tests::T;
 use crate::tests_ui::isolated_in;
+use eframe::egui::{Event, Key};
 use egui_kittest::kittest::Queryable;
 use inkboard_core::*;
 use std::path::PathBuf;
@@ -20,7 +21,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 /// A PDF of `pages` pages (200 x 100 points) written to a file.
-fn pdf_file(name: &str, pages: usize) -> PathBuf {
+pub(crate) fn pdf_file(name: &str, pages: usize) -> PathBuf {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="#ffffff"/><rect x="20" y="20" width="100" height="40" fill="#cc0000"/></svg>"##;
     let bytes = inkboard_formats::raster::svgs_to_pdf(&vec![svg.to_owned(); pages]).expect("a PDF");
     let path = temp(name);
@@ -176,4 +177,102 @@ fn replacing_the_board_while_a_pdf_is_being_read_cancels_it() {
         }
         assert_eq!(t.app().ed.doc.pages.len(), 1, "nothing arrived on the new board");
     });
+}
+
+/// Frames for `ms` milliseconds, the import going on beside them.
+fn frames_for(t: &mut T, ms: u64) {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(ms) {
+        t.h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn text_of(t: &mut T, id: &Id) -> String {
+    let Kind::Box(b) = &t.app().ed.doc.pages[0].get(id).unwrap().kind else { unreachable!() };
+    b.label.text.to_plain()
+}
+
+#[test]
+fn the_pages_wait_for_the_end_of_a_text_being_typed_and_the_text_is_kept() {
+    let mut t = app();
+    let a = t.add_rect(100.0, 100.0, 400.0, 120.0);
+    t.app().start_pdf_import(&pdf_file("typing.pdf", 2));
+    t.app().start_editing(&a, None);
+    t.h.step();
+    t.h.event(Event::Text("typed while it reads".to_owned()));
+    frames_for(&mut t, 2_000);
+    assert_eq!(t.app().ed.doc.pages.len(), 1, "nothing is added while a text is being typed");
+    assert!(t.app().pdf_job.is_some(), "the import waits, with its window");
+    assert!(t.app().editing.is_some(), "the typing is not ended for it");
+    t.h.event(Event::Text(" and more".to_owned()));
+    t.h.step();
+    t.app().commit_editing();
+    finish(&mut t, 30);
+    assert_eq!(t.app().ed.doc.pages.len(), 3, "the pages arrive once the typing is over");
+    assert_eq!(text_of(&mut t, &a), "typed while it reads and more");
+}
+
+#[test]
+fn the_pages_wait_for_a_gesture_in_progress() {
+    let mut t = app();
+    t.app().start_pdf_import(&pdf_file("gesture.pdf", 2));
+    t.app().drag = Some(crate::tools::Drag::Pan { from: eframe::egui::pos2(0.0, 0.0), view: View { x: 0.0, y: 0.0, zoom: 1.0 } });
+    frames_for(&mut t, 2_000);
+    assert_eq!(t.app().ed.doc.pages.len(), 1, "nothing is added during a gesture");
+    assert!(t.app().pdf_job.is_some());
+    t.app().drag = None;
+    finish(&mut t, 30);
+    assert_eq!(t.app().ed.doc.pages.len(), 3);
+}
+
+#[test]
+fn escape_that_leaves_a_text_or_closes_another_box_does_not_cancel_the_import() {
+    let mut t = app();
+    let a = t.add_rect(100.0, 100.0, 400.0, 120.0);
+    t.app().start_pdf_import(&pdf_file("escape-text.pdf", 60));
+    t.app().start_editing(&a, None);
+    t.h.step();
+    t.h.key_press(Key::Escape);
+    t.h.step();
+    t.h.step();
+    assert!(t.app().pdf_job.is_some(), "still reading after Escape left the text");
+    finish(&mut t, 60);
+    assert_eq!(t.app().ed.doc.pages.len(), 61);
+    let mut t = app();
+    t.app().start_pdf_import(&pdf_file("escape-box.pdf", 60));
+    t.app().dialog = Some(crate::app::Dialog::ConfirmNew);
+    t.h.step();
+    t.h.key_press(Key::Escape);
+    t.h.step();
+    t.h.step();
+    assert!(t.app().pdf_job.is_some(), "still reading after Escape closed the box");
+    finish(&mut t, 60);
+    assert_eq!(t.app().ed.doc.pages.len(), 61);
+}
+
+#[test]
+fn a_board_that_became_read_only_meanwhile_gets_no_pages() {
+    let mut t = app();
+    let before = t.app().ed.doc.clone();
+    t.app().start_pdf_import(&pdf_file("late-ro.pdf", 2));
+    t.app().ed.set_read_only(true);
+    finish(&mut t, 30);
+    assert_eq!(t.app().ed.doc, before, "nothing is written");
+    assert!(toast(&mut t).contains("read-only"), "{}", toast(&mut t));
+}
+
+/// The entry is below the visible part of the menu (the query cannot reach it), so the sources are read: the key of the menu, and the
+/// French entry that goes with it, end with the ellipsis of the other entries that open a dialog.
+#[test]
+fn the_entry_that_opens_a_file_dialog_ends_with_an_ellipsis_in_both_languages() {
+    for (name, source) in [("chrome.rs", include_str!("chrome.rs")), ("i18n_fr.rs", include_str!("i18n_fr.rs"))] {
+        let key = "\"Import a PDF to annotate";
+        let at = source.find(key).unwrap_or_else(|| panic!("{name}: the key is there")) + key.len();
+        assert_eq!(source[at..].chars().next(), Some('\u{2026}'), "{name}: the key ends with an ellipsis, not a dot");
+    }
+    let table = include_str!("i18n_fr.rs");
+    let at = table.find("(\"Import a PDF to annotate").unwrap();
+    let line = &table[at..table[at..].find('\n').map_or(table.len(), |n| at + n)];
+    assert!(line.contains("\u{2026}\"),"), "the French text ends with an ellipsis: {line}");
 }

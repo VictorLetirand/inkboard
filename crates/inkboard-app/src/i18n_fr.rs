@@ -412,7 +412,7 @@ pub const FR: &[(&str, &str)] = &[
     ("{} arrow(s) not linked to two shapes", "{} flèche(s) non liée(s) à deux formes"),
     ("{} object(s) on hidden layers", "{} objet(s) sur des calques masqués"),
     ("Zoom into links", "Zoomer dans les liens"),
-    ("Import a PDF to annotate.", "Importer un PDF à annoter…"),
+    ("Import a PDF to annotate…", "Importer un PDF à annoter…"),
     ("The PDF cannot be read.", "Le PDF ne peut pas être lu."),
     ("The file is not a PDF.", "Le fichier n'est pas un PDF."),
     ("The file is larger than {} MB.", "Le fichier dépasse {} Mo."),

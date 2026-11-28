@@ -37,6 +37,8 @@ pub struct PdfJob {
     drawn: usize,
     failed: usize,
     bytes: usize,
+    /// Every page is drawn: they are added as soon as no text is being typed and no gesture is under way.
+    finished: bool,
 }
 
 impl PdfJob {
@@ -120,7 +122,7 @@ impl App {
         if std::thread::Builder::new().name("inkboard-pdf".to_owned()).spawn(move || work(&file, &tx, &flag)).is_err() {
             return self.toast(&t("The PDF cannot be read."));
         }
-        self.pdf_job = Some(PdfJob { rx, cancel, name, sizes: Vec::new(), pictures: Vec::new(), drawn: 0, failed: 0, bytes: 0 });
+        self.pdf_job = Some(PdfJob { rx, cancel, name, sizes: Vec::new(), pictures: Vec::new(), drawn: 0, failed: 0, bytes: 0, finished: false });
     }
 
     /// Ends the import, if there is one: nothing of it reaches the board. Called when the board it was for is replaced.
@@ -131,7 +133,6 @@ impl App {
     /// Takes what the thread has drawn, shows the progress and, once the pages are all there, adds them to the board.
     pub fn poll_pdf(&mut self, ctx: &egui::Context) {
         let Some(mut job) = self.pdf_job.take() else { return };
-        let mut done = false;
         let mut failure = None;
         while let Ok(message) = job.rx.try_recv() {
             match message {
@@ -153,13 +154,14 @@ impl App {
                     job.failed += 1;
                 }
                 Msg::Failed(why) => failure = Some(why),
-                Msg::Done => done = true,
+                Msg::Done => job.finished = true,
             }
         }
         if let Some(why) = failure {
             return self.toast(&failure_text(&why));
         }
-        if done {
+        // the pages wait for the end of what the user is doing: a text being typed is never cut short
+        if job.finished && self.editing.is_none() && self.drag.is_none() {
             return self.apply_pdf(&job);
         }
         let mut cancelled = false;
@@ -170,7 +172,7 @@ impl App {
             ui.add(egui::ProgressBar::new(shown).text(if total == 0 { t("Opening the file...") } else { tr!("{} / {}", drawn, total) }));
             cancelled = ui.button(t("Cancel")).clicked();
         });
-        if cancelled || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if cancelled {
             return;
         }
         self.pdf_job = Some(job);
@@ -179,6 +181,10 @@ impl App {
 
     /// The pages of the PDF, added to the board in one step, each with its picture locked on a locked layer.
     fn apply_pdf(&mut self, job: &PdfJob) {
+        // what was true when the import began may not be any more
+        if self.view_only() || self.ed.is_read_only() || self.guest_active() || self.guest.is_some() {
+            return self.toast(&t("You have read-only access: this change was refused."));
+        }
         let first = self.ed.doc.pages.len();
         let layer = Id::from("pdf");
         let label = t("PDF page");

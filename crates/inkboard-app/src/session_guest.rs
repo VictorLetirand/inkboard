@@ -1634,6 +1634,8 @@ impl App {
     /// Starts a session as a guest. The board on screen is replaced by the host's once it accepts.
     pub fn start_guest(&mut self, session: GuestSession) {
         self.leave_guest();
+        // the pages of a PDF must not land in the board of somebody else
+        self.cancel_pdf();
         self.guest = Some(Box::new(session));
     }
 
