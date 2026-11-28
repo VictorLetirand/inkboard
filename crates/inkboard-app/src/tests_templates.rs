@@ -124,3 +124,30 @@ fn a_template_replaces_a_saved_board_at_once_and_asks_first_for_an_unsaved_one()
         assert!(!t.app().ed.undo(), "the history starts with the template");
     });
 }
+
+/// Relative luminance (WCAG) of a colour as shown on a light board.
+fn luminance(c: Color) -> f64 {
+    let (r, g, b) = c.resolve(false);
+    let part = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+}
+
+/// The text of a shape takes the colour of its outline: with a pale outline it cannot be read on the filling.
+#[test]
+fn the_texts_of_the_templates_can_be_read_on_their_filling() {
+    for template in &Template::ALL[1..] {
+        for o in &template.document().pages[0].objects {
+            let Kind::Box(b) = &o.kind else { continue };
+            // a sticky note writes its text in its own dark colour
+            if matches!(b.geom, BoxGeom::Sticky) || b.label.text.to_plain().is_empty() {
+                continue;
+            }
+            let (a, c) = (luminance(o.style.stroke), luminance(o.style.fill.expect("filled")));
+            let contrast = (a.max(c) + 0.05) / (a.min(c) + 0.05);
+            assert!(contrast >= 4.5, "{template:?} \"{}\": contrast {contrast:.1}", b.label.text.to_plain());
+        }
+    }
+}

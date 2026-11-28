@@ -49,7 +49,8 @@ impl Template {
 
 const WHITE: Color = Color::rgb(0xff, 0xff, 0xff);
 const PALE: Color = Color::rgb(0xf1, 0xf3, 0xf5);
-const GREY: Color = Color::rgb(0xad, 0xb5, 0xbd);
+/// Outlines, and so the texts, which take their colour: dark enough to be read on every filling below.
+const INK: Color = Color::rgb(0x49, 0x50, 0x57);
 const YELLOW: Color = Color::rgb(0xff, 0xec, 0x99);
 const GREEN: Color = Color::rgb(0xb2, 0xf2, 0xbb);
 const BLUE: Color = Color::rgb(0xa5, 0xd8, 0xff);
@@ -63,7 +64,7 @@ struct Builder {
 
 impl Builder {
     fn add(&mut self, geom: BoxGeom, (x, y, w, h): (f64, f64, f64, f64), fill: Color, label: Label) -> Id {
-        let style = Style { fill: Some(fill), stroke: GREY, width: 2.0, ..Style::default() };
+        let style = Style { fill: Some(fill), stroke: INK, width: 2.0, ..Style::default() };
         self.ed.insert(Object::new_box(geom, Frame::new(x, y, w, h), style, label))
     }
 
