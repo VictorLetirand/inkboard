@@ -6,7 +6,7 @@ use crate::style::{Align, Color, FontFamily, Style};
 use crate::svgcolor::Rgb;
 use crate::text::{Measurer, RichText, TextLayout, layout_rich};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -726,21 +726,24 @@ impl Page {
     /// objects where they are).
     #[must_use]
     pub fn frame_contents(&self, ids: &[Id], with_locked: bool) -> Vec<Id> {
-        let get = |id: &Id| self.get(id);
-        let mut carried: Vec<Id> = Vec::new();
-        let mut frames: Vec<Id> = ids.iter().filter(|id| self.get(id).is_some_and(Object::is_frame)).cloned().collect();
+        // sets and a table by identifier: a page of tens of thousands of objects must not be searched object by object
+        let by_id: HashMap<&Id, &Object> = self.objects.iter().map(|o| (&o.id, o)).collect();
+        let get = |id: &Id| by_id.get(id).copied();
+        let given: HashSet<&Id> = ids.iter().collect();
+        let mut carried: HashSet<&Id> = HashSet::new();
+        let mut frames: Vec<&Id> = ids.iter().filter(|id| get(id).is_some_and(Object::is_frame)).collect();
         while let Some(frame) = frames.pop() {
-            let Some(Kind::Box(b)) = self.get(&frame).map(|o| &o.kind) else { continue };
+            let Some(Kind::Box(b)) = get(frame).map(|o| &o.kind) else { continue };
             let area = b.frame.aabb();
             for o in &self.objects {
-                if o.id == frame || ids.contains(&o.id) || carried.contains(&o.id) || !self.is_visible(o) || (!with_locked && self.is_locked(o)) {
+                if &o.id == frame || given.contains(&o.id) || carried.contains(&o.id) || !self.is_visible(o) || (!with_locked && self.is_locked(o)) {
                     continue;
                 }
                 if area.contains_rect(&self.bounds_with(o, &get)) {
                     if o.is_frame() {
-                        frames.push(o.id.clone());
+                        frames.push(&o.id);
                     }
-                    carried.push(o.id.clone());
+                    carried.insert(&o.id);
                 }
             }
         }

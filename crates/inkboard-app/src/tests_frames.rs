@@ -199,3 +199,61 @@ fn the_menu_turns_a_rectangle_into_a_frame_and_releases_it_with_one_undo_each() 
     t.app().set_frame(&r, true);
     assert!(!t.app().ed.page().get(&r).unwrap().is_frame(), "a locked object is left alone");
 }
+
+fn cut(s: &mut Scene) {
+    s.t.h.event(eframe::egui::Event::Cut);
+    s.t.h.step();
+}
+
+#[test]
+fn cutting_a_frame_takes_its_content_and_pasting_gives_it_back_once() {
+    let mut s = scene();
+    let before = s.t.objects().len();
+    s.t.app().sel = vec![s.frame.clone()];
+    cut(&mut s);
+    let left: Vec<Id> = s.t.objects().iter().map(|o| o.id.clone()).collect();
+    assert_eq!(left.len(), before - 2, "the frame and what is inside left the board");
+    assert!(!left.contains(&s.inside) && !left.contains(&s.frame));
+    s.t.app().paste();
+    assert_eq!(s.t.objects().len(), before, "pasted once: no duplicate");
+    // one undo step brings back what the cut took
+    let mut s = scene();
+    s.t.app().sel = vec![s.frame.clone()];
+    cut(&mut s);
+    assert!(s.t.app().ed.undo());
+    assert_eq!(s.t.objects().len(), before);
+    assert_eq!(at(&mut s.t, &s.inside), (320.0, 140.0));
+}
+
+#[test]
+fn a_cut_leaves_locked_content_on_the_board_and_out_of_the_clipboard_but_a_copy_takes_it() {
+    let mut s = scene();
+    let locked = s.t.add_rect(330.0, 300.0, 40.0, 40.0);
+    s.t.app().ed.update(&locked, |o| o.locked = true);
+    let before = s.t.objects().len();
+    s.t.app().sel = vec![s.frame.clone()];
+    s.t.app().copy_selection();
+    assert!(s.t.app().clipboard.iter().any(|o| o.id == locked), "a copy takes it");
+    s.t.app().sel = vec![s.frame.clone()];
+    cut(&mut s);
+    let left: Vec<Id> = s.t.objects().iter().map(|o| o.id.clone()).collect();
+    assert!(left.contains(&locked), "still on the board");
+    assert_eq!(left.len(), before - 2);
+    assert!(s.t.app().clipboard.iter().all(|o| o.id != locked), "not in the clipboard");
+    assert_eq!(s.t.app().clipboard.len(), 2);
+}
+
+#[test]
+fn delete_takes_only_the_frame_and_a_selected_locked_object_is_still_only_copied_by_a_cut() {
+    let mut s = scene();
+    let before = s.t.objects().len();
+    s.t.app().sel = vec![s.frame.clone()];
+    s.t.app().delete_selection();
+    assert_eq!(s.t.objects().len(), before - 1, "Delete removes the frame alone");
+    let mut s = scene();
+    s.t.app().ed.update(&s.outside, |o| o.locked = true);
+    s.t.app().sel = vec![s.outside.clone()];
+    cut(&mut s);
+    assert!(s.t.objects().iter().any(|o| o.id == s.outside), "a locked selection stays");
+    assert_eq!(s.t.app().clipboard.len(), 1);
+}

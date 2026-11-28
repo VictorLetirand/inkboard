@@ -11,6 +11,7 @@ use eframe::egui::{self, Key, Modifiers};
 use inkboard_core::editor::Order;
 use inkboard_core::num;
 use inkboard_core::{Arrowhead, Asset, BgPreset, BoxGeom, Color, Document, Editor, Format, Id, Kind, Label, Object, Page, Pt, Rect, Route, Style, View};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -792,8 +793,26 @@ impl App {
     /* --------------------------------------------------- Editing */
 
     pub fn copy_selection(&mut self) {
-        let page = self.ed.page();
         let taken = self.with_frame_contents(&self.sel, true);
+        self.copy_ids(&taken);
+    }
+
+    /// Cut: what a copy takes, except the locked content of a frame, which stays on the board; what goes to the clipboard leaves the
+    /// board in one undo step. A locked object that is itself selected is copied and stays, as before.
+    pub fn cut_selection(&mut self) {
+        let taken = self.with_frame_contents(&self.sel, false);
+        self.copy_ids(&taken);
+        let page = self.ed.page();
+        let gone: Vec<Id> = taken.into_iter().filter(|i| page.get(i).is_some_and(|o| !page.is_locked(o))).collect();
+        if !gone.is_empty() {
+            self.ed.remove(&gone);
+        }
+        self.sel.clear();
+    }
+
+    fn copy_ids(&mut self, taken: &[Id]) {
+        let page = self.ed.page();
+        let taken: HashSet<&Id> = taken.iter().collect();
         self.clipboard = page.objects.iter().filter(|o| taken.contains(&o.id)).cloned().collect();
         self.clipboard_assets = self
             .clipboard
@@ -1017,10 +1036,7 @@ impl App {
         for ev in events {
             match ev {
                 egui::Event::Copy => self.copy_to_system(ctx),
-                egui::Event::Cut => {
-                    self.copy_to_system(ctx);
-                    self.delete_selection();
-                }
+                egui::Event::Cut => self.cut_to_system(ctx),
                 egui::Event::Paste(text) => {
                     self.last_paste_at = Some(Instant::now());
                     self.paste_event(&text);

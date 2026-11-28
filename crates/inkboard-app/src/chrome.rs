@@ -810,8 +810,7 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
     theme::menu_style(ui);
     let sel = app.sel.clone();
     if mi(ui, "cut", "Cut", "Ctrl+X") {
-        app.copy_selection();
-        app.delete_selection();
+        app.cut_to_system(ui.ctx());
     }
     if mi(ui, "copy", "Copy", "Ctrl+C") {
         app.copy_selection();

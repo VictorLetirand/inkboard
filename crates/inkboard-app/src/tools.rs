@@ -12,6 +12,7 @@ use inkboard_core::geom::{Frame, Pt, Rect};
 use inkboard_core::num;
 use inkboard_core::transform::{Handle, constrain_angle, resize_frame, resize_rect, rotation_toward, scale_objects, snap_angle, snap_point};
 use inkboard_core::{Align, Anchor, Arrowhead, BoxGeom, Connector, Dash, End, Id, ImageObj, Kind, Label, Object, Page, PenObj, Style, Table, View, style};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -315,7 +316,7 @@ impl App {
             // (a copy already holds its content, and the originals are under it: they must not be taken again)
             if !ctrl && !alt {
                 let ids: Vec<Id> = orig.iter().map(|o| o.id.clone()).collect();
-                let carried = self.ed.page().frame_contents(&ids, false);
+                let carried: HashSet<Id> = self.ed.page().frame_contents(&ids, false).into_iter().collect();
                 orig.extend(self.ed.page().objects.iter().filter(|o| carried.contains(&o.id)).cloned());
             }
             self.drag = Some(Drag::Move { start: w, orig, moved: false, collapse_to: was.then_some(o.id) });
