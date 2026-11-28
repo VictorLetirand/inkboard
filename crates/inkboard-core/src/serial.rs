@@ -72,7 +72,7 @@ pub fn to_json(doc: &Document, pretty: bool) -> String {
     r.expect("serializing a document cannot fail")
 }
 
-/// Version a document must be written with: 4 when an object has a page link, else 3 when it uses a field added after version 2, otherwise 2
+/// Version a document must be written with: 4 when an object has a page link or is a frame, else 3 when it uses a field added after version 2, otherwise 2
 /// (the file is then identical to before). Version 3 is not reused for links: a build that reads 3 would lose them without saying so.
 ///
 /// Every optional field added to the model must be listed here (same predicate as its `skip_serializing_if`).
@@ -98,8 +98,8 @@ pub fn required_version(doc: &Document) -> u32 {
                 Kind::Table(_) => false,
             }
     });
-    let has_link = doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some());
-    if has_link {
+    let has_v4_field = doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some() || matches!(&o.kind, Kind::Box(b) if b.is_frame));
+    if has_v4_field {
         VERSION
     } else if needs_v3 {
         V3
@@ -345,6 +345,23 @@ mod tests {
         plain.pages[0].objects[0].link = None;
         assert_eq!(version_of(&plain), "2");
         assert!(!to_json(&plain, false).contains(r#""link":"#), "an unlinked object writes no link field");
+    }
+
+    #[test]
+    fn a_frame_makes_the_file_version_4_and_survives_the_round_trip() {
+        let mut d = Document::new("frames");
+        let mut o = Object::new_box(crate::BoxGeom::Rect, crate::Frame::new(0.0, 0.0, 100.0, 80.0), crate::Style::default(), crate::Label::default());
+        d.pages[0].objects.push(o.clone());
+        assert_eq!(version_of(&d), "2", "a rectangle that is not a frame is written as before");
+        assert!(!to_json(&d, false).contains("is_frame"));
+        if let Kind::Box(b) = &mut o.kind {
+            b.is_frame = true;
+        }
+        d.pages[0].objects[0] = o;
+        assert_eq!(version_of(&d), "4");
+        let text = to_json(&d, false);
+        assert!(text.contains(r#""is_frame":true"#), "{text}");
+        assert_eq!(from_json(&text).unwrap(), d);
     }
 
     #[test]

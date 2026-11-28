@@ -9,7 +9,7 @@ use crate::theme;
 use crate::tools::Tool;
 use eframe::egui::{self, Align2, Color32, Context, FontId, Sense, Stroke, Ui, vec2};
 use inkboard_core::editor::Order;
-use inkboard_core::{BgPreset, BoxGeom, FontFamily, Id, Kind, Pattern, Pt, View};
+use inkboard_core::{BgPreset, BoxGeom, FontFamily, Id, Kind, Pattern, View};
 use std::time::Duration;
 
 /// Window width below which the toolbar moves under the title bar (`@media (max-width:1180px)`).
@@ -810,8 +810,7 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
     theme::menu_style(ui);
     let sel = app.sel.clone();
     if mi(ui, "cut", "Cut", "Ctrl+X") {
-        app.copy_selection();
-        app.delete_selection();
+        app.cut_to_system(ui.ctx());
     }
     if mi(ui, "copy", "Copy", "Ctrl+C") {
         app.copy_selection();
@@ -823,7 +822,7 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
         app.paste_from_menu();
     }
     if mi(ui, "copy", "Duplicate", &key(app, Action::Duplicate)) {
-        app.sel = app.ed.duplicate(&sel, Pt::new(24.0, 24.0));
+        app.run_action(Action::Duplicate);
     }
     if let [id] = sel.as_slice() {
         let kind = app.ed.page().get(id).map(|o| o.kind.clone());
@@ -836,6 +835,12 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
         }
         if matches!(&kind, Some(Kind::Image(i)) if i.latex.is_some()) && mi(ui, "formula", "Edit formula…", "") {
             app.edit_formula(id);
+        }
+        if let Some(Kind::Box(b)) = &kind
+            && b.geom == BoxGeom::Rect
+            && mi(ui, "all", if b.is_frame { "Release the frame" } else { "Turn into a frame" }, "")
+        {
+            app.set_frame(id, !b.is_frame);
         }
         if matches!(&kind, Some(Kind::Box(b)) if b.label.family == FontFamily::Mono) && mi(ui, "code", "Color the code", "") {
             app.recolor_code(id);
