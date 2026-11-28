@@ -163,7 +163,7 @@ impl App {
         // The pages wait for the end of what the user is doing: they change the current page, so a text being typed, an open box or a
         // style value being slid would lose what it holds.
         let holding = self.prop_edit.is_some() && ctx.input(|i| i.pointer.any_down());
-        if job.finished && self.editing.is_none() && self.drag.is_none() && self.dialog.is_none() && !holding {
+        if job.finished && self.editing.is_none() && self.drag.is_none() && self.dialog.is_none() && self.help.is_none() && !holding {
             // a value let go but not yet recorded is recorded first, on the page it was set on
             self.live_end();
             return self.apply_pdf(&job);

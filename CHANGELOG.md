@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Added
 
+- **Notices (F3):** put the pointer on a button or a menu entry and press F3 to read what it does and its shortcut; elsewhere, F3 lists every notice. In English and French, offline, with a key that can be changed ([details](docs/HELP.md)).
 - **Real frames:** a rectangle can be turned into a frame (context menu, or `add_frame`); moving it carries what is entirely inside it, locked objects excepted, as one undo step, with Ctrl to move it alone; duplicating, copying or cutting it takes its content (a cut leaves locked content in place) ([details](docs/FRAMES.md)). The optional field `is_frame` is part of file version 4 and of the sharing protocol.
 - **Templates and mini-map:** *New from template* (blank, kanban, retrospective, SWOT, flowchart, three-tier architecture), built in code and translated, with the same confirmation as *New board*; an optional *Mini-map* (View menu, off by default) at the bottom right, sampled and cheap on large boards ([details](docs/TEMPLATES_MINIMAP.md)).
 - **Links to a web address:** an object can open an `http`/`https` address (context menu, globe badge). Clicking always asks first, showing the whole address and the site (in punycode when its name is not Latin); nothing opens by itself and no request is made for a preview. Addresses are checked (no credentials, no control characters, bounded) in the editor, in files and in sessions; formats that cannot carry them say so on export ([details](docs/WEB_LINKS.md)). Part of file version 4.
@@ -37,6 +38,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Fixed
 
+- A fitted view (templates, *Fit all*, opening a file) no longer slides under the floating cards; a long board name is shown; a new board is named in the language of the interface; on a dark board the text of a lightly filled shape stays readable; in a narrow window the page bar no longer sits on the other cards.
 - **Live mode (MCP), shared boards:** an `add_image` written `inkboard_add_image` inside a `batch` is now refused like `add_image` while guests can edit.
 - **Automatic backup:** a failed backup (full disk, unreadable folder) is now reported by a message, once, instead of being ignored silently.
 - **Live mode (MCP):** the token that protects the local server now comes from the operating system's random source, and on Linux and macOS the file that holds it is readable by its owner only.

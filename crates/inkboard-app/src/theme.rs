@@ -187,6 +187,7 @@ pub fn menu_style(ui: &mut Ui) {
 
 /// Menu row (`.menu .it`): icon, label, shortcut on the right or a check mark when `on`. Returns `true` on click. The label is translated.
 pub fn menu_item(ui: &mut Ui, icon: Option<&str>, label: &str, key: &str, on: bool, enabled: bool) -> bool {
+    let english = label;
     let label = &crate::i18n::t(label);
     let p = current(ui.ctx());
     let font = FontId::new(13.0, FontFamily::Proportional);
@@ -196,6 +197,7 @@ pub fn menu_item(ui: &mut Ui, icon: Option<&str>, label: &str, key: &str, on: bo
     let w = (10.0 + 17.0 + 10.0 + label_g.size().x + 22.0 + key_g.as_ref().map_or(0.0, |g| g.size().x) + 16.0 + 10.0).max(230.0);
     let w = w.max(ui.available_width());
     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), if enabled { Sense::click() } else { Sense::hover() });
+    crate::help::mark(ui, r, english);
     if resp.hovered() && enabled {
         ui.painter().rect_filled(r, 6.0, p.ui2);
     }
@@ -236,6 +238,7 @@ pub fn submenu(ui: &mut Ui, icon: &str, label: &str, content: impl FnOnce(&mut U
             egui::containers::menu::SubMenuButton::from_button(button).ui(ui, content).0
         })
         .inner;
+    crate::help::mark(ui, response.rect, label);
     let color = if enabled { p.tx } else { p.tx.gamma_multiply(0.4) };
     let at = egui::pos2(response.rect.left() + 10.0 + 8.5, response.rect.center().y);
     icons::paint(ui.painter(), icon, egui::Rect::from_center_size(at, vec2(17.0, 17.0)), color);

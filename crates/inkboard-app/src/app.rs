@@ -199,6 +199,10 @@ pub struct App {
     pub pdf_job: Option<crate::pdf_ui::PdfJob>,
     pub toast: Option<(String, Instant)>,
     pub dialog: Option<Dialog>,
+    /// The open notice (F3), and whether the key has just been pressed: it is opened once the frame is drawn.
+    pub help: Option<crate::help::Help>,
+    pub help_wanted: bool,
+    pub help_refocus: Option<egui::Id>,
     /// Placement of the text lines by the text editor on the last frame (tests).
     pub editor_probe: Option<crate::rich_edit::EditorProbe>,
     /// Icon library palette.
@@ -325,6 +329,9 @@ impl App {
             pdf_job: None,
             toast: None,
             dialog: None,
+            help: None,
+            help_wanted: false,
+            help_refocus: None,
             prop_edit: None,
             space_down: false,
             screenshot,
@@ -983,7 +990,7 @@ impl App {
         }
     }
 
-    fn recording_shortcut(&self) -> bool {
+    pub(crate) fn recording_shortcut(&self) -> bool {
         matches!(self.dialog, Some(Dialog::Shortcuts { recording: Some(_), .. }))
     }
 
@@ -1109,7 +1116,7 @@ impl App {
         if self.presenting {
             return self.present_keys(ctx);
         }
-        if ctx.wants_keyboard_input() || self.editing.is_some() || self.recording_shortcut() {
+        if ctx.wants_keyboard_input() || self.editing.is_some() || self.recording_shortcut() || self.help.is_some() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
@@ -1177,6 +1184,8 @@ impl App {
             Action::Redo => self.redo(),
             Action::SelectAll => self.select_all(),
             Action::Find => self.open_search(),
+            // taken before the shortcuts are read (it must work while typing): this is for the command run another way
+            Action::Help => self.help_wanted = true,
             Action::Duplicate => {
                 let all = self.with_frame_contents(&sel, true);
                 self.sel = self.ed.duplicate(&all, Pt::new(24.0, 24.0));
@@ -1468,6 +1477,7 @@ impl eframe::App for App {
         }
         self.poll_platform();
         self.apply_present_request(ctx);
+        crate::help::begin_frame(self, ctx);
         self.guest_frame(ctx);
         #[cfg(all(target_arch = "wasm32", feature = "web-test"))]
         crate::web_test::frame(self);
@@ -1502,6 +1512,7 @@ impl eframe::App for App {
             crate::pen_test::panel(r, ctx, self.pen_force);
         }
         ui::toast(self, ctx);
+        crate::help::show(self, ctx);
         let title = self.title();
         if title != self.last_title {
             platform::set_title(ctx, &title);

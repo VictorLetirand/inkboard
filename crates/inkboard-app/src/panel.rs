@@ -108,12 +108,24 @@ fn custom_swatch(ui: &mut Ui, current: [u8; 3]) -> Option<[u8; 3]> {
 
 /// Setting row: dimmed label above the content.
 fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    let top = ui.cursor().min;
     theme::field_label(ui, label);
     ui.add_space(-2.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         add(ui);
     });
+    let key = match label {
+        "Order" => Some("area.panel-order"),
+        "Alignment" => Some("area.panel-align"),
+        "Automatic layout" => Some("area.panel-layout"),
+        "Actions" => Some("area.panel-actions"),
+        "Table" => Some("area.panel-table"),
+        _ => None,
+    };
+    if let Some(key) = key {
+        covered_since(ui, top, key);
+    }
     ui.add_space(6.0);
 }
 
@@ -705,6 +717,21 @@ fn text_section(app: &mut App, ui: &mut Ui, target: &Target) {
     });
 }
 
+/// A section of the panel, with the notice that explains it.
+fn part(ui: &mut Ui, key: &str, content: impl FnOnce(&mut Ui)) {
+    let top = ui.cursor().min;
+    content(ui);
+    covered_since(ui, top, key);
+}
+
+/// Marks what was drawn from `top` down, over the width of the panel.
+fn covered_since(ui: &Ui, top: egui::Pos2, key: &str) {
+    let bottom = ui.min_rect().bottom();
+    if bottom > top.y {
+        crate::help::mark(ui, egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), top.y), egui::pos2(ui.max_rect().right(), bottom)), key);
+    }
+}
+
 fn props(app: &mut App, ui: &mut Ui) {
     let pal = theme::current(ui.ctx());
     let dark = app.ed.doc.background.preset.is_dark();
@@ -712,40 +739,42 @@ fn props(app: &mut App, ui: &mut Ui) {
     let has_sel = target.has_sel();
     let drawing = drawing_tool(app.tool);
     if has_sel || drawing {
-        code_lang_section(app, ui, &target);
-        color_section(app, ui, &target, dark);
-        recolor_section(app, ui, &target, dark);
+        part(ui, "area.panel-code", |ui| code_lang_section(app, ui, &target));
+        part(ui, "area.panel-color", |ui| color_section(app, ui, &target, dark));
+        part(ui, "area.panel-image", |ui| recolor_section(app, ui, &target, dark));
         if !target.only_text() {
-            stroke_section(app, ui, &target);
+            part(ui, "area.panel-stroke", |ui| stroke_section(app, ui, &target));
         }
         if target.shapes() || matches!(app.tool, Tool::Shape(BoxGeom::Rect) | Tool::Sticky) {
-            corners_section(app, ui, &target);
+            part(ui, "area.panel-corners", |ui| corners_section(app, ui, &target));
         }
         if !target.only_pen() && !target.highlighter(app.tool) && !matches!(app.tool, Tool::Pen) {
-            shadow_section(app, ui, &target);
+            part(ui, "area.panel-shadow", |ui| shadow_section(app, ui, &target));
         }
     }
     if target.connectors() || matches!(app.tool, Tool::Line | Tool::Arrow) {
-        connector_section(app, ui, &target);
+        part(ui, "area.panel-path", |ui| connector_section(app, ui, &target));
     }
     if if has_sel { target.only_pen() && !target.highlighter(app.tool) } else { matches!(app.tool, Tool::Pen) } {
-        pen_head_section(app, ui, &target);
+        part(ui, "area.panel-pen-head", |ui| pen_head_section(app, ui, &target));
     }
     if target.shapes() || matches!(app.tool, Tool::Text | Tool::Sticky | Tool::Shape(_)) {
-        text_section(app, ui, &target);
+        part(ui, "area.panel-text", |ui| text_section(app, ui, &target));
     }
     if has_sel || app.editing.is_some() {
-        rich_section(app, ui, dark);
+        part(ui, "area.panel-format", |ui| rich_section(app, ui, dark));
     }
 
     // ---- opacity
     if has_sel || drawing {
+        let top = ui.cursor().min;
         let mut op = target.style.opacity;
         theme::field_label_raw(ui, &tr!("Opacity {} %", (op * 100.0).round()));
         if ui.add(egui::Slider::new(&mut op, 0.05..=1.0).show_value(false)).changed() {
             app.style.opacity = op;
             app.live_apply(&move |o| o.style.opacity = op);
         }
+        covered_since(ui, top, "area.panel-opacity");
         ui.add_space(6.0);
     }
 
@@ -753,11 +782,15 @@ fn props(app: &mut App, ui: &mut Ui) {
         organisation(app, ui, &target.objs, &target.ids, &pal);
     }
     let locked: Vec<Id> = app.selected_locked();
-    if !locked.is_empty() && ui.button(t("Unlock the selection")).clicked() {
-        app.ed.set_locked(&locked, false);
+    if !locked.is_empty() {
+        let unlock = ui.button(t("Unlock the selection"));
+        crate::help::mark(ui, unlock.rect, "Unlock the selection");
+        if unlock.clicked() {
+            app.ed.set_locked(&locked, false);
+        }
     }
     if app.layers_open {
-        layers(app, ui, has_sel, &target.ids);
+        part(ui, "area.panel-layers", |ui| layers(app, ui, has_sel, &target.ids));
     }
 }
 

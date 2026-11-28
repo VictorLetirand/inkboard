@@ -73,7 +73,7 @@ fn back_card(app: &mut App, ctx: &Context) {
         top = bottom("find_bar").max(top + 48.0) + 8.0;
     }
     theme::floating(ctx, "back", Align2::RIGHT_TOP, vec2(-12.0, top), 4, |ui| {
-        if ui.button(t("Back")).clicked() {
+        if marked(ui.button(t("Back")), ui, "Link to page…").clicked() {
             app.link_back();
         }
     });
@@ -103,6 +103,7 @@ fn title_card(app: &mut App, ctx: &Context) {
             }
             ui.add_space(6.0);
         });
+        crate::help::mark(ui, ui.min_rect(), "area.title");
     });
 }
 
@@ -114,15 +115,16 @@ fn board_name(app: &mut App, ui: &mut Ui) {
     let mut buf: String = if editing { ui.data(|d| d.get_temp(id)).unwrap_or_else(|| app.ed.doc.name.clone()) } else { app.ed.doc.name.clone() };
     let hover_id = id.with("hover");
     let hovered: bool = ui.data(|d| d.get_temp(hover_id)).unwrap_or(false);
-    // As wide as the name, within the room of the widest title card (the tool bar is placed after that room and must not move): what the
+    // As wide as a name that fits within the room of the widest title card (the tool bar is placed after that room and must not move): what the
     // menu button and the "unsaved" mark leave of it.
     let font = FontId::proportional(14.0);
     let width = |text: &str, font: FontId| ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x;
     let state = save_state(app);
     let mark = if state.is_empty() { 0.0 } else { width(&state, FontId::proportional(11.0)) + 18.0 };
     let (needed, room) = (width(&buf, font.clone()) + 4.0, TITLE_CARD_ROOM - 80.0 - mark);
-    let cut = needed > room.max(150.0);
-    let desired = needed.clamp(150.0, room.max(150.0));
+    // a name too long even for that room keeps the width it always had
+    let desired = if needed <= room { needed.max(150.0) } else { 150.0 };
+    let cut = needed > desired;
     let fill = if editing || hovered { p.ui2 } else { Color32::TRANSPARENT };
     let resp = egui::Frame::new().fill(fill).corner_radius(6.0).show(ui, |ui| {
         ui.add(egui::TextEdit::singleline(&mut buf).id(id).frame(false).desired_width(desired).margin(vec2(6.0, 6.0)).font(font).char_limit(80))
@@ -186,6 +188,12 @@ fn tool_card(app: &mut App, ctx: &Context, narrow: bool) {
     });
 }
 
+/// A widget that has a notice.
+fn marked(response: egui::Response, ui: &Ui, key: &str) -> egui::Response {
+    crate::help::mark(ui, response.rect, key);
+    response
+}
+
 /// The tools in one row.
 fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
     ui.horizontal(|ui| {
@@ -209,6 +217,7 @@ fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
                 let name = if locked { format!("{} ({})", t(label), t("locked")) } else { t(label) };
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, &name));
                 let resp = resp.on_hover_text(tip);
+                crate::help::mark(ui, resp.rect, label);
                 if resp.double_clicked() && lockable {
                     app.set_tool(*tool);
                     app.tool_lock = true;
@@ -217,14 +226,17 @@ fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
                 }
             }
         }
-        if theme::icon_button(ui, "image", false, !view_only).on_hover_text(t("Insert image")).clicked() {
+        if marked(theme::icon_button(ui, "image", false, !view_only), ui, "Insert image").on_hover_text(t("Insert image")).clicked() {
             app.insert_images_dialog();
         }
-        if theme::icon_button(ui, "library", app.palette.open, !view_only).on_hover_text(t("Icon library")).clicked() {
+        if marked(theme::icon_button(ui, "library", app.palette.open, !view_only), ui, "Icon library").on_hover_text(t("Icon library")).clicked() {
             app.palette.toggle();
         }
         let key = Action::for_tool(Tool::Laser).map_or_default(|a| app.keymap.label(a));
-        if theme::icon_button(ui, "laser", app.tool == Tool::Laser, true).on_hover_text(format!("{} ({key})", t("Laser pointer"))).clicked() {
+        if marked(theme::icon_button(ui, "laser", app.tool == Tool::Laser, true), ui, "Laser pointer")
+            .on_hover_text(format!("{} ({key})", t("Laser pointer")))
+            .clicked()
+        {
             app.set_tool(Tool::Laser);
         }
         theme::vsep(ui);
@@ -232,7 +244,7 @@ fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
         let tip = format!("{name} ({})", app.keymap.label(Action::ToolLock));
         let resp = theme::icon_button(ui, if app.tool_lock { "lock" } else { "unlock" }, app.tool_lock, !view_only);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, app.tool_lock, &name));
-        if resp.on_hover_text(tip).clicked() {
+        if marked(resp, ui, "Keep the tool active after drawing").on_hover_text(tip).clicked() {
             app.tool_lock = !app.tool_lock;
         }
     });
@@ -249,27 +261,34 @@ fn zoom_card(app: &mut App, ctx: &Context) {
     theme::floating(ctx, "zoom", Align2::LEFT_BOTTOM, vec2(12.0, -12.0), 3, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
-            if theme::icon_button(ui, "undo", false, app.can_undo()).on_hover_text(format!("{} ({})", t("Undo"), app.keymap.label(Action::Undo))).clicked() {
+            if marked(theme::icon_button(ui, "undo", false, app.can_undo()), ui, "Undo")
+                .on_hover_text(format!("{} ({})", t("Undo"), app.keymap.label(Action::Undo)))
+                .clicked()
+            {
                 app.undo();
             }
-            if theme::icon_button(ui, "redo", false, app.can_redo()).on_hover_text(format!("{} ({})", t("Redo"), app.keymap.label(Action::Redo))).clicked() {
+            if marked(theme::icon_button(ui, "redo", false, app.can_redo()), ui, "Redo")
+                .on_hover_text(format!("{} ({})", t("Redo"), app.keymap.label(Action::Redo)))
+                .clicked()
+            {
                 app.redo();
             }
             theme::vsep(ui);
-            if theme::icon_button(ui, "minus", false, true).on_hover_text(t("Zoom out")).clicked() {
+            if marked(theme::icon_button(ui, "minus", false, true), ui, "Zoom out").on_hover_text(t("Zoom out")).clicked() {
                 app.zoom_by(0.8);
             }
             let v = app.ed.page().view;
-            if theme::text_button(ui, &format!("{:.0} %", v.zoom * 100.0))
-                .on_hover_text(format!("{} ({})", t("Back to 100 %"), app.keymap.label(Action::Zoom100)))
-                .clicked()
-            {
+            let percent = theme::text_button(ui, &format!("{:.0} %", v.zoom * 100.0));
+            if marked(percent, ui, "Back to 100 %").on_hover_text(format!("{} ({})", t("Back to 100 %"), app.keymap.label(Action::Zoom100))).clicked() {
                 app.set_view(View { zoom: 1.0, ..v });
             }
-            if theme::icon_button(ui, "plus", false, true).on_hover_text(t("Zoom in")).clicked() {
+            if marked(theme::icon_button(ui, "plus", false, true), ui, "Zoom in").on_hover_text(t("Zoom in")).clicked() {
                 app.zoom_by(1.25);
             }
-            if theme::icon_button(ui, "fit", false, true).on_hover_text(format!("{} ({})", t("Fit all"), app.keymap.label(Action::ZoomFit))).clicked() {
+            if marked(theme::icon_button(ui, "fit", false, true), ui, "Fit all")
+                .on_hover_text(format!("{} ({})", t("Fit all"), app.keymap.label(Action::ZoomFit)))
+                .clicked()
+            {
                 app.fit_view(false);
             }
             if let Some((text, over)) = crate::ui::timer_text(app) {
@@ -289,6 +308,7 @@ fn zoom_card(app: &mut App, ctx: &Context) {
 
 /// Timer choices: a countdown shown next to the zoom (and large in presentation mode); it turns red and warns when it reaches zero.
 fn timer_menu(app: &mut App, ui: &mut Ui) {
+    let top = ui.cursor().min;
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         let p = theme::current(ui.ctx());
@@ -307,6 +327,7 @@ fn timer_menu(app: &mut App, ui: &mut Ui) {
             ui.close();
         }
     });
+    crate::help::mark(ui, egui::Rect::from_min_max(top, ui.min_rect().max), "area.timer");
 }
 
 fn help_card(app: &mut App, ctx: &Context) {
@@ -314,9 +335,10 @@ fn help_card(app: &mut App, ctx: &Context) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             crate::share_ui::title_button(app, ui);
-            let timer = theme::icon_button(ui, "timer", app.timer.is_some(), true).on_hover_text(t("Timer (time-box a workshop or a presentation)"));
+            let timer = marked(theme::icon_button(ui, "timer", app.timer.is_some(), true), ui, "Timer")
+                .on_hover_text(t("Timer (time-box a workshop or a presentation)"));
             egui::Popup::from_toggle_button_response(&timer).close_behavior(egui::PopupCloseBehavior::CloseOnClick).width(230.0).show(|ui| timer_menu(app, ui));
-            if theme::icon_button(ui, "help", false, true).on_hover_text(t("Keyboard shortcuts")).clicked() {
+            if marked(theme::icon_button(ui, "help", false, true), ui, "Keyboard shortcuts").on_hover_text(t("Keyboard shortcuts")).clicked() {
                 app.dialog = Some(Dialog::Shortcuts { filter: String::new(), recording: None });
             }
         });
@@ -467,11 +489,12 @@ fn pages_card(app: &mut App, ctx: &Context) {
             }
             new_page_button(app, ui);
         });
+        crate::help::mark(ui, ui.min_rect(), "area.pages");
     });
 }
 
 fn new_page_button(app: &mut App, ui: &mut Ui) {
-    if theme::icon_button(ui, "plus", false, true).on_hover_text(t("New page")).clicked() {
+    if marked(theme::icon_button(ui, "plus", false, true), ui, "New page").on_hover_text(t("New page")).clicked() {
         app.commit_editing();
         let n = app.ed.doc.pages.len() + 1;
         app.ed.add_page(&format!("Page {n}"));
@@ -576,7 +599,7 @@ fn export_items(app: &mut App, ui: &mut Ui) {
     let button = egui::Button::new(egui::RichText::new(t("Export…")).size(13.0))
         .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
         .min_size(vec2(ui.available_width(), 32.0));
-    egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+    let (opener, _) = egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
         theme::menu_style(ui);
         ui.set_width(230.0);
         if mi(ui, "download", if sel { "Export selection as PNG" } else { "Export as PNG" }, "") {
@@ -602,6 +625,7 @@ fn export_items(app: &mut App, ui: &mut Ui) {
             app.export("mmd");
         }
     });
+    crate::help::mark(ui, opener.rect, "Export…");
     if mi(ui, "copy", "Copy image to clipboard", "") {
         app.copy_as_image();
     }
@@ -610,7 +634,7 @@ fn export_items(app: &mut App, ui: &mut Ui) {
 /// Background color, pattern and grid snapping.
 fn background_items(app: &mut App, ui: &mut Ui, p: &theme::Palette) {
     theme::menu_label(ui, "Background");
-    ui.horizontal(|ui| {
+    let colors = ui.horizontal(|ui| {
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 6.0;
         for preset in BgPreset::ALL {
@@ -629,6 +653,7 @@ fn background_items(app: &mut App, ui: &mut Ui, p: &theme::Palette) {
             }
         }
     });
+    crate::help::mark(ui, colors.response.rect, "area.background");
     ui.add_space(4.0);
     for (label, pat) in [("No pattern", Pattern::None), ("Dots", Pattern::Dots), ("Grid", Pattern::Grid), ("Lines", Pattern::Lines)] {
         if theme::menu_item(ui, Some("grid"), label, "", app.ed.doc.background.pattern == pat, true) {
@@ -838,7 +863,7 @@ fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
                     let entry = egui::Button::new(egui::RichText::new(name).size(13.0))
                         .selected(current.as_ref() == Some(&page))
                         .min_size(vec2(ui.available_width(), 30.0));
-                    if ui.add(entry).clicked() {
+                    if marked(ui.add(entry), ui, "Link to page…").clicked() {
                         app.link_object(id, Some(page));
                         ui.close();
                     }

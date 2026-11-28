@@ -210,6 +210,10 @@ fn check_action(action: Action, sc: Shortcut) -> Check {
             ensure!(Keymap::default().action_for(sc.key, sc.modifiers()) == Some(action), "{} is not bound to {action:?}", sc.label());
         }
         Action::Save => check_save(t, sc)?,
+        Action::Help => {
+            press(t, sc);
+            ensure!(t.app().help.is_some(), "the notices did not open");
+        }
         Action::Find => {
             ensure!(t.app().search.is_none(), "setup: the find bar is already open");
             press(t, sc);

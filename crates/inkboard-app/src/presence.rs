@@ -581,6 +581,7 @@ pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
             // on a phone the session bar sits under the tools (join_ui::banners)
             let top = if ctx.content_rect().width() < 560.0 { top + crate::join_ui::PHONE_BAR_SHIFT } else { top };
             egui::Area::new(egui::Id::new("guest-people")).anchor(egui::Align2::RIGHT_TOP, vec2(-12.0, top)).order(egui::Order::Foreground).show(ctx, |ui| {
+                crate::help::mark_area(ui, "area.share");
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     for (id, name, color) in &people {
                         ui.horizontal(|ui| {
@@ -603,6 +604,7 @@ pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
     if let Some(id) = app.agent.remote.following {
         let name = app.agent.remote.people.get(&id).map_or_else(|| tr!("Participant {}", id), |p| p.state.participant.name.clone());
         egui::Area::new(egui::Id::new("follow-bar")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -16.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            crate::help::mark_area(ui, "area.share");
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr!("Following {}", name));

@@ -48,7 +48,7 @@ fn a_long_board_name_is_not_cut_and_the_tools_do_not_move() {
     set_for_thread(Some(Lang::Fr));
     let mut t = window(1360.0, 860.0);
     let tools = card(&mut t, "tools");
-    let name = "Architecture à trois niveaux";
+    let name = "Architecture \u{e0} trois niveaux";
     t.app().ed.reset(Document::new(name));
     t.app().saved_rev = t.app().ed.revision();
     for _ in 0..4 {

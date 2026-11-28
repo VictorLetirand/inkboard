@@ -288,6 +288,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 fn unknown_relay_window(app: &mut App, ctx: &egui::Context, mut w: JoinWindow, domain: String) {
     let (mut go, mut cancel) = (false, false);
     modal(t("Unknown relay")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_max_width(fit(ctx, 440.0));
         ui.label(RichText::new(tr!("This link uses an unknown relay: {}. Continue only if you trust the sender.", domain)).strong().color(AMBER));
@@ -318,6 +320,7 @@ fn form_window(app: &mut App, ctx: &egui::Context) {
     let (mut join, mut cancel) = (false, false);
     let width = fit(ctx, 420.0);
     modal(t("Join a session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_min_width(width);
         if width < 420.0 {
@@ -384,6 +387,7 @@ fn joining_window(app: &mut App, ctx: &egui::Context) {
     let mut cancel = false;
     let width = fit(ctx, 380.0);
     modal(t("Join a session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_min_width(width);
         if !host.is_empty() {
@@ -408,6 +412,7 @@ fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
     let diagnosing = app.guest.as_ref().is_some_and(|g| g.is_diagnosing());
     let (mut copy, mut retry, mut close) = (false, false, false);
     modal(t("Cannot join the session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         issue_ui(ui, &issue, diagnosing);
         ui.add_space(8.0);
@@ -435,6 +440,7 @@ fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
 fn ended_window(app: &mut App, ctx: &egui::Context, reason: EndReason) {
     let mut close = false;
     modal(t("Cannot join the session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_max_width(fit(ctx, 420.0));
         ui.label(end_message(&reason));

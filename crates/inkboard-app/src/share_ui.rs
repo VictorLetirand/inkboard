@@ -409,6 +409,7 @@ fn refresh_remote(app: &mut App, members: &[MemberView]) {
 pub fn title_button(app: &mut App, ui: &mut egui::Ui) {
     let running = app.share.is_running();
     let resp = theme::text_button(ui, &t("Share"));
+    crate::help::mark(ui, resp.rect, "Share");
     if resp.on_hover_text(t("Invite people to this board")).clicked() {
         app.share.open = !app.share.open;
     }
@@ -489,6 +490,7 @@ fn consent_window(ctx: &egui::Context, pending: &[PendingView], acts: &mut Vec<A
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
+            crate::help::mark_area(ui, "area.share");
             for p in pending {
                 ui.label(RichText::new(tr!("{} wants to join", p.name)).strong());
                 let kind = if p.key_role == Role::Edit { t("Edit link") } else { t("Read-only link") };
@@ -537,7 +539,7 @@ fn share_window(app: &mut App, ctx: &egui::Context, acts: &mut Vec<Act>) {
         .resizable(false)
         .open(&mut open)
         .default_width(380.0)
-        .show(ctx, |ui| {
+        .show(ctx, |ui| { crate::help::mark_area(ui, "area.share");
             if share.net.is_none() && !running {
                 ui.label(t("Sharing is not available in this build."));
                 return;

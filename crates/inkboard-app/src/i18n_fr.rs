@@ -413,6 +413,292 @@ pub const FR: &[(&str, &str)] = &[
     ("{} object(s) on hidden layers", "{} objet(s) sur des calques masqués"),
     ("Zoom into links", "Zoomer dans les liens"),
     ("Untitled", "Sans titre"),
+    ("Shortcut: {}", "Raccourci : {}"),
+    ("See also:", "Voir aussi :"),
+    ("All notices", "Toutes les notices"),
+    ("Notices", "Notices"),
+    ("Type to filter", "Tapez pour filtrer"),
+    ("Help on what is under the pointer", "Notice de ce qui est sous le pointeur"),
+    (
+        "Click an object to select it, drag to move it. Drag on an empty spot to select several at once. Shift-click adds or removes one.",
+        "Cliquez sur un objet pour le sélectionner, faites-le glisser pour le déplacer. Faites glisser depuis un endroit vide pour en sélectionner plusieurs. Maj + clic en ajoute ou en retire un.",
+    ),
+    (
+        "Drag to move around the board without touching anything. With another tool, hold Space or the middle mouse button to do the same.",
+        "Faites glisser pour vous déplacer sur le tableau sans rien modifier. Avec un autre outil, maintenez Espace ou le bouton du milieu de la souris pour faire de même.",
+    ),
+    (
+        "Draw freehand: press, draw, release. The tool stays active for the next stroke.",
+        "Dessinez à main levée : appuyez, tracez, relâchez. L'outil reste actif pour le trait suivant.",
+    ),
+    (
+        "A wide, see-through stroke to draw attention to something already on the board.",
+        "Un trait large et transparent pour attirer l'attention sur ce qui est déjà sur le tableau.",
+    ),
+    (
+        "Drag over objects to remove them: a whole object is removed, not a piece of it. Undo brings them back.",
+        "Passez sur des objets pour les supprimer : c'est l'objet entier qui est retiré, pas un morceau. Annuler les fait revenir.",
+    ),
+    (
+        "Drag to draw the shape, or click once for a default size. You can type its text right away; Escape leaves it empty.",
+        "Faites glisser pour dessiner la forme, ou cliquez une fois pour une taille par défaut. Vous pouvez taper son texte tout de suite ; Échap la laisse vide.",
+    ),
+    ("Line", "Trait"),
+    (
+        "Drag from one point to another. An end released on a shape stays attached to it and follows it.",
+        "Faites glisser d'un point à un autre. Un bout relâché sur une forme y reste accroché et la suit.",
+    ),
+    (
+        "Drag from one shape to another to link them. Release near the outline to fix the end at that point; release in the middle of the shape to let it place itself. An attached arrow follows its shapes.",
+        "Faites glisser d'une forme à une autre pour les relier. Relâchez près du contour pour fixer le bout à cet endroit ; au milieu de la forme, il se place tout seul. Une flèche accrochée suit ses formes.",
+    ),
+    ("Click on the board and type. Escape or a click elsewhere ends the text.", "Cliquez sur le tableau et tapez. Échap ou un clic ailleurs termine le texte."),
+    (
+        "A coloured note for an idea or a remark. Click or drag to place it, then type.",
+        "Une note colorée pour une idée ou une remarque. Cliquez ou faites glisser pour la poser, puis tapez.",
+    ),
+    (
+        "A grid of 3 rows and 3 columns. Double-click a cell to type in it. Rows and columns are added or removed from the right-click menu or from the style panel.",
+        "Une grille de 3 lignes et 3 colonnes. Double-cliquez sur une case pour y écrire. Les lignes et colonnes s'ajoutent ou se retirent par le clic droit ou par le panneau de style.",
+    ),
+    (
+        "Each click drops a small dot. Use it to let people mark what they prefer.",
+        "Chaque clic pose une petite pastille. Utile pour que chacun marque ce qu'il préfère.",
+    ),
+    ("Image", "Image"),
+    (
+        "Add pictures from files. You can also drop a file on the window or paste a picture.",
+        "Ajoute des images depuis des fichiers. Vous pouvez aussi déposer un fichier sur la fenêtre ou coller une image.",
+    ),
+    (
+        "Search the built-in icons and put one on the board. Everything is inside the application: no connection is needed. Logos belong to their owners.",
+        "Cherchez parmi les icônes fournies et posez-en une sur le tableau. Tout est dans l'application : aucune connexion n'est nécessaire. Les logos appartiennent à leurs propriétaires.",
+    ),
+    (
+        "Point at something during a presentation or a session. The trail fades and is never saved.",
+        "Montrez quelque chose pendant une présentation ou une session. La trace s'efface et n'est jamais enregistrée.",
+    ),
+    ("Keep the tool", "Garder l'outil"),
+    (
+        "When on, the shape, arrow, text or table tool stays chosen after you draw, so you can draw several in a row. Double-clicking a tool does the same.",
+        "Activé, l'outil forme, flèche, texte ou tableau reste choisi après un dessin, pour en faire plusieurs de suite. Un double-clic sur un outil fait la même chose.",
+    ),
+    ("Takes back the last change.", "Revient sur la dernière modification."),
+    ("Does again what was just undone.", "Refait ce qui vient d'être annulé."),
+    ("Zoom", "Zoom"),
+    (
+        "Plus and minus change the zoom; the percentage brings it back to 100 %. The mouse wheel zooms too; with Shift it scrolls sideways, with Alt up and down.",
+        "Plus et moins changent le zoom ; le pourcentage le ramène à 100 %. La molette zoome aussi ; avec Maj elle fait défiler sur les côtés, avec Alt de haut en bas.",
+    ),
+    ("Moves and zooms so that everything on the page is in view.", "Déplace et zoome pour que tout le contenu de la page soit visible."),
+    ("Pages", "Pages"),
+    (
+        "A board can have several pages. Click a name to go to it, + to add one. Right-click a name to rename or delete the page.",
+        "Un tableau peut avoir plusieurs pages. Cliquez sur un nom pour y aller, + pour en ajouter une. Clic droit sur un nom pour renommer ou supprimer la page.",
+    ),
+    (
+        "Starts a countdown shown next to the zoom, and large in presentation mode. It turns red and warns at zero.",
+        "Lance un compte à rebours affiché près du zoom, et en grand en présentation. Il devient rouge et prévient à zéro.",
+    ),
+    (
+        "Lists every command and its keys. Press + then the keys you want; click a shortcut to remove it. The key that opens these notices can be changed here too.",
+        "Liste toutes les commandes et leurs touches. Appuyez sur + puis sur la combinaison voulue ; cliquez sur un raccourci pour le retirer. La touche qui ouvre ces notices se change ici aussi.",
+    ),
+    (
+        "Put the pointer on a button or a menu entry and press the key below to read what it does. Elsewhere, the same key lists every notice.",
+        "Placez le pointeur sur un bouton ou une entrée de menu et appuyez sur la touche ci-dessous pour lire ce qu'il fait. Ailleurs, la même touche liste toutes les notices.",
+    ),
+    (
+        "Invite people to this board in real time. You get a link to edit and a read-only link. By default you approve each arrival. A link holds this computer's network addresses: give it only to people you trust.",
+        "Invitez des personnes sur ce tableau en temps réel. Vous obtenez un lien de modification et un lien en lecture seule. Par défaut, vous acceptez chaque arrivée. Un lien contient les adresses réseau de cet ordinateur : ne le donnez qu'à des personnes de confiance.",
+    ),
+    ("Menu and board name", "Menu et nom du tableau"),
+    (
+        "The three lines open the main menu. Click the name to change it. The mark on the right tells whether there are unsaved changes.",
+        "Les trois traits ouvrent le menu principal. Cliquez sur le nom pour le changer. La mention à droite indique s'il reste des modifications non enregistrées.",
+    ),
+    (
+        "Starts an empty board. You are asked first if the current one has unsaved changes. Not available as a guest of a session.",
+        "Commence un tableau vide. Une confirmation est demandée si le tableau actuel a des modifications non enregistrées. Indisponible quand vous êtes invité dans une session.",
+    ),
+    ("Open or import a file", "Ouvrir ou importer un fichier"),
+    (
+        "Opens an Inkboard board, or imports a draw.io, Excalidraw, JSON Canvas or Mermaid file.",
+        "Ouvre un tableau Inkboard, ou importe un fichier draw.io, Excalidraw, JSON Canvas ou Mermaid.",
+    ),
+    (
+        "Paste the invitation link you received, choose your name and join. The board shown becomes the host's. Leaving brings your own back.",
+        "Collez le lien d'invitation reçu, choisissez votre nom et rejoignez. Le tableau affiché devient celui de l'hôte. En quittant, vous retrouvez le vôtre.",
+    ),
+    (
+        "Type or paste a Mermaid diagram (flowchart, state, sequence, class or entity-relationship): it is drawn with an automatic layout, on this board or on a new one.",
+        "Tapez ou collez un diagramme Mermaid (organigramme, états, séquence, classes ou entités-relations) : il est dessiné avec une mise en page automatique, sur ce tableau ou sur un nouveau.",
+    ),
+    (
+        "Saves the board in an .inkboard file. Save as chooses another file.",
+        "Enregistre le tableau dans un fichier .inkboard. Enregistrer sous choisit un autre fichier.",
+    ),
+    (
+        "Makes a file for others: picture (PNG, SVG, PDF) or diagram (draw.io, Excalidraw, JSON Canvas, Mermaid). Some formats cannot keep everything; you are told what is left out.",
+        "Produit un fichier pour d'autres : image (PNG, SVG, PDF) ou diagramme (draw.io, Excalidraw, JSON Canvas, Mermaid). Certains formats ne gardent pas tout ; ce qui est laissé de côté vous est indiqué.",
+    ),
+    (
+        "Puts a picture of the selection, or of the whole page if nothing is selected, in the clipboard, ready to paste elsewhere.",
+        "Place dans le presse-papiers une image de la sélection, ou de toute la page si rien n'est sélectionné, prête à coller ailleurs.",
+    ),
+    (
+        "A box in a fixed-width font for code, with colouring according to the language.",
+        "Un bloc en police à chasse fixe pour du code, coloré selon le langage.",
+    ),
+    ("Formula", "Formule"),
+    (
+        "Type a formula in LaTeX math notation; the preview shows it before you insert or apply it.",
+        "Tapez une formule en notation mathématique LaTeX ; l'aperçu la montre avant de l'insérer ou de l'appliquer.",
+    ),
+    ("Selects every visible object of the page.", "Sélectionne tous les objets visibles de la page."),
+    (
+        "Looks for text in shapes, notes, tables, code, arrow labels and formulas on every page. Enter goes to the next result, Escape closes.",
+        "Cherche un texte dans les formes, notes, tableaux, blocs de code, étiquettes de flèches et formules de toutes les pages. Entrée passe au résultat suivant, Échap ferme.",
+    ),
+    (
+        "Layers separate what is on a page. Each one can be hidden, locked or renamed, and the selection can be moved to it.",
+        "Les calques séparent le contenu d'une page. Chacun peut être masqué, verrouillé ou renommé, et la sélection peut y être déplacée.",
+    ),
+    (
+        "A restore point is a copy of the board at a given moment, kept on this computer. Opening one gives it as a new board.",
+        "Un point de restauration est une copie du tableau à un instant donné, gardée sur cet ordinateur. L'ouvrir le redonne comme un nouveau tableau.",
+    ),
+    (
+        "Starts a new board from a ready-made layout: blank, kanban, retrospective, SWOT, flowchart or three-tier architecture.",
+        "Commence un nouveau tableau à partir d'une disposition prête : vide, kanban, rétrospective, SWOT, logigramme ou architecture à trois niveaux.",
+    ),
+    ("Import a PDF", "Importer un PDF"),
+    (
+        "Adds one page per page of the PDF, as a locked picture you can draw over. Only import PDFs you trust, and save your board first: a very heavy one can close the application.",
+        "Ajoute une page par page du PDF, sous forme d'image verrouillée sur laquelle vous pouvez dessiner. N'importez que des PDF de confiance et enregistrez d'abord : un fichier très lourd peut faire fermer l'application.",
+    ),
+    (
+        "Chooses the colour of the page and its pattern: none, dots, grid or lines.",
+        "Choisit la couleur de la page et son motif : aucun, points, quadrillage ou lignes.",
+    ),
+    ("When on, what you draw and move falls on the grid.", "Activé, ce que vous dessinez et déplacez se cale sur la grille."),
+    (
+        "When an AI agent draws on this board, shows its pointer moving to what it does.",
+        "Quand un agent IA dessine sur ce tableau, montre son pointeur se déplacer vers ce qu'il fait.",
+    ),
+    ("Built-in fonts", "Polices intégrées"),
+    (
+        "Uses the fonts shipped with Inkboard instead of those of the system, so a board looks the same on every computer.",
+        "Utilise les polices fournies avec Inkboard au lieu de celles du système, pour qu'un tableau ait le même aspect sur tous les ordinateurs.",
+    ),
+    ("Present", "Présenter"),
+    (
+        "Shows the board full screen, one page at a time. Arrows or Space change page, F switches the laser pointer, Escape leaves.",
+        "Affiche le tableau en plein écran, une page à la fois. Les flèches ou Espace changent de page, F active le pointeur laser, Échap quitte.",
+    ),
+    (
+        "When on, zooming far into an object linked to a page takes you to that page.",
+        "Activé, zoomer fortement sur un objet lié à une page vous emmène sur cette page.",
+    ),
+    (
+        "A small overview at the bottom right. Click or drag in it to move around.",
+        "Une vue d'ensemble en bas à droite. Cliquez ou faites glisser dedans pour vous déplacer.",
+    ),
+    ("The language of the interface. Your boards are not translated.", "La langue de l'interface. Vos tableaux ne sont pas traduits."),
+    ("Clear the board", "Effacer le tableau"),
+    (
+        "Removes every object of the page shown, locked ones included. The other pages are not touched. Undo brings them back.",
+        "Supprime tous les objets de la page affichée, verrouillés compris. Les autres pages ne sont pas touchées. Annuler les fait revenir.",
+    ),
+    ("Closes Inkboard.", "Ferme Inkboard."),
+    (
+        "Takes the selection off the board and keeps it to paste. A frame is cut with its content, locked objects excepted.",
+        "Retire la sélection du tableau et la garde pour la coller. Un cadre est coupé avec son contenu, sauf les objets verrouillés.",
+    ),
+    (
+        "Keeps a copy of the selection to paste. A frame is copied with its content.",
+        "Garde une copie de la sélection à coller. Un cadre est copié avec son contenu.",
+    ),
+    (
+        "Puts what was cut or copied on the board. Text or a picture from another program can be pasted too.",
+        "Pose sur le tableau ce qui a été coupé ou copié. Un texte ou une image venus d'un autre programme se collent aussi.",
+    ),
+    ("Makes a copy next to the selection.", "Crée une copie à côté de la sélection."),
+    ("Edit the text", "Modifier le texte"),
+    (
+        "Types in the shape, the arrow label or the table cell. A double-click does the same.",
+        "Écrit dans la forme, l'étiquette de la flèche ou la case du tableau. Un double-clic fait de même.",
+    ),
+    ("Frame", "Cadre"),
+    (
+        "A frame is a rectangle that carries what is entirely inside it: move it and the content follows; hold Ctrl to move it alone. A small dashed square above its corner marks it.",
+        "Un cadre est un rectangle qui emporte ce qui est entièrement à l'intérieur : déplacez-le, le contenu suit ; avec Ctrl, il bouge seul. Un petit carré en pointillés au-dessus de son coin le signale.",
+    ),
+    ("Straighten", "Redresser"),
+    ("Removes the bends added to an arrow.", "Retire les coudes ajoutés à une flèche."),
+    ("Rows and columns", "Lignes et colonnes"),
+    (
+        "Adds or removes a row or a column at the cell you right-clicked.",
+        "Ajoute ou retire une ligne ou une colonne à l'endroit de la case cliquée avec le bouton droit.",
+    ),
+    ("Link to a page", "Lier à une page"),
+    (
+        "Links the object to another page of the board. Click its blue badge to go there, then Back to return.",
+        "Lie l'objet à une autre page du tableau. Cliquez sur son badge bleu pour y aller, puis Retour pour revenir.",
+    ),
+    (
+        "Gives the object an http or https address, shown by an orange badge. Clicking the badge always asks before opening your browser: check the name of the site.",
+        "Donne à l'objet une adresse http ou https, signalée par un badge orange. Cliquer sur le badge demande toujours confirmation avant d'ouvrir votre navigateur : vérifiez le nom du site.",
+    ),
+    (
+        "Chooses what is drawn over what: all the way to the front or the back, or one step.",
+        "Choisit ce qui est dessiné par-dessus quoi : tout devant, tout derrière, ou d'un cran.",
+    ),
+    ("Grouped objects are selected and moved together.", "Les objets groupés se sélectionnent et se déplacent ensemble."),
+    (
+        "A locked object cannot be moved or changed by mistake until it is unlocked.",
+        "Un objet verrouillé ne peut pas être déplacé ni modifié par erreur tant qu'il n'est pas déverrouillé.",
+    ),
+    (
+        "Removes the selection. Locked objects stay. A frame is removed without its content.",
+        "Supprime la sélection. Les objets verrouillés restent. Un cadre est supprimé sans son contenu.",
+    ),
+    ("Chooses the language used to colour the code.", "Choisit le langage utilisé pour colorer le code."),
+    ("Colours", "Couleurs"),
+    (
+        "Outline colour and filling of the selection, or of what you are about to draw. The crossed square means none; the wheel opens any colour. The text takes the outline colour.",
+        "Couleur du contour et du remplissage de la sélection, ou de ce que vous allez dessiner. La case barrée signifie « aucun » ; la roue ouvre toutes les couleurs. Le texte prend la couleur du contour.",
+    ),
+    ("Image colours", "Couleurs de l'image"),
+    ("Changes the colours of an icon or a vector picture.", "Change les couleurs d'une icône ou d'une image vectorielle."),
+    ("Thickness of the line and its style: solid, dashed or dotted.", "Épaisseur du trait et son style : plein, tirets ou pointillés."),
+    ("Sharp or rounded corners.", "Coins vifs ou arrondis."),
+    ("Adds a soft shadow under the object.", "Ajoute une ombre douce sous l'objet."),
+    ("Arrow settings", "Réglages de la flèche"),
+    ("Path (straight, elbow or curve), the head at each end and its size.", "Tracé (droit, coudé ou courbe), la pointe à chaque bout et sa taille."),
+    ("Arrowhead of a stroke", "Pointe d'un trait"),
+    ("Puts an arrowhead at the end of a freehand stroke.", "Ajoute une pointe au bout d'un trait à main levée."),
+    ("Text settings", "Réglages du texte"),
+    ("Font, size and alignment of the text.", "Police, taille et alignement du texte."),
+    ("Text format", "Mise en forme"),
+    (
+        "Bold, italic, underline, strikethrough, word colour and highlight, for the selected words or the whole text.",
+        "Gras, italique, souligné, barré, couleur et surlignage des mots, pour la partie sélectionnée ou tout le texte.",
+    ),
+    ("Opacity", "Opacité"),
+    ("Makes the object more or less see-through.", "Rend l'objet plus ou moins transparent."),
+    ("Align and arrange", "Aligner et disposer"),
+    (
+        "Aligns or spaces out several objects, or lays out linked shapes automatically in a chosen direction.",
+        "Aligne ou répartit plusieurs objets, ou dispose automatiquement des formes reliées dans la direction choisie.",
+    ),
+    ("Duplicate, group, lock or delete the selection.", "Dupliquer, grouper, verrouiller ou supprimer la sélection."),
+    ("Rename a page", "Renommer une page"),
+    ("Type the new name and press Enter or OK.", "Tapez le nouveau nom puis Entrée ou OK."),
+    (
+        "The current board has changes that are not saved. Choose whether to leave it.",
+        "Le tableau actuel a des modifications non enregistrées. Choisissez s'il faut le quitter.",
+    ),
     ("Turn into a frame", "Transformer en cadre"),
     ("Release the frame", "Libérer le cadre"),
     ("The frame was not changed: the object is locked or is not a rectangle.", "Le cadre n'a pas changé : l'objet est verrouillé ou n'est pas un rectangle."),

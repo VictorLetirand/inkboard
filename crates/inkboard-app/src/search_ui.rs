@@ -104,6 +104,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let mut step = 0isize;
     let mut close = false;
     egui::Area::new(egui::Id::new("find_bar")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top)).order(egui::Order::Foreground).show(ctx, |ui| {
+        crate::help::mark_area(ui, "area.find");
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let edit = egui::TextEdit::singleline(&mut s.query).hint_text(t("Find in board")).desired_width(edit_width).id(egui::Id::new("find_input"));

@@ -267,6 +267,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     egui::Window::new("restore_points").title_bar(false).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(
         ctx,
         |ui| {
+            crate::help::mark_area(ui, "area.restore");
             ui.set_width(width);
             ui.horizontal(|ui| {
                 ui.heading(t("Restore points"));

@@ -120,6 +120,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     let p = crate::theme::current(ctx);
     let mut moved_to = None;
     let response = egui::Area::new(egui::Id::new("minimap")).fixed_pos(card.min).order(egui::Order::Middle).fade_in(false).show(ctx, |ui| {
+        crate::help::mark_area(ui, "area.minimap");
         crate::theme::card_frame(&p, 0)
             .show(ui, |ui| {
                 let (inner, response) = ui.allocate_exact_size(SIZE, Sense::click_and_drag());

@@ -50,10 +50,11 @@ pub enum Action {
     ToolTable,
     ToolLaser,
     Present,
+    Help,
 }
 
 impl Action {
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 43] = [
         Action::New,
         Action::Open,
         Action::Save,
@@ -96,6 +97,7 @@ impl Action {
         Action::ToolTable,
         Action::ToolLaser,
         Action::Present,
+        Action::Help,
     ];
 
     /// Stable identifier used in the settings file.
@@ -143,6 +145,7 @@ impl Action {
             Action::ToolTable => "tool.table",
             Action::ToolLaser => "tool.laser",
             Action::Present => "view.present",
+            Action::Help => "view.help",
         }
     }
 
@@ -194,6 +197,7 @@ impl Action {
             Action::ToolTable => "Tool: table",
             Action::ToolLaser => "Tool: laser pointer",
             Action::Present => "Present full screen",
+            Action::Help => "Help on what is under the pointer",
         }
     }
 
@@ -210,7 +214,7 @@ impl Action {
             | Action::Ungroup
             | Action::EditText => "Edit",
             Action::Front | Action::Forward | Action::Backward | Action::Back => "Order",
-            Action::Zoom100 | Action::ZoomFit | Action::ZoomIn | Action::ZoomOut | Action::Present => "View",
+            Action::Zoom100 | Action::ZoomFit | Action::ZoomIn | Action::ZoomOut | Action::Present | Action::Help => "View",
             Action::Bold | Action::Italic | Action::Underline | Action::Strike => "Text",
             _ => "Tools",
         }
@@ -406,6 +410,7 @@ impl Keymap {
             Action::ToolTable => vec![S::key(Key::B)],
             Action::ToolLaser => vec![S::key(Key::F)],
             Action::Present => vec![S::key(Key::F5)],
+            Action::Help => vec![S::key(Key::F3)],
         }
     }
 
@@ -584,7 +589,7 @@ mod tests {
             assert!(!km.bindings(a).is_empty(), "{a:?} has no default shortcut");
         }
         assert!(km.conflicts().is_empty(), "{:?}", km.conflicts());
-        assert_eq!(Action::ALL.len(), 42);
+        assert_eq!(Action::ALL.len(), 43);
     }
 
     #[test]

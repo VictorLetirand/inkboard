@@ -43,6 +43,8 @@ mod bench_icons;
 mod chrome;
 mod clipboard;
 mod fonts;
+mod help;
+mod help_texts;
 mod i18n;
 mod i18n_fr;
 mod icons;
@@ -316,6 +318,8 @@ mod tests_crowd;
 mod tests_crowd_ui;
 #[cfg(test)]
 mod tests_frames;
+#[cfg(test)]
+mod tests_help;
 #[cfg(test)]
 mod tests_hostile_host;
 #[cfg(test)]
