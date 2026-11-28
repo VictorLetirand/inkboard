@@ -59,6 +59,16 @@ pub enum Dialog {
     },
     /// Confirmation before replacing a board that has unsaved changes with a new one.
     ConfirmNew,
+    /// The web address of the object `id`, being typed.
+    WebAddress {
+        id: Id,
+        text: String,
+        error: Option<String>,
+    },
+    /// The question before a web address is opened.
+    OpenAddress {
+        url: inkboard_core::weburl::WebUrl,
+    },
     /// LaTeX formula: insertion, or editing of the object `editing`.
     Formula {
         src: String,
@@ -774,7 +784,18 @@ impl App {
         } else {
             Some(tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped))
         };
-        self.toast(&note.map_or_else(|| done.to_owned(), |n| format!("{done}. {n}")));
+        let web = self.web_address_note(req);
+        let said: Vec<String> = note.into_iter().chain(web).collect();
+        self.toast(&if said.is_empty() { done.to_owned() } else { format!("{done}. {}", said.join(". ")) });
+    }
+
+    /// What an export of `req` leaves out about web addresses: the formats that are a diagram, not a picture, have no place for them.
+    fn web_address_note(&self, req: &ExportReq) -> Option<String> {
+        if !matches!(req.ext, "drawio" | "excalidraw" | "canvas" | "mmd") {
+            return None;
+        }
+        let kept: usize = req.pages.iter().filter_map(|&i| self.ed.doc.pages.get(i)).flat_map(|p| p.objects.iter()).filter(|o| o.url.is_some()).count();
+        (kept > 0).then(|| tr!("{} web address(es) are not kept by this format", kept))
     }
 
     pub fn import_mermaid(&mut self, text: &str, new_board: bool) -> Result<(), String> {

@@ -13,7 +13,7 @@ pub struct ObjectChange {
     pub id: Id,
     /// Short description of the object (`box "Hello"`), as it is after the change.
     pub what: String,
-    /// The aspects that differ: `kind`, `text`, `position`, `style`, `binding`, `group`, `locked`, `layer`, `link`, `page`.
+    /// The aspects that differ: `kind`, `text`, `position`, `style`, `binding`, `group`, `locked`, `layer`, `link`, `url`, `page`.
     pub aspects: Vec<&'static str>,
     /// The text before and after, when it changed.
     pub text: Option<(String, String)>,
@@ -193,6 +193,9 @@ fn compare(a: &Object, b: &Object, page_before: &Id, page_after: &Id) -> Option<
     }
     if a.link != b.link {
         aspects.push("link");
+    }
+    if a.url != b.url {
+        aspects.push("url");
     }
     if page_before != page_after {
         aspects.push("page");
@@ -638,6 +641,19 @@ mod tests {
             assert_eq!(d.modified[0].id, before.pages[0].objects[target].id, "{name}");
             assert!(to_json(&d).contains("\"identical\": false"), "{name}");
         }
+    }
+
+    #[test]
+    fn a_web_address_is_compared() {
+        let before = rich_board();
+        let mut after = before.clone();
+        after.pages[0].objects[0].url = Some("https://example.com/".to_owned());
+        let d = diff(&before, &after);
+        assert_eq!(d.modified.len(), 1, "{d:?}");
+        assert_eq!(d.modified[0].aspects, ["url"]);
+        let mut changed = after.clone();
+        changed.pages[0].objects[0].url = Some("https://example.org/".to_owned());
+        assert!(!diff(&after, &changed).is_empty(), "another address");
     }
 
     #[test]

@@ -72,7 +72,7 @@ pub fn to_json(doc: &Document, pretty: bool) -> String {
     r.expect("serializing a document cannot fail")
 }
 
-/// Version a document must be written with: 4 when an object has a page link or is a frame, else 3 when it uses a field added after version 2, otherwise 2
+/// Version a document must be written with: 4 when an object has a page link, a web address or is a frame, else 3 when it uses a field added after version 2, otherwise 2
 /// (the file is then identical to before). Version 3 is not reused for links: a build that reads 3 would lose them without saying so.
 ///
 /// Every optional field added to the model must be listed here (same predicate as its `skip_serializing_if`).
@@ -98,7 +98,8 @@ pub fn required_version(doc: &Document) -> u32 {
                 Kind::Table(_) => false,
             }
     });
-    let has_v4_field = doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some() || matches!(&o.kind, Kind::Box(b) if b.is_frame));
+    let has_v4_field =
+        doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some() || o.url.is_some() || matches!(&o.kind, Kind::Box(b) if b.is_frame));
     if has_v4_field {
         VERSION
     } else if needs_v3 {
@@ -149,6 +150,12 @@ pub fn sanitize(doc: &mut Document) {
         for o in &mut page.objects {
             if !layer_ids.contains(&o.layer) {
                 o.layer = main.clone();
+            }
+        }
+        // an address is kept only if it is one that may be opened, and never beside a page link
+        for o in &mut page.objects {
+            if o.url.as_deref().is_some_and(|u| o.link.is_some() || crate::weburl::check(u).is_err()) {
+                o.url = None;
             }
         }
         let ids: HashSet<Id> = page.objects.iter().map(|o| o.id.clone()).collect();
@@ -362,6 +369,33 @@ mod tests {
         let text = to_json(&d, false);
         assert!(text.contains(r#""is_frame":true"#), "{text}");
         assert_eq!(from_json(&text).unwrap(), d);
+    }
+
+    #[test]
+    fn a_web_address_makes_the_file_version_4_and_a_hostile_one_is_not_kept() {
+        let mut d = Document::new("web");
+        let o = Object::new_box(crate::BoxGeom::Rect, crate::Frame::new(0.0, 0.0, 100.0, 80.0), crate::Style::default(), crate::Label::default());
+        d.pages[0].objects.push(o);
+        assert_eq!(version_of(&d), "2");
+        assert!(!to_json(&d, false).contains(r#""url""#));
+        d.pages[0].objects[0].url = Some("https://example.com/a".to_owned());
+        assert_eq!(version_of(&d), "4");
+        let text = to_json(&d, false);
+        assert!(text.contains(r#""url":"https://example.com/a""#), "{text}");
+        assert_eq!(from_json(&text).unwrap(), d);
+        // a file that carries what must never be opened: the address is dropped, the rest is kept
+        for bad in
+            ["javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com/", "https://exa mple.com", "https://example.com/\n", "https://x.com/{}"]
+        {
+            let hostile = text.replace("https://example.com/a", &bad.replace('\n', "\\n"));
+            let back = from_json(&hostile).unwrap();
+            assert_eq!(back.pages[0].objects.len(), 1, "{bad:?}");
+            assert_eq!(back.pages[0].objects[0].url, None, "{bad:?} must not be kept");
+        }
+        // and an object that has a page link as well keeps the link only
+        let mut both = d.clone();
+        both.pages[0].objects[0].link = Some(Id::from("page"));
+        assert_eq!(from_json(&to_json(&both, false)).unwrap().pages[0].objects[0].url, None);
     }
 
     #[test]

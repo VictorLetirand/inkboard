@@ -61,6 +61,7 @@ pub mod svg;
 pub mod svgcolor;
 pub mod text;
 pub mod transform;
+pub mod weburl;
 
 pub use connector::{Anchor, Arrowhead, AttachSide, Connector, End, HeadExt, HeadPart, Route, head_glyph};
 pub use editor::Editor;

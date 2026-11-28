@@ -338,3 +338,5 @@ mod tests_ui;
 mod tests_visual;
 #[cfg(test)]
 mod tests_web_host;
+#[cfg(test)]
+mod tests_web_links;

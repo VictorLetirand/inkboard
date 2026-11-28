@@ -69,6 +69,8 @@ pub struct Badge {
     pub broken: bool,
     /// Nothing to follow: the page is gone, or it is the one the object is on.
     pub inactive: bool,
+    /// The badge of a web address, not of a page link.
+    pub web: bool,
 }
 
 /// Where the badge of an object goes: just outside its top right corner, or, when that is not inside the view (the object is near the top
@@ -99,9 +101,10 @@ pub fn badge_rects(app: &App, cam: &Cam) -> Vec<Badge> {
     let lookup = |id: &Id| ids.get(id).and_then(|i| page.objects.get(*i)).filter(|o| o.id == *id).or_else(|| page.get(id));
     page.objects
         .iter()
-        .filter(|o| o.link.is_some() && page.is_visible(o))
+        .filter(|o| (o.link.is_some() || o.url.is_some()) && page.is_visible(o))
         .filter_map(|o| {
-            let target = o.link.as_ref()?;
+            let web = o.url.is_some();
+            let target = o.link.as_ref().or(o.url.is_some().then_some(&app.ed.current))?;
             let object = cam.rect_s(page.bounds_with(o, &lookup));
             if object.width().max(object.height()) < MIN_OBJECT_SIDE {
                 return None;
@@ -110,8 +113,8 @@ pub fn badge_rects(app: &App, cam: &Cam) -> Vec<Badge> {
             if !view.expand(BADGE + GAP).intersects(rect) {
                 return None;
             }
-            let broken = !pages.contains(target);
-            Some(Badge { object: o.id.clone(), rect, broken, inactive: broken || *target == app.ed.current })
+            let broken = !web && !pages.contains(target);
+            Some(Badge { object: o.id.clone(), rect, broken, inactive: !web && (broken || *target == app.ed.current), web })
         })
         .collect()
 }
@@ -127,8 +130,49 @@ impl App {
         match self.ed.page().get(object).and_then(|o| o.link.as_ref()).and_then(|target| self.ed.doc.page(target)) {
             Some(page) if page.id == self.ed.current => t("This link points to the page it is on"),
             Some(page) => tr!("Go to page \"{}\"", page.name),
-            None => t("The linked page was deleted"),
+            None => match self.ed.page().get(object).and_then(|o| o.url.as_deref()).and_then(|u| inkboard_core::weburl::check(u).ok()) {
+                // the site only: the rest is shown, whole, by the question that comes before anything is opened
+                Some(url) => tr!("Web address on {} (asks before opening)", url.host),
+                None => t("The linked page was deleted"),
+            },
         }
+    }
+
+    /// Sets or removes the web address of an object (one undo step); a page link is replaced. The reason comes back when it is refused;
+    /// what was typed is never repeated in it.
+    ///
+    /// # Errors
+    /// Why nothing changed, in the language of the interface.
+    pub fn set_web_address(&mut self, object: &Id, address: &str) -> Result<(), String> {
+        use inkboard_core::editor::SetUrlError;
+        if self.view_only() {
+            return Err(t("You have read-only access: this change was refused."));
+        }
+        self.ed.set_url(object, Some(address)).map_err(|e| match e {
+            SetUrlError::ReadOnly | SetUrlError::Locked => t("The address was not changed: the object is locked or read-only."),
+            SetUrlError::Missing => t("The object is gone."),
+            SetUrlError::Invalid(why) => url_error_text(why),
+        })
+    }
+
+    pub fn remove_web_address(&mut self, object: &Id) {
+        if self.view_only() {
+            return self.toast(&t("You have read-only access: this change was refused."));
+        }
+        if self.ed.set_url(object, None).is_err() {
+            self.toast(&t("The address was not changed: the object is locked or read-only."));
+        }
+    }
+
+    /// The question before a web address is opened: the whole address, with the site (in punycode when its name is not Latin) apart.
+    /// Nothing is opened here, and nothing is ever opened without this.
+    pub fn ask_open_address(&mut self, object: &Id) {
+        if self.presenting {
+            return;
+        }
+        self.commit_editing();
+        let Some(url) = self.ed.page().get(object).and_then(|o| o.url.as_deref()).and_then(|u| inkboard_core::weburl::check(u).ok()) else { return };
+        self.dialog = Some(crate::app::Dialog::OpenAddress { url });
     }
 
     /// Sets or removes the link of an object (one undo step). Refused, with a message, for a locked object or in read-only mode.
@@ -193,6 +237,8 @@ pub enum Press {
     Follow(Id),
     /// Do nothing: a broken badge, or the second press of the double click that just made a jump.
     Swallow,
+    /// Open the web address of the object, after asking.
+    OpenAddress(Id),
     /// Alt on a badge: select what is under it at this world point, without the copy that Alt makes of an object.
     SelectUnder(inkboard_core::Pt),
 }
@@ -201,6 +247,7 @@ impl Press {
     pub fn apply(self, app: &mut App) {
         match self {
             Press::Follow(object) => app.follow_link(&object),
+            Press::OpenAddress(object) => app.ask_open_address(&object),
             Press::Swallow => {}
             Press::SelectUnder(at) => {
                 let tolerance = 6.0 / app.ed.page().view.zoom;
@@ -227,6 +274,9 @@ pub fn press(app: &mut App, cam: &Cam, at: egui::Pos2, now: f64, alt: bool) -> O
     let hit = badge_rects(app, cam).into_iter().rev().find(|b| b.rect.contains(at))?;
     if alt {
         return Some(Press::SelectUnder(cam.w(at)));
+    }
+    if hit.web {
+        return Some(Press::OpenAddress(hit.object));
     }
     if hit.inactive {
         return Some(Press::Swallow);
@@ -329,11 +379,29 @@ pub fn paint_transition(app: &mut App, ctx: &egui::Context, painter: &egui::Pain
 pub fn paint(app: &App, ui: &egui::Ui, painter: &egui::Painter, cam: &Cam) {
     let palette = crate::theme::current(ui.ctx());
     for badge in badge_rects(app, cam) {
-        let fill = if badge.inactive { palette.mute } else { palette.ac };
+        // a web address is told from a page link by its color and its globe
+        let fill = if badge.inactive {
+            palette.mute
+        } else if badge.web {
+            egui::Color32::from_rgb(0xc2, 0x5e, 0x00)
+        } else {
+            palette.ac
+        };
         painter.rect_filled(badge.rect, 6.0, fill);
         painter.rect_stroke(badge.rect, 6.0, egui::Stroke::new(1.5_f32, egui::Color32::WHITE), egui::StrokeKind::Inside);
         // a cross instead of the arrow when the page is gone
-        crate::icons::paint(painter, if badge.broken { "close" } else { "arrow" }, badge.rect.shrink(4.0), egui::Color32::WHITE);
+        crate::icons::paint(
+            painter,
+            if badge.broken {
+                "close"
+            } else if badge.web {
+                "globe"
+            } else {
+                "arrow"
+            },
+            badge.rect.shrink(4.0),
+            egui::Color32::WHITE,
+        );
         let id = egui::Id::new(("link-badge", &badge.object.0));
         let response = ui.interact(badge.rect, id, Sense::hover());
         if response.hovered() && !badge.inactive {
@@ -344,4 +412,18 @@ pub fn paint(app: &App, ui: &egui::Ui, painter: &egui::Painter, cam: &Cam) {
             ui.label(app.link_tooltip(&badge.object));
         });
     }
+}
+
+/// Why an address is refused, said in the language of the interface (never quoting it).
+fn url_error_text(why: inkboard_core::weburl::UrlError) -> String {
+    use inkboard_core::weburl::UrlError;
+    t(match why {
+        UrlError::Empty => "The address is empty",
+        UrlError::TooLong => "The address is too long",
+        UrlError::Scheme => "Only addresses that start with http:// or https:// are allowed",
+        UrlError::Characters => "The address holds a space, a control character or a character that must be written as %XX",
+        UrlError::Credentials => "An address with a user name or a password in it is not allowed",
+        UrlError::Host => "The name of the site is not valid",
+        UrlError::Port => "The port is not valid",
+    })
 }

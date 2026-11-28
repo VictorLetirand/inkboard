@@ -827,6 +827,20 @@ fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
     }
 }
 
+/// "Link to a web address…" and "Remove the web address" for a single object.
+fn web_items(app: &mut App, ui: &mut Ui, id: &Id) {
+    let Some(object) = app.ed.page().get(id) else { return };
+    let editable = !app.view_only() && !app.ed.is_read_only() && !app.ed.page().is_locked(object);
+    let current = object.url.clone();
+    let label = if current.is_some() { "Edit the web address…" } else { "Link to a web address…" };
+    if mi_if(ui, "globe", label, "", editable) {
+        app.dialog = Some(Dialog::WebAddress { id: id.clone(), text: current.clone().unwrap_or_default(), error: None });
+    }
+    if current.is_some() && mi_if(ui, "trash", "Remove the web address", "", editable) {
+        app.remove_web_address(id);
+    }
+}
+
 /// Right-click menu on the selection.
 pub fn selection_menu(app: &mut App, ui: &mut Ui) {
     theme::menu_style(ui);
@@ -881,6 +895,7 @@ pub fn selection_menu(app: &mut App, ui: &mut Ui) {
     let under = app.pick_at(app.ctx_pos, tolerance).map(|i| app.ed.page().objects[i].id.clone()).filter(|id| sel.contains(id));
     if let Some(id) = under.or_else(|| if let [only] = sel.as_slice() { Some(only.clone()) } else { None }) {
         link_items(app, ui, &id);
+        web_items(app, ui, &id);
     }
     theme::menu_sep(ui);
     for (icon, label, o) in [

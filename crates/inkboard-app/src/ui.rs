@@ -121,6 +121,8 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 keep = Some(Dialog::ConfirmNew);
             }
         }
+        Dialog::WebAddress { id, text, error } => keep = web_address_dialog(app, ctx, id, text, error),
+        Dialog::OpenAddress { url } => keep = open_address_dialog(ctx, url),
         Dialog::RenamePage { id, mut name } => {
             let mut open = true;
             let mut accepted = false;
@@ -145,6 +147,74 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// The web address of an object, being typed; returns the dialog when it stays open (an address that is refused is said, not kept).
+fn web_address_dialog(app: &mut App, ctx: &egui::Context, id: Id, mut text: String, mut error: Option<String>) -> Option<Dialog> {
+    let (mut accepted, mut cancelled) = (false, false);
+    modal(t("Web address")).collapsible(false).default_width(460.0).show(ctx, |ui| {
+        ui.label(t("Clicking the object will ask before opening this address in your browser. Only http:// and https:// addresses are accepted."));
+        let field =
+            ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY).hint_text("https://").char_limit(inkboard_core::weburl::MAX_URL_LEN));
+        if ui.memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        if let Some(e) = &error {
+            ui.colored_label(Color32::from_rgb(0xe0, 0x31, 0x31), e);
+        }
+        ui.horizontal(|ui| {
+            accepted = ui.button("OK").clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            cancelled = ui.button(t("Cancel")).clicked();
+        });
+    });
+    cancelled |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if accepted {
+        match app.set_web_address(&id, &text) {
+            Ok(()) => None,
+            Err(why) => {
+                error = Some(why);
+                Some(Dialog::WebAddress { id, text, error })
+            }
+        }
+    } else if cancelled {
+        None
+    } else {
+        Some(Dialog::WebAddress { id, text, error })
+    }
+}
+
+/// The question before a web address is opened: the site in large letters, the whole address below, and *Cancel* has the focus. Nothing
+/// is opened without a click on *Open*.
+fn open_address_dialog(ctx: &egui::Context, url: inkboard_core::weburl::WebUrl) -> Option<Dialog> {
+    let (mut confirmed, mut cancelled) = (false, false);
+    modal(t("Open a web address?")).collapsible(false).default_width(480.0).show(ctx, |ui| {
+        ui.label(t("This opens your browser on the site below. Check the name of the site: it tells you where you will go."));
+        ui.add_space(4.0);
+        ui.label(ERich::new(&url.host).strong().size(18.0));
+        if let Some(written) = &url.written_host {
+            ui.label(tr!("Written as: {}", written));
+        }
+        ui.add_space(4.0);
+        ui.label(t("The whole address:"));
+        ui.add(egui::Label::new(ERich::new(&url.text).monospace()).wrap().selectable(true));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let cancel = ui.button(t("Cancel"));
+            if ui.memory(|m| m.focused().is_none()) {
+                cancel.request_focus();
+            }
+            cancelled = cancel.clicked();
+            confirmed = ui.button(t("Open")).clicked();
+        });
+    });
+    cancelled |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if confirmed {
+        crate::platform::open_url(ctx, &url.text);
+        None
+    } else if cancelled {
+        None
+    } else {
+        Some(Dialog::OpenAddress { url })
+    }
+}
 /// Mermaid import dialog; returns it when it stays open.
 fn mermaid_dialog(app: &mut App, ctx: &egui::Context, mut text: String, mut new_board: bool, mut error: Option<String>) -> Option<Dialog> {
     let mut open = true;
