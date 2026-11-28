@@ -51,6 +51,8 @@ fn a_board_file_and_an_image_say_nothing_and_a_board_without_addresses_neither()
     inkboard_core::serial::save(&board(0), &none).unwrap();
     let out = run(&none, &temp("none.drawio"));
     assert!(out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("web address"));
-    let png = run(&input, &temp("web.svg"));
+    // not "web.svg": an export goes through a temporary file named after the output without its extension, which the test beside this one
+    // writes too
+    let png = run(&input, &temp("image.svg"));
     assert!(png.status.success() && !String::from_utf8_lossy(&png.stderr).contains("web address"));
 }
