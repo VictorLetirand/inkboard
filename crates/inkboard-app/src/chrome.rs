@@ -87,10 +87,14 @@ fn title_card(app: &mut App, ctx: &Context) {
             ui.spacing_mut().item_spacing.x = 6.0;
             let menu = theme::icon_button(ui, "menu", false, true).on_hover_text("Menu");
             app.menu_popup = Some(egui::Popup::default_response_id(&menu));
+            // This click opens it (it is not open yet): it opens at its top. Left where it had been scrolled to, a sub-menu button out of
+            // sight can lie under this button: egui takes it as hovered, opens its sub-menu, which takes this very click as one outside
+            // and closes everything, and the menu never opens again.
+            let fresh = menu.clicked() && !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&menu));
             egui::Popup::from_toggle_button_response(&menu)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .width(250.0)
-                .show(|ui| main_menu(app, ui));
+                .show(|ui| main_menu(app, ui, fresh));
             board_name(app, ui);
             let (text, p) = (save_state(app), theme::current(ui.ctx()));
             if app.dirty() {
@@ -686,13 +690,17 @@ fn language_items(app: &mut App, ui: &mut Ui) {
 }
 
 #[allow(clippy::too_many_lines, reason = "one menu, one entry after the other")]
-fn main_menu(app: &mut App, ui: &mut Ui) {
+fn main_menu(app: &mut App, ui: &mut Ui, fresh: bool) {
     // opening the menu validates the text being typed (saving or exporting from it must include it)
     app.commit_editing();
     let p = theme::current(ui.ctx());
     let max_h = ui.ctx().content_rect().height() * 0.8;
     ui.set_max_height(max_h);
-    egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+    let mut scroll = egui::ScrollArea::vertical().max_height(max_h);
+    if fresh {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show(ui, |ui| {
         theme::menu_style(ui);
         ui.set_min_width(238.0);
         // in a shared session the board is the host's: no new board, no opening another one

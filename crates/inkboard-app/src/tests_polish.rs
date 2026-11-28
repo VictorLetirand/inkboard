@@ -117,3 +117,51 @@ fn the_signs_of_the_interface_exist_with_the_built_in_fonts() {
     let missing: Vec<&str> = signs.into_iter().filter(|s| !t.h.ctx.fonts_mut(|f| f.has_glyphs(&font, s))).collect();
     assert!(missing.is_empty(), "shown as squares: {missing:?}");
 }
+
+/// The main menu remembers how far it was scrolled. A sub-menu button scrolled out of sight can then lie under the menu button: egui
+/// takes it as hovered, opens its sub-menu, which takes the click as one outside and closes everything, so the menu never opens again.
+#[test]
+fn the_main_menu_opens_again_however_far_it_was_scrolled() {
+    use eframe::egui::{Event, Key, Modifiers, MouseWheelUnit, pos2};
+    let mut t = window(1360.0, 700.0);
+    let button = pos2(33.0, 33.0);
+    let click = |t: &mut T| {
+        t.mv(button);
+        t.button(button, true, Modifiers::NONE);
+        t.button(button, false, Modifiers::NONE);
+        for _ in 0..4 {
+            t.h.step();
+        }
+    };
+    let entries =
+        |t: &mut T| crate::help::marked(&t.h.ctx).iter().filter(|(_, key)| key == "Join a session\u{2026}" || key == "Insert" || key == "Select all").count();
+    for scroll in (20..=420).step_by(20) {
+        click(&mut t);
+        assert!(entries(&mut t) > 0, "scrolled by {scroll}: the menu does not open");
+        t.mv(pos2(150.0, 400.0));
+        t.h.event(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -2_000.0), modifiers: Modifiers::NONE });
+        for _ in 0..30 {
+            t.h.step();
+        }
+        t.h.event(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, 2_000.0), modifiers: Modifiers::NONE });
+        for _ in 0..30 {
+            t.h.step();
+        }
+        t.h.event(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -f32::from(u16::try_from(scroll).unwrap())), modifiers: Modifiers::NONE });
+        for _ in 0..30 {
+            t.h.step();
+        }
+        t.h.key_press(Key::Escape);
+        for _ in 0..4 {
+            t.h.step();
+        }
+        t.mv(pos2(700.0, 500.0));
+        t.h.step();
+        click(&mut t);
+        assert!(entries(&mut t) > 0, "after scrolling by {scroll} and Escape, the menu does not open again");
+        t.h.key_press(Key::Escape);
+        for _ in 0..4 {
+            t.h.step();
+        }
+    }
+}

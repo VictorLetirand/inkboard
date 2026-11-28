@@ -38,6 +38,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Fixed
 
+- The main menu could stop opening for good after being scrolled and closed with Escape: it now opens at its top.
 - A fitted view (templates, *Fit all*, opening a file) no longer slides under the floating cards; a long board name is shown; a new board is named in the language of the interface; on a dark board the text of a lightly filled shape stays readable; in a narrow window the page bar no longer sits on the other cards.
 - **Live mode (MCP), shared boards:** an `add_image` written `inkboard_add_image` inside a `batch` is now refused like `add_image` while guests can edit.
 - **Automatic backup:** a failed backup (full disk, unreadable folder) is now reported by a message, once, instead of being ignored silently.
