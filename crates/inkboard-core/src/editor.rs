@@ -7,6 +7,15 @@ use crate::model::{Background, Document, Id, Kind, Layer, Object, Page};
 use crate::num;
 use std::collections::HashMap;
 
+/// Why [`Editor::set_url`] changed nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetUrlError {
+    ReadOnly,
+    Locked,
+    Missing,
+    Invalid(crate::weburl::UrlError),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignMode {
     Left,
@@ -342,8 +351,38 @@ impl Editor {
         {
             return false;
         }
-        self.update(id, |o| o.link = link);
+        self.update(id, |o| {
+            // a page link replaces a web address
+            if link.is_some() {
+                o.url = None;
+            }
+            o.link = link;
+        });
         true
+    }
+
+    /// Sets or removes the web address of an object, in the form it is opened (see [`crate::weburl::check`]). A page link is replaced:
+    /// both in one undo step.
+    ///
+    /// # Errors
+    /// Why nothing changed.
+    pub fn set_url(&mut self, id: &Id, url: Option<&str>) -> Result<(), SetUrlError> {
+        if self.read_only {
+            return Err(SetUrlError::ReadOnly);
+        }
+        let page = self.page();
+        let object = page.get(id).ok_or(SetUrlError::Missing)?;
+        if page.is_locked(object) {
+            return Err(SetUrlError::Locked);
+        }
+        let url = url.map(|u| crate::weburl::check(u).map(|w| w.text)).transpose().map_err(SetUrlError::Invalid)?;
+        self.update(id, |o| {
+            if url.is_some() {
+                o.link = None;
+            }
+            o.url = url;
+        });
+        Ok(())
     }
     pub fn translate(&mut self, ids: &[Id], d: Pt) {
         self.update_many(ids, |o| o.translate(d));
@@ -523,6 +562,52 @@ mod tests {
 
     fn shape(x: f64, y: f64) -> Object {
         Object::new_box(BoxGeom::Rect, Frame::new(x, y, 100.0, 50.0), Style::default(), Label::default())
+    }
+
+    #[test]
+    fn a_web_address_is_checked_undoable_and_never_together_with_a_page_link() {
+        use crate::weburl::UrlError;
+        let mut ed = Editor::new(Document::default());
+        let a = ed.insert(Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 100.0, 60.0), Style::default(), Label::default()));
+        let detail = ed.add_page("Detail");
+        ed.current = ed.doc.pages[0].id.clone();
+        assert_eq!(ed.set_url(&a, Some("javascript:alert(1)")), Err(SetUrlError::Invalid(UrlError::Scheme)));
+        assert_eq!(ed.page().get(&a).unwrap().url, None, "a refused address changes nothing");
+        assert_eq!(ed.set_url(&a, Some("HTTPS://Example.com/x")), Ok(()));
+        assert_eq!(ed.page().get(&a).unwrap().url.as_deref(), Some("https://example.com/x"), "kept in the form that is opened");
+        // a page link replaces the address, in the same step, and the other way round
+        assert!(ed.set_link(&a, Some(detail.clone())));
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (Some(&detail), None));
+        assert_eq!(ed.set_url(&a, Some("https://example.com/y")), Ok(()));
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (None, Some("https://example.com/y")));
+        assert!(ed.undo());
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (Some(&detail), None), "one undo gives the page link back and drops the address");
+        // each of the three changes was one step: the address, the link, and the address again (the undo above took the last)
+        assert!(ed.undo() && ed.page().get(&a).unwrap().url.as_deref() == Some("https://example.com/x"), "the first address is back");
+        assert!(ed.undo() && ed.page().get(&a).unwrap().url.is_none(), "and before it, none");
+        // removing
+        ed.set_url(&a, Some("https://example.com/")).unwrap();
+        assert_eq!(ed.set_url(&a, None), Ok(()));
+        assert_eq!(ed.page().get(&a).unwrap().url, None);
+        // locked and read-only
+        ed.update(&a, |o| o.locked = true);
+        assert_eq!(ed.set_url(&a, Some("https://example.com/")), Err(SetUrlError::Locked));
+        ed.update(&a, |o| o.locked = false);
+        assert_eq!(ed.set_url(&Id::from("missing"), Some("https://example.com/")), Err(SetUrlError::Missing));
+        ed.read_only = true;
+        assert_eq!(ed.set_url(&a, Some("https://example.com/")), Err(SetUrlError::ReadOnly));
+    }
+
+    #[test]
+    fn a_copy_keeps_its_address() {
+        let mut ed = Editor::new(Document::default());
+        let a = ed.insert(Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 100.0, 60.0), Style::default(), Label::default()));
+        ed.set_url(&a, Some("https://example.com/")).unwrap();
+        let copies = ed.duplicate(std::slice::from_ref(&a), Pt::new(10.0, 10.0));
+        assert_eq!(ed.page().get(&copies[0]).unwrap().url.as_deref(), Some("https://example.com/"));
     }
 
     #[test]

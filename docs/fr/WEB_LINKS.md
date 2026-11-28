@@ -1,0 +1,10 @@
+# Liens vers une adresse web
+
+*English version: [../WEB_LINKS.md](../WEB_LINKS.md)*
+
+Tout objet peut porter une **adresse web** : clic droit, *Lier à une adresse web…* (puis *Modifier l'adresse web…* / *Retirer l'adresse web*). Un badge avec un globe, d'une autre couleur que la flèche d'un [lien de page](PAGE_LINKS.md), la signale.
+
+- **Cliquer sur le badge demande toujours confirmation.** La question montre le **site** en grand et l'**adresse entière** dessous. Un site dont le nom n'est pas écrit en lettres latines est montré, et ouvert, sous sa forme **punycode** (`xn--…`), pour qu'un faux nom ressemblant à un nom connu ne passe pas pour lui. La réponse sûre, *Annuler*, a le focus : Entrée seule n'ouvre rien. Rien ne s'ouvre jamais tout seul (ni à l'ouverture, au collage ou à la présentation d'un tableau), et l'application ne contacte jamais le site, pas même pour un aperçu. Sur le web, l'adresse s'ouvre dans un nouvel onglet sans accès à la page (`noopener`, `noreferrer`).
+- **Ce qui est accepté :** `http://` et `https://` seulement, 2 048 octets au plus, sans nom d'utilisateur ni mot de passe (`user@hôte`), sans espace, sans caractère de contrôle ou invisible, et tout caractère qu'une adresse écrit `%XX` écrit ainsi. Tout le reste (`javascript:`, `file:`, `data:`…) est refusé avec la raison. Les mêmes règles valent pour ce qu'un fichier contient et pour ce qu'envoie un invité d'une session : une adresse qui ne passe pas est abandonnée à la lecture d'un fichier et refusée en session.
+- **Un lien de page ou une adresse, pas les deux.** En poser un remplace l'autre (une seule annulation).
+- **Formats.** L'adresse est gardée dans les fichiers `.inkboard` (version 4) et dans le protocole de partage. draw.io, Excalidraw, JSON Canvas et Mermaid n'ont pas de place pour elle : l'export, dans l'application et avec `ink convert`, dit combien ont été laissées de côté. `ink diff` signale un changement d'adresse.

@@ -111,3 +111,17 @@ pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
 
 /// Relay addresses of an invitation link: what the network crate decides on the desktop.
 pub use inkboard_net::config::{check_relay_url, is_known_relay};
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread asked the system to open, for the tests: the interface of the harness does not carry the system's side.
+    pub static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Opens an address in the browser of the system, in a new window or tab. Only called for an address that passed `inkboard_core::weburl::check`,
+/// after the person confirmed it.
+pub fn open_url(ctx: &eframe::egui::Context, url: &str) {
+    #[cfg(test)]
+    OPENED.with(|o| o.borrow_mut().push(url.to_owned()));
+    ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+}

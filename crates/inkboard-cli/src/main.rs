@@ -143,6 +143,14 @@ fn main() -> Result<()> {
             } else {
                 bail!("unrecognized output extension: {out_name} (expected: .inkboard, .inkboard.json, .drawio, .excalidraw, .canvas, .mmd, .svg, .png, .pdf)");
             };
+            // the formats that are diagrams have no place for a web address: said, never dropped in silence
+            if matches!(ext.as_str(), "drawio" | "excalidraw" | "canvas" | "mmd" | "mermaid") {
+                let pages = if ext == "drawio" { &doc.pages[..] } else { &doc.pages[idx..=idx] };
+                let kept = pages.iter().flat_map(|p| p.objects.iter()).filter(|o| o.url.is_some()).count();
+                if kept > 0 {
+                    eprintln!("note: {kept} web address(es) are not kept by this format");
+                }
+            }
             inkboard_core::serial::write_atomic(&output, text.as_bytes()).with_context(|| format!("writing {}", output.display()))?;
             println!("{} → {}{}", input.display(), output.display(), if report.is_empty() { String::new() } else { format!("  (note: {report})") });
             Ok(())

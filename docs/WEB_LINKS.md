@@ -1,0 +1,10 @@
+# Links to a web address
+
+*Version française : [fr/WEB_LINKS.md](fr/WEB_LINKS.md)*
+
+Any object can carry a **web address**: right-click it, *Link to a web address...* (and *Edit the web address...* / *Remove the web address*). A badge with a globe, in another color than the arrow of a [page link](PAGE_LINKS.md), marks it.
+
+- **Clicking the badge always asks first.** The question shows the **site** in large letters and the **whole address** below it. A site whose name is not written in Latin letters is shown, and opened, in its **punycode** form (`xn--...`), so that a look-alike of a known name cannot pass for it. The safe answer, *Cancel*, has the focus: Enter alone opens nothing. Nothing is ever opened by itself (not when a board is opened, pasted or presented), and the application never contacts the site, not even for a preview. On the web, the address opens in a new tab that has no access to the page (`noopener`, `noreferrer`).
+- **What is accepted:** `http://` and `https://` only, at most 2 048 bytes, with no user name or password in it (`user@host`), no space, no control or invisible character, and every character that an address writes as `%XX` written that way. Anything else (`javascript:`, `file:`, `data:`...) is refused with the reason. The same rules apply to what a file holds and to what a guest of a shared session sends: an address that does not pass is dropped when a file is read and refused in a session.
+- **A page link or an address, not both.** Setting one replaces the other (one undo step).
+- **Formats.** The address is kept in `.inkboard` files (file version 4) and in the sharing protocol. draw.io, Excalidraw, JSON Canvas and Mermaid have no place for it: the export, in the application and with `ink convert`, says how many were left out. `ink diff` reports a change of address.
