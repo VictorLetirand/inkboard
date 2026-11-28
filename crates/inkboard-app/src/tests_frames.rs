@@ -257,3 +257,22 @@ fn delete_takes_only_the_frame_and_a_selected_locked_object_is_still_only_copied
     assert!(s.t.objects().iter().any(|o| o.id == s.outside), "a locked selection stays");
     assert_eq!(s.t.app().clipboard.len(), 1);
 }
+
+/// A frame is a rectangle that looks like any other: on screen, a mark above its corner says what it is.
+#[test]
+fn a_frame_shows_a_mark_above_its_corner_and_nothing_else_does() {
+    let mut s = scene();
+    let marks = |t: &mut T| {
+        let app = t.app();
+        let v = app.ed.page().view;
+        let origin = app.canvas_rect.min + eframe::egui::vec2(inkboard_core::num::f32(v.x), inkboard_core::num::f32(v.y));
+        let cam = crate::render::Cam { origin, zoom: inkboard_core::num::f32(v.zoom) };
+        (crate::links_ui::frame_marks(app, &cam), cam.rect_s(Rect::new(300.0, 100.0, 400.0, 300.0)))
+    };
+    let (found, frame) = marks(&mut s.t);
+    assert_eq!(found.len(), 1, "the one frame, not the other rectangles");
+    assert!(found[0].bottom() <= frame.top(), "above the frame, where it hides no title: {:?} {frame:?}", found[0]);
+    assert!((found[0].left() - frame.left()).abs() < 12.0 && frame.top() - found[0].bottom() < 12.0, "at its top left corner");
+    s.t.app().presenting = true;
+    assert!(marks(&mut s.t).0.is_empty(), "not in a presentation");
+}

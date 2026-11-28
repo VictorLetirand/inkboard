@@ -2,7 +2,7 @@
 
 *English version: [../FRAMES.md](../FRAMES.md)*
 
-Un **cadre** est un rectangle qui emporte ce qu'il contient. N'importe quel rectangle peut en devenir un : clic droit, *Transformer en cadre* (et *Libérer le cadre* pour en refaire un simple rectangle). L'outil MCP `add_frame` pose aussi des cadres. Les rectangles existants ne changent pas.
+Un **cadre** est un rectangle qui emporte ce qu'il contient. N'importe quel rectangle peut en devenir un : clic droit, *Transformer en cadre* (et *Libérer le cadre* pour en refaire un simple rectangle). L'outil MCP `add_frame` pose aussi des cadres. À l'écran, un petit carré en pointillés au-dessus de son coin haut gauche distingue un cadre d'un rectangle ordinaire ; il n'est jamais exporté. Les rectangles existants ne changent pas.
 
 - **Déplacer un cadre** (à la souris ou avec les flèches) emporte tous les objets **entièrement contenus au début du geste**, cadres imbriqués et leur contenu compris, sauf les objets verrouillés (et ceux d'un calque masqué). Les flèches liées à une forme déplacée la suivent ; une flèche dont les deux bouts sont dedans est emportée ; celle qui sort du cadre ne l'est pas et reste liée à ce qu'elle relie.
 - **Ctrl maintenu** (Commande sur macOS) au début du geste, ou avec les flèches du clavier : le cadre bouge seul.

@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::render::Cam;
 use eframe::egui::{self, CursorIcon, Sense, vec2};
-use inkboard_core::{Id, View};
+use inkboard_core::{Id, Kind, View};
 
 /// Side of the badge, in screen points: it keeps its size at any zoom.
 pub const BADGE: f32 = 22.0;
@@ -375,9 +375,34 @@ pub fn paint_transition(app: &mut App, ctx: &egui::Context, painter: &egui::Pain
     painter.rect_filled(rect, 0.0, background.gamma_multiply_u8(alpha));
     ctx.request_repaint();
 }
+/// Side of the mark of a frame, in screen points.
+const FRAME_MARK: f32 = 14.0;
+
+/// Where the marks that tell a frame from an ordinary rectangle go: just above its top left corner, on screen only (never exported). None
+/// in a presentation or a screenshot, for a frame on a hidden layer, too small on the screen or out of the view.
+pub fn frame_marks(app: &App, cam: &Cam) -> Vec<egui::Rect> {
+    if app.presenting || app.screenshot.is_some() {
+        return Vec::new();
+    }
+    let page = app.ed.page();
+    page.objects
+        .iter()
+        .filter(|o| o.is_frame() && page.is_visible(o))
+        .filter_map(|o| {
+            let Kind::Box(b) = &o.kind else { return None };
+            let object = cam.rect_s(b.frame.aabb());
+            let mark = egui::Rect::from_min_size(object.left_top() - egui::vec2(0.0, FRAME_MARK + 3.0), egui::Vec2::splat(FRAME_MARK));
+            (object.width().min(object.height()) >= 3.0 * FRAME_MARK && app.canvas_rect.intersects(mark)).then_some(mark)
+        })
+        .collect()
+}
+
 /// Draws the badges over the canvas and shows their tooltips.
 pub fn paint(app: &App, ui: &egui::Ui, painter: &egui::Painter, cam: &Cam) {
     let palette = crate::theme::current(ui.ctx());
+    for mark in frame_marks(app, cam) {
+        crate::icons::paint(painter, "all", mark, palette.mute);
+    }
     for badge in badge_rects(app, cam) {
         // a web address is told from a page link by its color and its globe
         let fill = if badge.inactive {

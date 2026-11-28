@@ -2,7 +2,7 @@
 
 *Version française : [fr/FRAMES.md](fr/FRAMES.md)*
 
-A **frame** is a rectangle that carries what is inside it. Any rectangle can become one: right-click it, *Turn into a frame* (and *Release the frame* to make it a plain rectangle again). The MCP tool `add_frame` makes frames too. Existing rectangles do not change.
+A **frame** is a rectangle that carries what is inside it. Any rectangle can become one: right-click it, *Turn into a frame* (and *Release the frame* to make it a plain rectangle again). The MCP tool `add_frame` makes frames too. On screen, a small dashed square above its top left corner tells a frame from an ordinary rectangle; it is never exported. Existing rectangles do not change.
 
 - **Moving a frame** (with the mouse or the arrow keys) carries every object that is **entirely inside it when the move starts**, nested frames and their content included, except locked objects (and objects on a hidden layer). Arrows bound to a moved shape follow it; an arrow with both ends inside is carried; one that leaves the frame is not, and stays attached to what it is bound to.
 - **Hold Ctrl** (Command on macOS) when the gesture starts, or while pressing the arrow keys, and the frame moves alone.
