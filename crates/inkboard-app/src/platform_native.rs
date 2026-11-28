@@ -124,7 +124,23 @@ thread_local! {
 pub fn open_url(ctx: &eframe::egui::Context, url: &str) {
     #[cfg(test)]
     OPENED.with(|o| o.borrow_mut().push(url.to_owned()));
+    // Not egui's way on Windows: it reads the command of the default browser in the registry and puts the address where it says "%1".
+    // A packaged browser (Arc) has none there, and opens empty.
+    #[cfg(all(windows, not(test)))]
+    if windows_opener(url).spawn().is_ok() {
+        return;
+    }
     ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+}
+
+/// The command that has Windows open an address with whatever handles it, as the Run box does: the program by its full path, the address
+/// as one argument, no command interpreter.
+#[cfg(windows)]
+pub fn windows_opener(url: &str) -> std::process::Command {
+    let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let mut command = std::process::Command::new(windows.join("System32").join("rundll32.exe"));
+    command.args(["url.dll,FileProtocolHandler", url]);
+    command
 }
 
 /// A PDF to import and annotate.

@@ -279,3 +279,16 @@ fn enter_validates_the_rename_page_box() {
     assert!(t.app().dialog.is_none(), "the box closed");
     assert_eq!(t.app().ed.doc.pages[0].name, "Plan");
 }
+
+/// Egui's way reads the command of the default browser in the registry and drops the address when it holds no `%1`: a packaged browser
+/// (Arc) then opens empty. The system's own handler is asked, with the address as one argument.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_address_is_handed_to_the_handler_of_the_system() {
+    let url = "https://example.com/a?x=1&y=%20#top";
+    let command = crate::platform::windows_opener(url);
+    let program = std::path::Path::new(command.get_program());
+    assert!(program.is_absolute() && program.ends_with("System32/rundll32.exe"), "not searched for in other folders: {program:?}");
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args, ["url.dll,FileProtocolHandler", url]);
+}
