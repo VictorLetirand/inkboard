@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{self, Poll};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, oneshot};
 
 const PAGE: &str = include_str!("home.html");
@@ -55,22 +55,33 @@ const SHOWN_NAME_CHARS: usize = 200;
 pub trait Clock: Send + Sync {
     /// Milliseconds of a clock that never goes back.
     fn now(&self) -> u64;
+    /// Milliseconds that also count the time the machine slept, which some systems stop `now` for. Never behind `now`. What ends after a
+    /// time of the day (a session, a connection) is measured with it; what limits tries is not, so that a sleep never lifts a block.
+    fn wall(&self) -> u64 {
+        self.now()
+    }
     fn wait(&self, ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 }
 
 /// The clock of the machine.
 #[derive(Debug)]
-pub struct SystemClock(Instant);
+pub struct SystemClock(Instant, SystemTime);
 
 impl Default for SystemClock {
     fn default() -> Self {
-        Self(Instant::now())
+        Self(Instant::now(), SystemTime::now())
     }
 }
 
 impl Clock for SystemClock {
     fn now(&self) -> u64 {
         u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+    /// The time of the system (which goes on while the machine sleeps) when it is ahead of the monotonic clock; never behind it, and
+    /// never back when somebody sets the system clock back.
+    fn wall(&self) -> u64 {
+        let system = SystemTime::now().duration_since(self.1).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        system.max(self.now())
     }
     fn wait(&self, ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
@@ -252,6 +263,7 @@ async fn accept(listener: tokio::net::TcpListener, context: Arc<Context>, mut st
 
 async fn connection(context: Arc<Context>, stream: tokio::net::TcpStream, peer: SocketAddr) {
     let timing = context.settings.timing;
+    let clock = context.settings.clock.clone();
     let importing = Arc::new(AtomicBool::new(false));
     let long = importing.clone();
     let service = service_fn(move |request| respond(context.clone(), peer, long.clone(), request));
@@ -259,8 +271,32 @@ async fn connection(context: Arc<Context>, stream: tokio::net::TcpStream, peer: 
     // one request per connection: nothing is kept open
     builder.timer(TokioTimer::new()).header_read_timeout(timing.headers).max_buf_size(MAX_HEADER_BYTES).keep_alive(false);
     let mut served = pin!(builder.serve_connection(TokioIo::new(stream), service));
-    if tokio::time::timeout(timing.request, served.as_mut()).await.is_err() && importing.load(Ordering::SeqCst) {
-        let _ = tokio::time::timeout(timing.import.saturating_sub(timing.request), served).await;
+    let started = clock.wall();
+    if !lived(clock.as_ref(), started, (timing.request, timing.request), &mut served).await && importing.load(Ordering::SeqCst) {
+        let _ = lived(clock.as_ref(), started, (timing.import, timing.import.saturating_sub(timing.request)), &mut served).await;
+    }
+}
+
+/// How often the time of the system is looked at while a connection lasts.
+const WALL_TICK: Duration = Duration::from_secs(1);
+
+/// Whether `served` ended in time: before `limits.0` has passed by the time of the system since `started` (a connection does not
+/// outlive a sleep of the machine) and before the real timer of `limits.1` has run out.
+async fn lived<F: Future + Unpin>(clock: &dyn Clock, started: u64, limits: (Duration, Duration), served: &mut F) -> bool {
+    let (wall_limit, real_limit) = limits;
+    let wall_ms = u64::try_from(wall_limit.as_millis()).unwrap_or(u64::MAX);
+    let real = tokio::time::sleep(real_limit);
+    let mut real = pin!(real);
+    loop {
+        tokio::select! {
+            _ = &mut *served => return true,
+            () = &mut real => return false,
+            () = tokio::time::sleep(WALL_TICK) => {
+                if clock.wall().saturating_sub(started) >= wall_ms {
+                    return false;
+                }
+            }
+        }
     }
 }
 
@@ -469,7 +505,8 @@ impl Context {
 
     /// The token of the open session of these cookies, with its CSRF token.
     fn session(&self, parts: &hyper::http::request::Parts) -> Option<(String, String)> {
-        let now = self.settings.clock.now();
+        // a session ends after hours of the day, a sleep included
+        let now = self.settings.clock.wall();
         let secure = self.settings.rules.secure();
         let mut auth = self.auth();
         parts
@@ -598,7 +635,7 @@ impl Context {
             }
             return self.login_page(StatusCode::UNAUTHORIZED, Some("Wrong password."));
         }
-        match auth.sessions.open(now, &mut OsEntropy) {
+        match auth.sessions.open(self.settings.clock.wall(), &mut OsEntropy) {
             Ok(token) => {
                 (self.settings.log)(&format!("http: {peer} logged in"));
                 Answer::redirect("/").with(header::SET_COOKIE, set_cookie(self.settings.rules.secure(), &token))
@@ -649,9 +686,11 @@ impl Context {
         if let Err(why) = check_id(&id) {
             return refused(why.to_string());
         }
-        let board = match Imported::read(&bytes) {
-            Ok(board) => board,
-            Err(why) => return refused(why.to_string()),
+        // read by a thread of its own: a large file must not hold the page, nor the other requests, while it is parsed
+        let board = match tokio::task::spawn_blocking(move || Imported::read(&bytes)).await {
+            Ok(Ok(board)) => board,
+            Ok(Err(why)) => return refused(why.to_string()),
+            Err(_) => return refused("the file could not be read".to_owned()),
         };
         match self.ask(Request::Import(id, board)).await {
             Ok(_) => Answer::text(StatusCode::OK, "Imported."),

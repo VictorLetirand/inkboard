@@ -861,3 +861,140 @@ fn without_a_client_there_is_no_app() {
         assert_eq!(site.get(path, None).status, 404, "{path}");
     }
 }
+
+/* ------------------------------------------------------------------------------------------- sleep and large imports */
+
+/// A clock whose monotonic part stops while the machine sleeps, as on Linux, and whose wall part goes on.
+#[derive(Default)]
+struct SleepyClock {
+    monotonic: AtomicU64,
+    wall: AtomicU64,
+}
+
+impl SleepyClock {
+    /// Time that passes while the machine is awake.
+    fn awake(&self, ms: u64) {
+        self.monotonic.fetch_add(ms, Ordering::SeqCst);
+        self.wall.fetch_add(ms, Ordering::SeqCst);
+    }
+    /// Time that passes while it sleeps.
+    fn asleep(&self, ms: u64) {
+        self.wall.fetch_add(ms, Ordering::SeqCst);
+    }
+}
+
+impl Clock for SleepyClock {
+    fn now(&self) -> u64 {
+        self.monotonic.load(Ordering::SeqCst)
+    }
+    fn wall(&self) -> u64 {
+        self.wall.load(Ordering::SeqCst).max(self.monotonic.load(Ordering::SeqCst))
+    }
+    fn wait(&self, ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        self.awake(ms);
+        Box::pin(std::future::ready(()))
+    }
+}
+
+fn sleepy_site(name: &str) -> (Site, Arc<SleepyClock>) {
+    let clock = Arc::new(SleepyClock::default());
+    let shared = clock.clone();
+    let site = Site::with(name, &["plan"], move |s| s.clock = shared);
+    (site, clock)
+}
+
+#[test]
+fn a_session_ends_after_its_hours_even_if_the_machine_slept_through_them() {
+    let (mut site, clock) = sleepy_site("sleep-session");
+    let login = site.login();
+    assert_eq!(site.get("/", Some(&login)).status, 200);
+    // a night of sleep: the monotonic clock did not move
+    clock.asleep(SESSION_IDLE_MS + 60_000);
+    let page = site.get("/", Some(&login));
+    assert!(page.body.contains("name=\"password\""), "the session is over: {}", page.body);
+    // awake time counts as before
+    let login = site.login();
+    clock.awake(SESSION_IDLE_MS - 60_000);
+    assert!(site.get("/", Some(&login)).body.contains("Log out"), "still open after less than the limit");
+}
+
+#[test]
+fn a_connection_that_hangs_is_closed_by_the_time_of_the_system_after_a_sleep() {
+    let (mut site, clock) = sleepy_site("sleep-connection");
+    let addr = site.addr;
+    // headers sent, then nothing: the real timers would keep it for a minute
+    let mut held = TcpStream::connect(addr).unwrap();
+    let _ = held.write_all(format!("POST /login HTTP/1.1\r\nHost: {}\r\nContent-Length: 100\r\n\r\npass", site.host()).as_bytes());
+    held.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    // the machine sleeps for ten minutes
+    clock.asleep(600_000);
+    let started = Instant::now();
+    let closed = site.during(move || held.read_to_end(&mut Vec::new()).is_ok());
+    assert!(closed, "the connection should have been closed, not left to the timeout of the read");
+    assert!(started.elapsed() < Duration::from_secs(5), "closed within a few seconds, not after the timers: {:?}", started.elapsed());
+}
+
+#[test]
+fn a_sleep_never_shortens_a_block_after_failed_tries() {
+    let (mut site, clock) = sleepy_site("sleep-block");
+    for _ in 0..25 {
+        site.try_password("wrong wrong wrong");
+    }
+    assert_eq!(site.try_password(PASSWORD).status, 429, "blocked");
+    clock.asleep(10 * 60_000);
+    assert_eq!(site.try_password(PASSWORD).status, 429, "the block is counted in time awake: a sleep does not lift it");
+}
+
+#[test]
+fn a_large_import_is_read_off_the_thread_of_the_page() {
+    let mut site = Site::with("big-import", &["plan"], |s| s.max_import = 200 << 20);
+    let login = site.login();
+    let mut doc = Document::new("Big");
+    let template = {
+        use inkboard_core::geom::Frame;
+        use inkboard_core::model::Object;
+        use inkboard_core::style::Style;
+        Object::new_box(
+            inkboard_core::BoxGeom::Rect,
+            Frame::new(0.0, 0.0, 100.0, 60.0),
+            Style::default(),
+            inkboard_core::Label::new("text", 16.0, inkboard_core::Align::Center),
+        )
+    };
+    doc.pages[0].objects = (0..150_000)
+        .map(|i| {
+            let mut o = template.clone();
+            o.id = format!("o{i}").as_str().into();
+            o
+        })
+        .collect();
+    let bytes = serial::to_json(&doc, false).into_bytes();
+    let (addr, host, origin) = (site.addr, site.host(), site.origin());
+    let head = format!(
+        "POST /import HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nCookie: {}\r\nX-CSRF-Token: {}\r\nX-Board-Name: big\r\nContent-Length: {}\r\n\r\n",
+        login.cookie,
+        login.csrf,
+        bytes.len()
+    );
+    let (page_wait, import_took) = site.during(move || {
+        let sent = Instant::now();
+        let importer = std::thread::spawn(move || {
+            let mut all = head.into_bytes();
+            all.extend_from_slice(&bytes);
+            let reply = Reply::parse(&exchange(addr, &all));
+            (reply.status, sent.elapsed())
+        });
+        // the whole body has gone, and the page is being read
+        std::thread::sleep(Duration::from_millis(600));
+        let asked = Instant::now();
+        let page = Reply::parse(&exchange(addr, format!("GET /home.css HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()));
+        assert_eq!(page.status, 200);
+        let waited = asked.elapsed();
+        let (status, took) = importer.join().unwrap();
+        assert_eq!(status, 200);
+        (waited, took)
+    });
+    assert!(import_took > Duration::from_millis(900), "the file was too quick to read for this test to mean anything: {import_took:?}");
+    assert!(page_wait < import_took / 3, "the page waited {page_wait:?} for an import of {import_took:?}");
+}

@@ -63,6 +63,8 @@ Le code est portable (Rust + egui, pas d'API propre à un système en dehors de 
 | [`inkboard-net`](crates/inkboard-net) | Transport réseau des sessions (QUIC avec repli par relais, natif et navigateur) et diagnostic du relais. |
 | [`inkboard-fonts`](crates/inkboard-fonts) | Les polices intégrées à l'application (mise en page du texte identique partout, navigateur compris). |
 | [`inkboard-crowd`](crates/inkboard-crowd) | Outil de test de charge : un vrai hôte et des invités simulés. |
+| [`inkboard-host`](crates/inkboard-host) | Côté hôte d'une session partagée, sans interface (utilisé par l'application, le serveur et les tests de charge). |
+| [`inkboard-server`](crates/inkboard-server) | Sert des tableaux comme sessions partagées sur une machine sans écran : page d'accueil, agents local et distant, points de restauration. |
 
 ## Interface
 
@@ -95,7 +97,11 @@ Mêmes icônes (jeu SVG du prototype), mêmes couleurs, mêmes boutons segmenté
 - **Rechercher et restaurer** : **Ctrl+F** cherche le texte de toutes les pages (formes, notes, code, cellules de tableau, étiquettes de flèches, sources de formules) et saute de résultat en résultat ; *Créer un point de restauration* / *Points de restauration…* conservent des copies complètes d'un tableau, faites à la main ou automatiquement, qui s'ouvrent comme un nouveau tableau non enregistré sans rien écraser (pas dans le navigateur, ni dans une session partagée) - voir [rechercher et points de restauration](docs/fr/FIND_AND_RESTORE.md).
 - **Pointeur laser** (F) : une traînée rouge qui s'efface, pour montrer sans dessiner ; en présentation, F l'active.
 - **Exports** : draw.io, Excalidraw, JSON Canvas, SVG, PNG, **PDF vectoriel**.
-- **Agents (MCP)** : `inkboard-mcp --root <dossier>` expose 29 outils (formes, connecteurs liés, tableaux, code, formules, Mermaid, mise en page, export, icônes de la bibliothèque intégrée (28 800), `render` qui renvoie le tableau en image, `batch` pour enchaîner plusieurs opérations en un appel). **Ressources MCP** (tableau affiché, fichiers) avec notifications d'abonnement, outil `board_changes` (ce que vous avez modifié depuis le dernier regard de l'agent), insertion d'images. **Mode direct** : application ouverte, l'agent agit sur le tableau affiché (une étape d'annulation par appel, il voit votre sélection) ; sinon il modifie le fichier et l'application le recharge seule.
+- **Liens de page et navigation :** reliez un objet à une autre page (un badge l'ouvre, *Retour* revient) ; un mode facultatif *Zoomer dans les liens* ouvre la page quand on zoome dans un objet lié ([liens de page](docs/fr/PAGE_LINKS.md), [zoomer dans un lien](docs/fr/ZOOM_INTO_LINK.md)).
+- **Ancres de flèche :** déposez le bout d'une flèche sur un côté, un coin ou un point du contour d'une forme et il y reste ; au milieu de la forme, il reste automatique ([ancres de flèche](docs/fr/ARROW_ANCHORS.md)).
+- **Export Mermaid :** une page devient un `flowchart` Mermaid (*Exporter...* dans le menu, ou `ink convert tableau.inkboard schema.mmd`) ; ce qu'un flowchart ne peut pas contenir est compté et signalé ([export Mermaid](docs/fr/MERMAID_EXPORT.md)).
+- **`ink check` et `ink diff` :** commandes en lecture seule pour les scripts et les relectures : problèmes de mise en page page par page, et différences entre deux tableaux ([détails](docs/fr/CLI_CHECK_DIFF.md)).
+- **Recherche et restauration :** **Ctrl+F** cherche dans le texte de toutes les pages ; des points de restauration, manuels ou automatiques, s'ouvrent comme un nouveau tableau sans rien écraser ([recherche et restauration](docs/fr/FIND_AND_RESTORE.md)).- **Agents (MCP)** : `inkboard-mcp --root <dossier>` expose 29 outils (formes, connecteurs liés, tableaux, code, formules, Mermaid, mise en page, export, icônes de la bibliothèque intégrée (28 800), `render` qui renvoie le tableau en image, `batch` pour enchaîner plusieurs opérations en un appel). **Ressources MCP** (tableau affiché, fichiers) avec notifications d'abonnement, outil `board_changes` (ce que vous avez modifié depuis le dernier regard de l'agent), insertion d'images. **Mode direct** : application ouverte, l'agent agit sur le tableau affiché (une étape d'annulation par appel, il voit votre sélection) ; sinon il modifie le fichier et l'application le recharge seule.
 - **Distribution** : icône, archive portable et installation par utilisateur (voir [docs/DISTRIBUTION.md](docs/fr/DISTRIBUTION.md)).
 
 ## Texte riche et raccourcis
@@ -154,6 +160,19 @@ Cliquez sur **Partager** (en bas à droite) pour obtenir un lien ; les personnes
 - **Fonctionne entre réseaux.** Connexion directe quand c'est possible, par un relais sinon (public par défaut, [vous pouvez héberger le vôtre](docs/fr/RELAY.md)). Essayé en Wi-Fi, en 5G et entre Windows et Linux ; il supporte des coupures d'une minute et se reconnecte seul.
 - **Limites assumées.** Certains réseaux d'entreprise (passerelles qui inspectent le TLS) bloquent le relais public : l'application le dit et propose un bouton *Copier le diagnostic* à remettre à votre service informatique. Les très gros tableaux (20 000 objets et plus) mettent quelques secondes à arriver chez un nouvel invité ; 100 invités fonctionnent mais ce n'est pas un usage normal. Voir [partager et rejoindre](docs/fr/SHARING.md) · [la page web](docs/fr/WEB.md) · [héberger son relais](docs/fr/RELAY.md).
 
+## Sans écran : `inkboard-server`
+
+`inkboard-server` sert un tableau, ou tous les tableaux d'un dossier, comme une session partagée sur une machine sans écran ; les invités entrent avec les mêmes liens que pour une session hébergée par l'application. Il se **construit depuis les sources ou avec Docker** (ni binaire ni image publiés pour l'instant).
+
+```bash
+cargo run --release -p inkboard-server -- serve boards/ --http --password-file password.txt
+```
+
+- **Page d'accueil (`--http`) :** une page protégée par mot de passe pour lister, créer et importer des tableaux et renouveler leurs liens. Elle peut aussi servir le client web (`--web-dir`).
+- **Agents :** `--agent` laisse `inkboard-mcp`, sur la même machine, dessiner sur les tableaux servis ; `--mcp-http` ouvre `/mcp` pour un client MCP d'une autre machine, avec son propre jeton. Les deux écrivent un point de restauration avant de modifier un tableau, marquent comme non fiable ce que les invités ont écrit et ne touchent jamais un fichier de la machine. **Le jeton distant donne l'écriture sur tous les tableaux du dossier.**
+- **Points de restauration :** `inkboard-server restore <tableau>` les liste et en remet un (serveur arrêté).
+
+Tout, avec les limites et ce qui est protégé ou non : [docs/fr/SERVER.md](docs/fr/SERVER.md).
 ## Documentation
 
 - [Rechercher et points de restauration](docs/fr/FIND_AND_RESTORE.md)

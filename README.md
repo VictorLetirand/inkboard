@@ -95,10 +95,14 @@ To build the installers yourself: `cargo install cargo-packager --locked`, then 
   | Mermaid (flowchart, state, sequence, class, entity-relationship) | ✔ | – |
   | SVG, PNG, PDF (vector) | – | ✔ |
 
+- **Page links and navigation:** link any object to another page (a badge opens it, *Back* returns); an optional *Zoom into links* mode opens the page when you zoom into a linked object ([page links](docs/PAGE_LINKS.md), [zoom into a link](docs/ZOOM_INTO_LINK.md)).
+- **Arrow anchors:** drop an arrow end on a side, a corner or a point of a shape's outline and it stays there; in the middle of the shape it stays automatic ([arrow anchors](docs/ARROW_ANCHORS.md)).
+- **Mermaid export:** a page becomes a Mermaid `flowchart` (*Export...* in the menu, or `ink convert board.inkboard diagram.mmd`); what a flowchart cannot hold is counted and reported ([Mermaid export](docs/MERMAID_EXPORT.md)).
+- **`ink check` and `ink diff`:** read-only commands for scripts and reviews: layout problems page by page, and the differences between two boards ([details](docs/CLI_CHECK_DIFF.md)).
 - **Customizable shortcuts** (42 commands, several shortcuts per command, conflict handling) and a **light/dark theme** that follows the board background.
 - **Export dialog:** *Export as PNG / SVG / PDF* (and Excalidraw / JSON Canvas) asks which pages to export (all, none, current, or any ticked), "Selection only" and, for PNG, the scale. Several pages give one file per page in a folder chosen once (named `<board>-<NN>-<page>.<ext>`; the web build downloads them one by one), or a single multi-page PDF.
 - **File extension:** boards are saved as `.inkboard` (a JSON file; the installer makes a double-click open it). Boards saved by earlier builds as `.inkboard.json` (and the prototype's `.tableau.json`) still open, and are saved back under their own name.
-- **Command line:** `ink convert diagram.mmd diagram.drawio`, `ink convert board.inkboard board.png`, `ink info file.drawio`.
+- **Command line:** `ink convert diagram.mmd diagram.drawio`, `ink convert board.inkboard board.png`, `ink info file.drawio`, `ink check`, `ink diff`.
 
 | Main menu | Dark theme |
 |---|---|
@@ -120,6 +124,19 @@ Click **Share** in the bottom-right corner to get a link; people who open it edi
 - **Works across networks.** Connections are direct when possible and go through a relay otherwise (a public one by default, [you can run your own](docs/RELAY.md)). Tried on Wi-Fi, on 5G and between Windows and Linux; it survives network cuts of a minute and reconnects on its own.
 - **Honest limits.** Some company networks (TLS-inspecting gateways) block the public relay: the app then says so and offers a *Copy the diagnostic* button to hand to your IT department. Very large boards (20,000 objects and more) take a few seconds to reach a new guest; 100 guests work but are not a normal use. See [how to share and join](docs/SHARING.md) · [the web page](docs/WEB.md) · [host your own relay](docs/RELAY.md).
 
+## Without a screen: `inkboard-server`
+
+`inkboard-server` serves a board, or every board of a folder, as a shared session on a machine without a screen; guests join with the same links as for a session hosted by the app. It is **built from the source or with Docker** (there is no published binary or image yet).
+
+```bash
+cargo run --release -p inkboard-server -- serve boards/ --http --password-file password.txt
+```
+
+- **Home page (`--http`):** a password-protected page to list, create and import boards and to renew their links. It can serve the web client too (`--web-dir`).
+- **Agents:** `--agent` lets `inkboard-mcp` on the same machine draw on the served boards; `--mcp-http` opens `/mcp` for an MCP client on another machine, with a token of its own. Both write restore points before changing a board, mark what guests wrote as untrusted and never touch a file of the machine. **The remote token gives write access to every board of the folder.**
+- **Restore points:** `inkboard-server restore <board>` lists them and puts one back (with the server stopped).
+
+Everything, with the limits and what is and is not protected: [docs/SERVER.md](docs/SERVER.md).
 ## Use it with AI agents (MCP)
 
 `inkboard-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server: an agent can create shapes, bound connectors, tables, code blocks, formulas, images and whole Mermaid diagrams, lay them out automatically, and export.
@@ -172,6 +189,8 @@ Reproduce with `ink bench 100000 big.inkboard && inkboard --bench big.inkboard`.
 | [`inkboard-crowd`](crates/inkboard-crowd) | Load-testing tool: a real host and simulated guests. |
 | [`inkboard-cli`](crates/inkboard-cli) | The `ink` command-line converter. |
 | [`inkboard-mcp`](crates/inkboard-mcp) | The MCP server. |
+| [`inkboard-host`](crates/inkboard-host) | The host side of a shared session without any interface (used by the application, the server and the load tests). |
+| [`inkboard-server`](crates/inkboard-server) | Serves boards as shared sessions on a machine without a screen: home page, local and remote agents, restore points. |
 | [`inkboard-pen`](crates/inkboard-pen) | Pen eraser detection on Windows (the only crate with `unsafe` code). |
 
 More: [architecture and design decisions](docs/ARCHITECTURE.md) · [roadmap](docs/ROADMAP.md) · [distribution and signing](docs/DISTRIBUTION.md) (French copies in [`docs/fr/`](docs/fr)).

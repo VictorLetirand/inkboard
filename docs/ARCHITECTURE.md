@@ -97,14 +97,15 @@ limited accessibility. If rendering ever outgrew egui
 | Crate | What is covered |
 |---|---|
 | `inkboard-core` | geometry, model, connectors (rotation, elbow, curve), selection, history, saving, SVG, layout, handles, rich text (insert/delete/style toggling), obstacle routing, spatial index, pen pressure, highlighting |
-| `inkboard-formats` | draw.io / Excalidraw / JSON Canvas round trips, foreign imports, compressed draw.io, Mermaid (flowchart, state, sequence, class, ER), PNG, PDF, LaTeX typesetting, realistic Excalidraw/Canvas files |
+| `inkboard-formats` | Mermaid export (stable output, escaping, round trips with property tests), draw.io / Excalidraw / JSON Canvas round trips, foreign imports, compressed draw.io, Mermaid (flowchart, state, sequence, class, ER), PNG, PDF, LaTeX typesetting, realistic Excalidraw/Canvas files |
 | `inkboard-mcp` | full session on the real binary (handshake, tools, root confinement, exports, resources and notifications); live mode and live `board_changes` are tested in `inkboard-app` (editing with undo, targeting the open file, token, resources and notifications, changes and images) |
 | `inkboard-app` | creation, moving with bound arrows, resizing, rotation, lasso, eraser, undoing a gesture, text, tables, import, zoom; **rich text** (typing, keyboard selection, bold/color/highlight); **shortcuts** (reassigning, removing, recording a key, persistence, shortcuts while editing); **waypoints**, obstacle avoidance, code block (colored), typeset formula (insert, edit, tinted export), vote, pen eraser, presentation, timer, clipboard, pen, languages; **live sharing** (host, guest, images, end to end, simulated crowds); visual regression (`tests_visual`, run by the `Visual` workflow only) |
 | `inkboard-session` | protocol, encryption, hostile inputs sent by a guest |
 | `inkboard-host` | a session run without any interface (join, changes both ways, stop), translated texts, display names |
+| `inkboard-server` | a folder served on the simulated network (listing, links, saves, removed files), the agent and its restore points, the home page and its protections (password, tries, sessions, headers, import), the remote agent over MCP HTTP (token, `Origin`, paths, read-only, abandoned calls), the program run as a process |
 | `inkboard-net` | loopback transport, relay policy and diagnostics, wire format |
 | `inkboard-crowd` | seed boards, generated PNGs, load profiles and statistics |
-| `inkboard-cli` | saving interrupted by a kill, native file extensions, release metadata |
+| `inkboard-cli` | saving interrupted by a kill, native file extensions, release metadata, `ink convert` to Mermaid, `ink check` and `ink diff` (exit codes, hostile files, nothing written) |
 | `inkboard-pen` | synthetic pointer messages |
 | `inkboard-fonts`, `inkboard-icons` | the embedded fonts and the icon library reader |
 
