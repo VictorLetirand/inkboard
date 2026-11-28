@@ -220,6 +220,7 @@ impl App {
         self.saved_rev = self.ed.revision().wrapping_sub(1);
         self.restore.reset_tracking();
         self.links.clear();
+        self.cancel_pdf();
         self.restore.open = false;
         self.restore.open_error = None;
         self.toast(&if was_saved {

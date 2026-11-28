@@ -194,6 +194,9 @@ pub struct App {
     pub pending_template: Option<crate::templates::Template>,
     /// The mini-map of the board (View menu).
     pub minimap: crate::minimap::MiniMap,
+    /// The PDF being imported (desktop only: the web client has no PDF reader).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pdf_job: Option<crate::pdf_ui::PdfJob>,
     pub toast: Option<(String, Instant)>,
     pub dialog: Option<Dialog>,
     /// Placement of the text lines by the text editor on the last frame (tests).
@@ -311,6 +314,8 @@ impl App {
             snap: false,
             pending_template: None,
             minimap: crate::minimap::MiniMap::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pdf_job: None,
             toast: None,
             dialog: None,
             prop_edit: None,
@@ -487,10 +492,17 @@ impl App {
         }
     }
 
+    /// Ends the import of a PDF, if one is running (the board it was for is replaced). Nothing on the web.
+    pub fn cancel_pdf(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pdf_cancel();
+    }
+
     pub fn new_document(&mut self) {
         self.ed.reset(Document::default());
         self.restore.reset_tracking();
         self.links.clear();
+        self.cancel_pdf();
         self.path = None;
         self.sel.clear();
         self.textures.clear();
@@ -500,6 +512,11 @@ impl App {
     }
 
     pub fn open_path(&mut self, path: &Path) {
+        // a PDF is not a board: its pages are drawn and added, away from the interface
+        #[cfg(not(target_arch = "wasm32"))]
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            return self.start_pdf_import(path);
+        }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let content = match std::fs::read_to_string(path) {
             Ok(c) => c,
@@ -527,6 +544,7 @@ impl App {
                 self.ed.reset(doc);
                 self.restore.reset_tracking();
                 self.links.clear();
+                self.cancel_pdf();
                 self.sel.clear();
                 self.textures.clear();
                 self.fit_pending = true;
@@ -806,6 +824,7 @@ impl App {
             self.ed.reset(doc);
             self.restore.reset_tracking();
             self.links.clear();
+            self.cancel_pdf();
             self.path = None;
             self.sel.clear();
             self.fit_pending = true;
@@ -1460,6 +1479,8 @@ impl eframe::App for App {
         ui::dialogs(self, ctx);
         crate::search_ui::show(self, ctx);
         crate::restore_ui::show(self, ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_pdf(ctx);
         crate::join_ui::show(self, ctx);
         if !self.presenting {
             crate::share_ui::show(self, ctx);

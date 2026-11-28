@@ -348,6 +348,9 @@ impl Drop for World {
 }
 
 // Lot P: presence finishing touches (strokes and moves in progress, typing badge, follow), in their own file.
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "tests_pdf_guest.rs"]
+mod pdf_lot;
 #[path = "tests_presence.rs"]
 mod presence_lot;
 

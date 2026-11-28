@@ -57,6 +57,8 @@ mod live;
 mod minimap;
 mod names;
 mod panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod pdf_ui;
 mod pen_test;
 mod platform;
 mod presence;
@@ -320,6 +322,8 @@ mod tests_hostile_host;
 mod tests_links;
 #[cfg(test)]
 mod tests_minimap;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_pdf;
 #[cfg(test)]
 mod tests_restore;
 #[cfg(test)]

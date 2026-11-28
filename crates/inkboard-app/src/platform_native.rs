@@ -75,8 +75,9 @@ pub fn copy_image(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), Stri
 /// Asks for a board file to open.
 pub fn pick_board() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml"])
+        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml", "pdf"])
         .add_filter("Inkboard", &["inkboard", "json"])
+        .add_filter("PDF", &["pdf"])
         .pick_file()
 }
 
@@ -124,4 +125,9 @@ pub fn open_url(ctx: &eframe::egui::Context, url: &str) {
     #[cfg(test)]
     OPENED.with(|o| o.borrow_mut().push(url.to_owned()));
     ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+}
+
+/// A PDF to import and annotate.
+pub fn pick_pdf() -> Option<PathBuf> {
+    rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file()
 }
