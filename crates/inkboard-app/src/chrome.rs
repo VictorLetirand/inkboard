@@ -45,6 +45,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     pages_card(app, ctx);
     zoom_card(app, ctx);
     help_card(app, ctx);
+    crate::minimap::show(app, ctx);
     crate::library::show(app, ctx);
 }
 
@@ -530,6 +531,23 @@ fn key(app: &App, a: Action) -> String {
     app.keymap.label(a)
 }
 
+/// "New from template": a sub-menu of the boards `crate::templates` builds. Not for a guest, whose board is the host's.
+fn template_items(app: &mut App, ui: &mut Ui, enabled: bool) {
+    let button = egui::Button::new(egui::RichText::new(t("New from template")).size(13.0))
+        .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
+        .min_size(vec2(ui.available_width(), 32.0));
+    ui.add_enabled_ui(enabled, |ui| {
+        egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+            theme::menu_style(ui);
+            ui.set_width(230.0);
+            for template in crate::templates::Template::ALL {
+                if mi(ui, "filenew", template.label(), "") {
+                    app.request_new_from_template(template);
+                }
+            }
+        });
+    });
+}
 /// Export entries of the main menu: one "Export…" sub-menu, and the clipboard copy.
 fn export_items(app: &mut App, ui: &mut Ui) {
     theme::menu_sep(ui);
@@ -707,6 +725,7 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         if mi_if(ui, "timer", "Restore points…", "", app.restore_available()) {
             app.open_restore_window();
         }
+        template_items(app, ui, !guest);
         theme::menu_sep(ui);
         background_items(app, ui, &p);
         if theme::menu_item(ui, Some("select"), "Animate the agent", "", app.agent.animate, true) {
@@ -734,6 +753,9 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         }
         if theme::menu_item(ui, Some("arrow"), "Zoom into links", "", app.links.zoom_into, true) {
             app.links.zoom_into = !app.links.zoom_into;
+        }
+        if theme::menu_item(ui, Some("all"), "Mini-map", "", app.minimap.on, true) {
+            app.minimap.on = !app.minimap.on;
         }
         timer_menu(app, ui);
         theme::menu_sep(ui);

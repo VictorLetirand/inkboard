@@ -180,6 +180,10 @@ pub struct App {
     /// Arrowhead given to the next freehand strokes.
     pub pen_head: Arrowhead,
     pub snap: bool,
+    /// The template waiting for the answer to "Unsaved changes", for "New from template".
+    pub pending_template: Option<crate::templates::Template>,
+    /// The mini-map of the board (View menu).
+    pub minimap: crate::minimap::MiniMap,
     pub toast: Option<(String, Instant)>,
     pub dialog: Option<Dialog>,
     /// Placement of the text lines by the text editor on the last frame (tests).
@@ -295,6 +299,8 @@ impl App {
             route: Route::Straight,
             pen_head: Arrowhead::None,
             snap: false,
+            pending_template: None,
+            minimap: crate::minimap::MiniMap::default(),
             toast: None,
             dialog: None,
             prop_edit: None,
@@ -441,10 +447,33 @@ impl App {
 
     /// "New board": asks first when the current board has content and unsaved changes (the safety copy stays until confirmed).
     pub fn request_new_document(&mut self) {
+        self.pending_template = None;
         if self.dirty() && self.ed.doc.pages.iter().any(|p| !p.objects.is_empty()) {
             self.dialog = Some(Dialog::ConfirmNew);
         } else {
             self.new_document();
+        }
+    }
+
+    /// "New from template": as "New board" (the same question when the board has unsaved changes), then the template instead of an
+    /// empty board.
+    pub fn request_new_from_template(&mut self, template: crate::templates::Template) {
+        self.pending_template = Some(template);
+        if self.dirty() && self.ed.doc.pages.iter().any(|p| !p.objects.is_empty()) {
+            self.dialog = Some(Dialog::ConfirmNew);
+        } else {
+            self.start_pending_board();
+        }
+    }
+
+    /// A new board: the template chosen with the question that is being answered, or an empty one.
+    pub fn start_pending_board(&mut self) {
+        self.new_document();
+        if let Some(template) = self.pending_template.take() {
+            self.ed.reset(template.document());
+            self.restore.reset_tracking();
+            self.saved_rev = self.ed.revision();
+            self.fit_pending = true;
         }
     }
 
@@ -1399,6 +1428,7 @@ impl eframe::App for App {
         crate::presence::follow_frame(self, ctx);
         self.shortcuts(ctx);
         self.dropped_files(ctx);
+        self.minimap.shown = None;
         if self.presenting {
             ui::present_overlay(self, ctx);
         } else {

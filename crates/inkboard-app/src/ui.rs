@@ -114,8 +114,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 });
             });
             if confirmed {
-                app.new_document();
-            } else if !cancelled {
+                app.start_pending_board();
+            } else if cancelled {
+                app.pending_template = None;
+            } else {
                 keep = Some(Dialog::ConfirmNew);
             }
         }
