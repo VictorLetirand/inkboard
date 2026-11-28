@@ -674,7 +674,7 @@ fn participant_row(ui: &mut egui::Ui, share: &mut Share, following: Option<u32>,
             }
         } else {
             let away = if m.connected { String::new() } else { format!(" {}", t("(away)")) };
-            let editing = if m.editing.is_some() { format!(" ✎ {}", t("editing")) } else { String::new() };
+            let editing = if m.editing.is_some() { format!(" · {}", t("editing")) } else { String::new() };
             ui.label(format!("{}{away}{editing}", m.name));
             if ui.small_button(t("Rename")).clicked() {
                 share.renaming = Some((m.id, m.name.clone()));

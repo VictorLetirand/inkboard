@@ -390,7 +390,9 @@ fn format_bar(ui: &mut egui::Ui, app: &App, align: Option<Align>) -> Option<BarA
             }
         }
         ui.separator();
-        ui.label("🖍");
+        // the icon of the highlighter, drawn: no font has the sign everywhere
+        let (mark, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        crate::icons::paint(ui.painter(), "highlighter", mark, ui.visuals().text_color());
         for c in HIGHLIGHTS {
             let on = app.format_active(Format::Highlight(Some(c)));
             if swatch(ui, c, on, "Highlight").clicked() {

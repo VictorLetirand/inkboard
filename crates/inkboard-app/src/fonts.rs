@@ -32,10 +32,25 @@ pub fn save_embedded_pref(on: bool) {
 /// the previous fonts stay in use for both measuring and painting, so a frame never mixes the two sets.
 pub fn apply(ctx: &egui::Context, embedded: bool) {
     if embedded || ALWAYS_EMBEDDED {
-        ctx.set_fonts(inkboard_fonts::definitions());
+        ctx.set_fonts(with_interface_fallback(inkboard_fonts::definitions()));
     } else {
         install(ctx);
     }
+}
+
+/// The fonts of egui, last in line for the interface only: they have the arrows and signs the shipped fonts lack. The fonts of the
+/// board are untouched, so a board is drawn the same.
+fn with_interface_fallback(mut defs: FontDefinitions) -> FontDefinitions {
+    let egui_defs = FontDefinitions::default();
+    // every font of egui, its fixed-width one included: that is the one that has the arrows and triangles
+    for (key, data) in &egui_defs.font_data {
+        let fallback = format!("interface-{key}");
+        defs.font_data.entry(fallback.clone()).or_insert_with(|| data.clone());
+        for family in [EFamily::Proportional, EFamily::Monospace] {
+            defs.families.entry(family).or_default().push(fallback.clone());
+        }
+    }
+    defs
 }
 
 fn read_system_font(file: &str) -> Option<Vec<u8>> {

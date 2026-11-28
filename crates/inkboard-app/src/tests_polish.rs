@@ -103,3 +103,17 @@ fn the_signs_of_the_page_bar_exist_in_the_fonts() {
         assert!(t.h.ctx.fonts_mut(|f| f.has_glyphs(&font, sign)), "no glyph for {sign:?}");
     }
 }
+
+/// The fonts shipped with the application (always used on the web) lack some signs the interface writes: they showed as squares.
+#[test]
+fn the_signs_of_the_interface_exist_with_the_built_in_fonts() {
+    let mut t = T::new();
+    t.app().fonts_pref = true;
+    for _ in 0..4 {
+        t.h.step();
+    }
+    let font = egui::FontId::proportional(13.0);
+    let signs = ["\u{2190}", "\u{2191}", "\u{2192}", "\u{2193}", "\u{25b2}", "\u{25bc}", "\u{25cf}", "\u{b7}"];
+    let missing: Vec<&str> = signs.into_iter().filter(|s| !t.h.ctx.fonts_mut(|f| f.has_glyphs(&font, s))).collect();
+    assert!(missing.is_empty(), "shown as squares: {missing:?}");
+}
