@@ -132,7 +132,8 @@ impl Ctx<'_> {
         let rot = if f.angle == 0.0 { String::new() } else { format!(" rotate({})", n(f.angle.to_degrees())) };
         let mut inner = String::new();
         let stroke = if st.width > 0.0 { self.stroke(st, false) } else { r#"stroke="none""#.to_owned() };
-        let mut label_color = st.stroke;
+        // a text box draws no filling: its text stays on the board
+        let mut label_color = if b.geom == BoxGeom::Text { st.stroke } else { st.text_color(self.dark) };
         match b.geom {
             BoxGeom::Rect => {
                 let radius = f64::from(st.roundness) * f.w.min(f.h) / 2.0;

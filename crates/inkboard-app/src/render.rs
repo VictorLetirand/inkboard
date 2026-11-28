@@ -640,7 +640,8 @@ impl Renderer<'_> {
         let st = &o.style;
         let f = b.frame;
         let screen = |pts: &[Pt]| -> Vec<Pos2> { pts.iter().map(|p| self.cam.s(f.to_world(*p))).collect() };
-        let mut label_color = col(st.stroke, self.dark, op);
+        // a text box draws no filling: its text stays on the board
+        let mut label_color = col(if b.geom == BoxGeom::Text { st.stroke } else { st.text_color(self.dark) }, self.dark, op);
         match b.geom {
             BoxGeom::Text => {}
             BoxGeom::Sticky => {

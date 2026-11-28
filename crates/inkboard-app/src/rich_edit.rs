@@ -441,7 +441,11 @@ fn editor_layout(app: &mut App, cam: &Cam, dark: bool) -> Option<EditorLayout> {
     };
     let (area, family, size, align, color, no_wrap): (egui::Rect, FontFamily, f32, Align, Color32, bool) = match &o.kind {
         Kind::Box(b) => {
-            let color = if b.geom == BoxGeom::Sticky { Color32::from_rgb(0x1e, 0x1e, 0x1e) } else { col(o.style.stroke, dark, 1.0) };
+            let color = match b.geom {
+                BoxGeom::Sticky => Color32::from_rgb(0x1e, 0x1e, 0x1e),
+                BoxGeom::Text => col(o.style.stroke, dark, 1.0),
+                _ => col(o.style.text_color(dark), dark, 1.0),
+            };
             let area = label_screen_rect(cam, &b.frame, b.label_rect());
             (area, b.label.family, num::f32(b.label.size) * cam.zoom, b.label.align, color, b.geom == BoxGeom::Text)
         }

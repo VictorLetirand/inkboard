@@ -162,6 +162,31 @@ pub struct Style {
     pub shadow: bool,
 }
 
+/// Contrast of two colours, from 1 (the same) to 21 (WCAG).
+fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+    let luminance = |(r, g, b): (u8, u8, u8)| {
+        let part = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+impl Style {
+    /// Colour of the text written in a filled shape: that of its outline, except on a dark board where the "ink" outline turns light and
+    /// would be lost on a light filling: the ink of a light board is used there. A colour somebody chose is never replaced.
+    #[must_use]
+    pub fn text_color(&self, dark_bg: bool) -> Color {
+        let (Color::Ink, Some(fill), true) = (self.stroke, self.fill, dark_bg) else { return self.stroke };
+        let fill = fill.resolve(true);
+        let (light, deep) = (Color::Ink.resolve(true), Color::Ink.resolve(false));
+        if contrast(light, fill) < 4.5 && contrast(deep, fill) > contrast(light, fill) { Color::Rgb(deep.0, deep.1, deep.2) } else { self.stroke }
+    }
+}
+
 impl Default for Style {
     fn default() -> Self {
         Self { stroke: Color::Ink, fill: None, width: 3.0, dash: Dash::Solid, opacity: 1.0, roundness: 0.0, shadow: false }
@@ -206,5 +231,18 @@ mod tests {
     fn ink_follows_background() {
         assert_eq!(Color::Ink.resolve(false), (0x1e, 0x1e, 0x1e));
         assert_eq!(Color::Ink.resolve(true), (0xf1, 0xf3, 0xf5));
+    }
+
+    #[test]
+    fn on_a_dark_board_the_text_of_a_light_filling_stays_dark() {
+        let pale = Style { fill: Some(Color::rgb(0xa5, 0xd8, 0xff)), ..Style::default() };
+        assert_eq!(pale.text_color(true), Color::rgb(0x1e, 0x1e, 0x1e), "white on pale blue would not be read");
+        assert_eq!(pale.text_color(false), Color::Ink, "a light board is as before");
+        let none = Style { fill: None, ..Style::default() };
+        assert_eq!(none.text_color(true), Color::Ink, "on the dark board itself, the ink is light");
+        let deep = Style { fill: Some(Color::rgb(0x20, 0x30, 0x60)), ..Style::default() };
+        assert_eq!(deep.text_color(true), Color::Ink, "white reads well on a deep filling");
+        let chosen = Style { stroke: Color::rgb(0xff, 0xff, 0xff), ..pale };
+        assert_eq!(chosen.text_color(true), chosen.stroke, "a colour somebody chose is never replaced");
     }
 }
