@@ -231,6 +231,7 @@ impl Site {
             clock: Arc::new(TestClock::default()),
             log: Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned())),
             mcp,
+            read_import: None,
         };
         let (page, calls) = http::start(listener, settings).unwrap();
         Self { dir, server, calls, _page: page, net, addr, log }
