@@ -220,6 +220,10 @@ pub struct BoxObj {
     /// Programming language when the box is a code block (its text is then colored automatically).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<crate::highlight::Lang>,
+    /// A rectangle that is a frame: moving it carries what is entirely inside it (see [`Page::frame_contents`]). Means nothing on another
+    /// shape. Part of file version 4.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_frame: bool,
 }
 
 /// Room a rect keeps between its text area and its border.
@@ -546,10 +550,16 @@ impl Object {
         Self { id: Id::new(), kind, style, group: None, locked: false, layer: default_layer(), link: None }
     }
 
+    /// A rectangle marked as a frame.
+    #[must_use]
+    pub fn is_frame(&self) -> bool {
+        matches!(&self.kind, Kind::Box(b) if b.is_frame && b.geom == BoxGeom::Rect)
+    }
+
     /// Shape, note or text.
     #[must_use]
     pub fn new_box(geom: BoxGeom, frame: Frame, style: Style, label: Label) -> Self {
-        Self::new(Kind::Box(BoxObj { geom, frame, label, lang: None }), style)
+        Self::new(Kind::Box(BoxObj { geom, frame, label, lang: None, is_frame: false }), style)
     }
 
     #[must_use]
@@ -710,6 +720,34 @@ impl Page {
     pub fn is_locked(&self, o: &Object) -> bool {
         o.locked || self.layer(&o.layer).is_some_and(|l| l.locked)
     }
+    /// The objects that the frames among `ids` carry when they move: everything entirely inside a frame's box (arrows included when both
+    /// ends are inside), and what the frames found that way carry in turn. Not the frames of `ids` themselves, nor what is in `ids`.
+    /// Objects on a hidden layer are never carried, locked ones only with `with_locked` (a copy takes everything, a move leaves locked
+    /// objects where they are).
+    #[must_use]
+    pub fn frame_contents(&self, ids: &[Id], with_locked: bool) -> Vec<Id> {
+        let get = |id: &Id| self.get(id);
+        let mut carried: Vec<Id> = Vec::new();
+        let mut frames: Vec<Id> = ids.iter().filter(|id| self.get(id).is_some_and(Object::is_frame)).cloned().collect();
+        while let Some(frame) = frames.pop() {
+            let Some(Kind::Box(b)) = self.get(&frame).map(|o| &o.kind) else { continue };
+            let area = b.frame.aabb();
+            for o in &self.objects {
+                if o.id == frame || ids.contains(&o.id) || carried.contains(&o.id) || !self.is_visible(o) || (!with_locked && self.is_locked(o)) {
+                    continue;
+                }
+                if area.contains_rect(&self.bounds_with(o, &get)) {
+                    if o.is_frame() {
+                        frames.push(o.id.clone());
+                    }
+                    carried.push(o.id.clone());
+                }
+            }
+        }
+        // in the order of the page, so that the stacking is kept
+        self.objects.iter().filter(|o| carried.contains(&o.id)).map(|o| o.id.clone()).collect()
+    }
+
     /// Ids of the objects whose group is touched by `ids`.
     #[must_use]
     pub fn expand_groups(&self, ids: &[Id]) -> Vec<Id> {
@@ -933,7 +971,13 @@ mod tests {
                 num::f64_of(s.chars().count()) * size * 0.6
             }
         }
-        let b = BoxObj { geom: BoxGeom::Diamond, frame: Frame::new(0.0, 0.0, 160.0, 110.0), label: Label::new("Diamond", 20.0, Align::Center), lang: None };
+        let b = BoxObj {
+            geom: BoxGeom::Diamond,
+            frame: Frame::new(0.0, 0.0, 160.0, 110.0),
+            label: Label::new("Diamond", 20.0, Align::Center),
+            lang: None,
+            is_frame: false,
+        };
         assert_eq!(b.layout(&Wide).lines.len(), 1, "a short word must stay on one line");
         let r = b.label_rect();
         let (hw, hh) = (80.0, 55.0);
@@ -944,7 +988,13 @@ mod tests {
 
     #[test]
     fn text_box_fits_content() {
-        let mut b = BoxObj { geom: BoxGeom::Text, frame: Frame::new(0.0, 0.0, 1.0, 1.0), label: Label::new("Hello\nworld", 20.0, Align::Left), lang: None };
+        let mut b = BoxObj {
+            geom: BoxGeom::Text,
+            frame: Frame::new(0.0, 0.0, 1.0, 1.0),
+            label: Label::new("Hello\nworld", 20.0, Align::Left),
+            lang: None,
+            is_frame: false,
+        };
         b.fit(&ApproxMeasurer);
         assert!(b.frame.w > 40.0);
         assert!((b.frame.h - 2.0 * 26.0).abs() < 1e-9);
@@ -957,6 +1007,7 @@ mod tests {
             frame: Frame::new(0.0, 0.0, 100.0, 40.0),
             label: Label::new("a really long text that overflows", 20.0, Align::Center),
             lang: None,
+            is_frame: false,
         };
         let before = b.frame.h;
         b.fit(&ApproxMeasurer);
@@ -1069,5 +1120,88 @@ mod tests {
         let (tip, from, _) = p.head_at_end(3.0).unwrap();
         let d = tip - from;
         assert!((d.y.atan2(d.x) - a).abs().to_degrees() < 6.0, "{}", d.y.atan2(d.x).to_degrees());
+    }
+
+    fn framed(page: &mut Page, id: &str, x: f64, y: f64, w: f64, h: f64, is_frame: bool) {
+        let mut o = Object::new_box(BoxGeom::Rect, Frame::new(x, y, w, h), Style::default(), Label::default());
+        o.id = Id::from(id);
+        if let Kind::Box(b) = &mut o.kind {
+            b.is_frame = is_frame;
+        }
+        page.objects.push(o);
+    }
+
+    fn ids(v: &[Id]) -> Vec<String> {
+        v.iter().map(|i| i.0.clone()).collect()
+    }
+
+    #[test]
+    fn a_frame_carries_what_is_entirely_inside_it_nested_frames_included() {
+        let mut p = Page::new("p");
+        framed(&mut p, "outer", 0.0, 0.0, 600.0, 400.0, true);
+        framed(&mut p, "inner", 50.0, 50.0, 300.0, 200.0, true);
+        framed(&mut p, "deep", 80.0, 80.0, 40.0, 40.0, false);
+        framed(&mut p, "beside", 400.0, 50.0, 100.0, 100.0, false);
+        framed(&mut p, "half", 550.0, 50.0, 100.0, 100.0, false);
+        framed(&mut p, "outside", 700.0, 0.0, 50.0, 50.0, false);
+        let outer = [Id::from("outer")];
+        let mut got = ids(&p.frame_contents(&outer, true));
+        got.sort_unstable();
+        assert_eq!(got, ["beside", "deep", "inner"], "half in and outside stay where they are");
+        let inner = [Id::from("inner")];
+        assert_eq!(ids(&p.frame_contents(&inner, true)), ["deep"]);
+        // a plain rectangle carries nothing, and a selected frame's content is not repeated
+        let plain = [Id::from("beside")];
+        assert!(p.frame_contents(&plain, true).is_empty());
+        let both = [Id::from("outer"), Id::from("inner")];
+        let mut got = ids(&p.frame_contents(&both, true));
+        got.sort_unstable();
+        assert_eq!(got, ["beside", "deep"]);
+    }
+
+    #[test]
+    fn locked_hidden_and_the_frame_itself_are_not_carried_when_moving() {
+        let mut p = Page::new("p");
+        framed(&mut p, "frame", 0.0, 0.0, 400.0, 300.0, true);
+        framed(&mut p, "free", 10.0, 10.0, 50.0, 50.0, false);
+        framed(&mut p, "locked", 100.0, 10.0, 50.0, 50.0, false);
+        framed(&mut p, "hidden", 200.0, 10.0, 50.0, 50.0, false);
+        p.objects[2].locked = true;
+        p.layers.push(Layer { id: Id::from("off"), name: "Off".into(), visible: false, locked: false });
+        p.objects[3].layer = Id::from("off");
+        let frame = [Id::from("frame")];
+        assert_eq!(ids(&p.frame_contents(&frame, false)), ["free"], "only what can be moved");
+        let mut all = ids(&p.frame_contents(&frame, true));
+        all.sort_unstable();
+        assert_eq!(all, ["free", "locked"], "a copy takes the locked ones too, never what is on a hidden layer");
+    }
+
+    #[test]
+    fn a_bound_arrow_inside_a_frame_is_content_and_one_that_leaves_it_is_not() {
+        use crate::connector::{Connector, End};
+        let mut p = Page::new("p");
+        framed(&mut p, "frame", 0.0, 0.0, 400.0, 300.0, true);
+        framed(&mut p, "a", 20.0, 20.0, 50.0, 50.0, false);
+        framed(&mut p, "b", 200.0, 20.0, 50.0, 50.0, false);
+        framed(&mut p, "far", 600.0, 20.0, 50.0, 50.0, false);
+        let mut inside = Object::new(Kind::Connector(Connector::new(End::bound(Id::from("a")), End::bound(Id::from("b")))), Style::default());
+        inside.id = Id::from("inside");
+        let mut leaving = Object::new(Kind::Connector(Connector::new(End::bound(Id::from("b")), End::bound(Id::from("far")))), Style::default());
+        leaving.id = Id::from("leaving");
+        p.objects.extend([inside, leaving]);
+        let mut got = ids(&p.frame_contents(&[Id::from("frame")], true));
+        got.sort_unstable();
+        assert_eq!(got, ["a", "b", "inside"]);
+    }
+
+    #[test]
+    fn only_a_rectangle_is_a_frame() {
+        let mut p = Page::new("p");
+        framed(&mut p, "r", 0.0, 0.0, 10.0, 10.0, true);
+        assert!(p.objects[0].is_frame());
+        if let Kind::Box(b) = &mut p.objects[0].kind {
+            b.geom = BoxGeom::Ellipse;
+        }
+        assert!(!p.objects[0].is_frame(), "the mark means nothing on another shape");
     }
 }

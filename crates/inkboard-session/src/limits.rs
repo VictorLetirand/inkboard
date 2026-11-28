@@ -247,6 +247,9 @@ pub fn check_object(l: &Limits, o: &Object) -> Result<(), Violation> {
         Kind::Box(b) => {
             check_frame(l, &b.frame)?;
             check_len("font size", b.label.size, l.max_font_size, false)?;
+            if b.is_frame && b.geom != inkboard_core::BoxGeom::Rect {
+                return Err(Violation::Malformed("only a rectangle can be a frame"));
+            }
         }
         Kind::Image(i) => {
             check_frame(l, &i.frame)?;
@@ -548,6 +551,19 @@ mod link_tests {
         let mut o = Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 80.0, 40.0), Style::default(), Label::default());
         o.link = Some(Id(link.into()));
         o
+    }
+
+    #[test]
+    fn a_frame_mark_is_only_for_a_rectangle() {
+        let l = Limits::default();
+        let mut o = linked("page-2");
+        o.link = None;
+        let Kind::Box(b) = &mut o.kind else { panic!("a box") };
+        b.is_frame = true;
+        assert_eq!(check_object(&l, &o), Ok(()), "a rectangle");
+        let Kind::Box(b) = &mut o.kind else { panic!("a box") };
+        b.geom = inkboard_core::BoxGeom::Ellipse;
+        assert_eq!(check_object(&l, &o), Err(Violation::Malformed("only a rectangle can be a frame")), "a hostile mark on another shape");
     }
 
     #[test]

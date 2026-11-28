@@ -460,7 +460,7 @@ fn node_size(n: &Node, m: &dyn Measurer) -> (BoxGeom, f64, f64) {
         BoxGeom::Diamond => (tw / 0.5 + 24.0).clamp(w, 340.0),
         _ => (tw + 40.0).clamp(w, 300.0),
     };
-    let mut obj = BoxObj { geom, frame: Frame::new(0.0, 0.0, w, h), label: Label::new(&n.label, FONT, Align::Center), lang: None };
+    let mut obj = BoxObj { geom, frame: Frame::new(0.0, 0.0, w, h), label: Label::new(&n.label, FONT, Align::Center), lang: None, is_frame: false };
     for _ in 0..6 {
         let before = obj.frame.h;
         obj.fit(m);

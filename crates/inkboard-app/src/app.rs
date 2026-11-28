@@ -793,7 +793,8 @@ impl App {
 
     pub fn copy_selection(&mut self) {
         let page = self.ed.page();
-        self.clipboard = page.objects.iter().filter(|o| self.sel.contains(&o.id)).cloned().collect();
+        let taken = self.with_frame_contents(&self.sel, true);
+        self.clipboard = page.objects.iter().filter(|o| taken.contains(&o.id)).cloned().collect();
         self.clipboard_assets = self
             .clipboard
             .iter()
@@ -1051,7 +1052,11 @@ impl App {
                         Key::ArrowUp => Pt::new(0.0, -step),
                         _ => Pt::new(0.0, step),
                     };
-                    let sel: Vec<Id> = self.sel.iter().filter(|i| self.ed.page().get(i).is_some_and(|o| !self.ed.page().is_locked(o))).cloned().collect();
+                    let mut sel: Vec<Id> = self.sel.iter().filter(|i| self.ed.page().get(i).is_some_and(|o| !self.ed.page().is_locked(o))).cloned().collect();
+                    // a frame takes its content along, unless Ctrl is held
+                    if !m.command {
+                        sel = self.with_frame_contents(&sel, false);
+                    }
                     self.ed.translate(&sel, d);
                 }
                 _ => {}
@@ -1076,7 +1081,10 @@ impl App {
             Action::Redo => self.redo(),
             Action::SelectAll => self.select_all(),
             Action::Find => self.open_search(),
-            Action::Duplicate => self.sel = self.ed.duplicate(&sel, Pt::new(24.0, 24.0)),
+            Action::Duplicate => {
+                let all = self.with_frame_contents(&sel, true);
+                self.sel = self.ed.duplicate(&all, Pt::new(24.0, 24.0));
+            }
             Action::Delete => self.delete_selection(),
             Action::Group => self.ed.group(&sel),
             Action::Ungroup => self.ed.ungroup(&sel),

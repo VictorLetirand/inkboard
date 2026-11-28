@@ -30,7 +30,7 @@ pub(super) fn specs() -> Vec<Value> {
     vec![json!({"name": "add_frame",
         "description": "Adds a grouping frame around existing objects, in one call: ONE rect whose own text is the title (top left), sized to the union of the boxes of `ids` (an icon and its label count together) plus `padding`, \
             with extra room on top for the title, and placed behind them (just under the lowest of them: a frame around objects already inside another frame is drawn above the outer one and below its own content). \
-            It is not grouped with its content: moving the content later leaves it behind; call add_frame again with `frame` (its id) and `ids` to re-fit it. A title wider than the frame widens the frame. \
+            It is a real frame (the application's *Turn into a frame*): moving it carries what is entirely inside it. Moving the content on its own leaves the frame behind; call add_frame again with `frame` (its id) and `ids` to re-fit it. A title wider than the frame widens the frame. \
             Alternatively give `x`, `y`, `w`, `h` (all four) for an exact rectangle, with or without `ids` (then only used for the stacking order; with neither the frame goes to the back). \
             Returns {id, x, y, w, h}. With `frame`, the geometry is recomputed and `title`, `fill`, `stroke`, `dash`, `roundness` change only if given.",
         "inputSchema": obj(json!({"path": path_prop(), "page": page_prop(),
@@ -156,6 +156,7 @@ fn add_frame(ed: &mut Editor, a: &Value) -> Res<Value> {
         if let Some(f) = &existing {
             ed.update(f, |o| {
                 if let Kind::Box(b) = &mut o.kind {
+                    b.is_frame = true;
                     b.frame = Frame::new(area.x, area.y, area.w, area.h);
                     if title.is_some() || title_color.is_some() {
                         b.label = label.clone();
@@ -170,7 +171,11 @@ fn add_frame(ed: &mut Editor, a: &Value) -> Res<Value> {
         } else {
             let mut style = Style { stroke: STROKE, fill: Some(FILL), width: 2.0, roundness: 0.15, ..Style::default() };
             style_of(&mut style);
-            let id = ed.insert(Object::new_box(BoxGeom::Rect, Frame::new(area.x, area.y, area.w, area.h), style, label));
+            let mut frame = Object::new_box(BoxGeom::Rect, Frame::new(area.x, area.y, area.w, area.h), style, label);
+            if let Kind::Box(b) = &mut frame.kind {
+                b.is_frame = true;
+            }
+            let id = ed.insert(frame);
             ed.reorder(&above(None), Order::Front);
             id
         }
@@ -188,6 +193,21 @@ mod tests {
 
     fn shape(ed: &mut Editor, x: f64) -> String {
         apply(ed, "add_shape", &json!({"geom": "rect", "x": x, "y": 0, "w": 100, "h": 60})).unwrap()["id"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn add_frame_makes_a_real_frame_that_carries_its_content() {
+        let mut ed = Editor::new(Document::default());
+        let (a, b) = (shape(&mut ed, 0.0), shape(&mut ed, 300.0));
+        let framed = apply(&mut ed, "add_frame", &json!({"ids": [a, b], "title": "T"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let page = ed.page().clone();
+        assert!(page.get(&framed.as_str().into()).unwrap().is_frame(), "the rectangle is marked");
+        assert!(!page.get(&a.as_str().into()).unwrap().is_frame(), "what it frames is not");
+        let carried = page.frame_contents(&[framed.as_str().into()], false);
+        assert_eq!(carried.len(), 2, "both shapes are inside it");
+        // x, y, w, h without ids is a frame too; a plain rect of add_shape is not
+        let exact = apply(&mut ed, "add_frame", &json!({"x": 0, "y": 200, "w": 100, "h": 100})).unwrap()["id"].as_str().unwrap().to_owned();
+        assert!(ed.page().get(&exact.as_str().into()).unwrap().is_frame());
     }
 
     #[test]

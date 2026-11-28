@@ -244,7 +244,7 @@ impl App {
 
     /* ----------------------------------------------- Gesture start */
 
-    fn press_select(&mut self, cam: &Cam, screen: Pos2, w: Pt, shift: bool, alt: bool) {
+    fn press_select(&mut self, cam: &Cam, screen: Pos2, w: Pt, (shift, alt, ctrl): (bool, bool, bool)) {
         if let Some(h) = self.hit_handle(cam, screen) {
             let orig = self.editable_selection();
             let Some(sb) = self.selection_box() else { return };
@@ -303,10 +303,20 @@ impl App {
                 self.select_with_groups(std::slice::from_ref(&o.id));
             }
             let mut orig = self.editable_selection();
+            // a frame carries what is entirely inside it, seen as it is now; with Ctrl it moves alone
             if alt && !orig.is_empty() {
-                let ids: Vec<Id> = orig.iter().map(|o| o.id.clone()).collect();
+                let mut ids: Vec<Id> = orig.iter().map(|o| o.id.clone()).collect();
+                if !ctrl {
+                    ids = self.with_frame_contents(&ids, true);
+                }
                 self.sel = self.ed.duplicate(&ids, Pt::ZERO);
                 orig = self.editable_selection();
+            }
+            // (a copy already holds its content, and the originals are under it: they must not be taken again)
+            if !ctrl && !alt {
+                let ids: Vec<Id> = orig.iter().map(|o| o.id.clone()).collect();
+                let carried = self.ed.page().frame_contents(&ids, false);
+                orig.extend(self.ed.page().objects.iter().filter(|o| carried.contains(&o.id)).cloned());
             }
             self.drag = Some(Drag::Move { start: w, orig, moved: false, collapse_to: was.then_some(o.id) });
         } else {
@@ -316,11 +326,11 @@ impl App {
         }
     }
 
-    fn press_tool(&mut self, cam: &Cam, screen: Pos2, w: Pt, shift: bool, alt: bool) {
+    fn press_tool(&mut self, cam: &Cam, screen: Pos2, w: Pt, shift: bool, alt: bool, ctrl: bool) {
         // the pen's eraser end erases, whatever the active tool (except the hand)
         let tool = if self.tool != Tool::Hand && (self.eraser_probe)() { Tool::Eraser } else { self.tool };
         match tool {
-            Tool::Select => self.press_select(cam, screen, w, shift, alt),
+            Tool::Select => self.press_select(cam, screen, w, (shift, alt, ctrl)),
             Tool::Hand => self.drag = Some(Drag::Pan { from: screen, view: self.ed.page().view }),
             Tool::Pen | Tool::Highlighter => {
                 self.drag = Some(Drag::Draw { pts: vec![w], pressures: vec![self.pen_force.unwrap_or(0.5)], has_force: self.pen_force.is_some() });
@@ -364,6 +374,32 @@ impl App {
     }
 
     /* ----------------------------------------------- Pendant le geste */
+
+    /// Turns a rectangle into a frame, or back into a plain rectangle (one undo step).
+    pub fn set_frame(&mut self, id: &Id, on: bool) {
+        if self.view_only() {
+            return self.toast(&t("You have read-only access: this change was refused."));
+        }
+        let page = self.ed.page();
+        let Some(o) = page.get(id) else { return };
+        if page.is_locked(o) || !matches!(&o.kind, Kind::Box(b) if b.geom == BoxGeom::Rect) {
+            return self.toast(&t("The frame was not changed: the object is locked or is not a rectangle."));
+        }
+        self.ed.update(id, |o| {
+            if let Kind::Box(b) = &mut o.kind {
+                b.is_frame = on;
+            }
+        });
+    }
+
+    /// `ids` and what the frames among them carry (see `Page::frame_contents`): what a duplicate or a copy takes, and, without the locked
+    /// objects, what a move takes.
+    #[must_use]
+    pub fn with_frame_contents(&self, ids: &[Id], with_locked: bool) -> Vec<Id> {
+        let mut all = ids.to_vec();
+        all.extend(self.ed.page().frame_contents(ids, with_locked));
+        all
+    }
 
     fn move_objects(&mut self, orig: &[Object], start: Pt, w: Pt, shift: bool) {
         let mut d = w - start;
@@ -792,7 +828,7 @@ pub fn is_image_file(f: &std::path::Path) -> bool {
 
 fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect, cam: &mut Cam) {
     // ---- pointer
-    let (pressed, down, released, middle, secondary, dbl, pos, alt, shift) = ctx.input(|i| {
+    let (pressed, down, released, middle, secondary, dbl, pos, alt, shift, ctrl) = ctx.input(|i| {
         (
             i.pointer.button_pressed(PointerButton::Primary),
             i.pointer.button_down(PointerButton::Primary),
@@ -803,6 +839,7 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
             i.pointer.interact_pos(),
             i.modifiers.alt,
             i.modifiers.shift,
+            i.modifiers.command,
         )
     });
     let inside = resp.contains_pointer();
@@ -823,7 +860,7 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
             if middle || app.space_down || app.tool == Tool::Hand {
                 app.drag = Some(Drag::Pan { from: sp, view: app.ed.page().view });
             } else {
-                app.press_tool(cam, sp, w, shift, alt);
+                app.press_tool(cam, sp, w, shift, alt, ctrl);
             }
         } else if pressed && editing_now && inside {
             app.commit_editing();

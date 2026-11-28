@@ -875,7 +875,8 @@ fn organisation(app: &mut App, ui: &mut Ui, objs: &[Object], sel_ids: &[Id], pal
     let grouped = objs.iter().any(|o| o.group.is_some());
     row(ui, "Actions", |ui| {
         if theme::seg_button(ui, false, "Duplicate", |p, r, c| icon_in(p, "copy", r, c)).clicked() {
-            app.sel = app.ed.duplicate(sel_ids, Pt::new(24.0, 24.0));
+            let all = app.with_frame_contents(sel_ids, true);
+            app.sel = app.ed.duplicate(&all, Pt::new(24.0, 24.0));
         }
         if (sel_ids.len() > 1 || grouped)
             && theme::seg_button(ui, false, if grouped { "Ungroup" } else { "Group" }, |p, r, c| icon_in(p, if grouped { "ungroup" } else { "group" }, r, c))
