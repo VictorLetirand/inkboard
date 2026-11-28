@@ -213,6 +213,34 @@ pub fn menu_item(ui: &mut Ui, icon: Option<&str>, label: &str, key: &str, on: bo
     resp.clicked()
 }
 
+/// The entry that opens a sub-menu, drawn as the other entries of a menu: no frame until hovered, the icon, then the text (translated)
+/// at the same place.
+pub fn submenu(ui: &mut Ui, icon: &str, label: &str, content: impl FnOnce(&mut Ui)) {
+    let p = current(ui.ctx());
+    let enabled = ui.is_enabled();
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = 10.0;
+            ui.spacing_mut().icon_spacing = 10.0;
+            let widgets = &mut ui.visuals_mut().widgets;
+            for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+                w.bg_stroke = Stroke::NONE;
+                w.weak_bg_fill = p.ui2;
+            }
+            widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            // the room of the icon, painted once the button is placed
+            let room = egui::Atom::custom(egui::Id::new(("submenu-icon", icon)), Vec2::splat(17.0));
+            let button = egui::Button::new((room, egui::RichText::new(crate::i18n::t(label)).size(13.0).color(p.tx)))
+                .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
+                .min_size(vec2(ui.available_width(), 32.0));
+            egui::containers::menu::SubMenuButton::from_button(button).ui(ui, content).0
+        })
+        .inner;
+    let color = if enabled { p.tx } else { p.tx.gamma_multiply(0.4) };
+    let at = egui::pos2(response.rect.left() + 10.0 + 8.5, response.rect.center().y);
+    icons::paint(ui.painter(), icon, egui::Rect::from_center_size(at, vec2(17.0, 17.0)), color);
+}
+
 /// Menu or panel section title (`.lbl`: small, dimmed, uppercase). The text is translated.
 pub fn menu_label(ui: &mut Ui, text: &str) {
     menu_label_raw(ui, &crate::i18n::t(text));

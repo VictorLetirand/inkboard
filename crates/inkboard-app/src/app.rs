@@ -227,6 +227,8 @@ pub struct App {
     pub last_paste_at: Option<Instant>,
     pub command_down_at: Option<Instant>,
     pub canvas_size: (f32, f32),
+    /// What the floating cards cover at the top and at the bottom of the canvas, as drawn on the last frame: a fitted view stays clear.
+    pub covered: (f32, f32),
     pub fit_selection_next: bool,
     pub pending_open: Option<PathBuf>,
     pub canvas_rect: egui::Rect,
@@ -337,6 +339,7 @@ impl App {
             last_paste_at: None,
             command_down_at: None,
             canvas_size: (1000.0, 700.0),
+            covered: (0.0, 0.0),
             fit_selection_next: false,
             pending_open: None,
             canvas_rect: egui::Rect::ZERO,
@@ -955,10 +958,13 @@ impl App {
         let page = self.ed.page();
         let b = if only_selection && !self.sel.is_empty() { page.bounds_of(&self.sel) } else { page.content_bounds() };
         let (w, h) = (f64::from(self.canvas_size.0.max(100.0)), f64::from(self.canvas_size.1.max(100.0)));
+        // a margin all around, and more where cards float over the canvas (none in a presentation or a capture)
+        let (top, bottom) = if self.presenting || self.screenshot.is_some() { (0.0, 0.0) } else { self.covered };
+        let (top, bottom) = ((f64::from(top) + 8.0).max(70.0), (f64::from(bottom) + 8.0).max(70.0));
         let view = match b {
             Some(b) => {
-                let z = ((w - 140.0) / b.w.max(1.0)).min((h - 140.0) / b.h.max(1.0)).clamp(0.05, 2.0);
-                View { x: w / 2.0 - b.center().x * z, y: h / 2.0 - b.center().y * z, zoom: z }
+                let z = ((w - 140.0) / b.w.max(1.0)).min((h - top - bottom).max(50.0) / b.h.max(1.0)).clamp(0.05, 2.0);
+                View { x: w / 2.0 - b.center().x * z, y: (top + h - bottom) / 2.0 - b.center().y * z, zoom: z }
             }
             None => View { x: w / 2.0, y: h / 2.0, zoom: 1.0 },
         };

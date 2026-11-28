@@ -45,8 +45,18 @@ pub fn show(app: &mut App, ctx: &Context) {
     pages_card(app, ctx);
     zoom_card(app, ctx);
     help_card(app, ctx);
+    app.covered = covered(ctx);
     crate::minimap::show(app, ctx);
     crate::library::show(app, ctx);
+}
+
+/// How far down the cards at the top reach, and how far up those at the bottom.
+fn covered(ctx: &Context) -> (f32, f32) {
+    let screen = ctx.content_rect();
+    let area = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)));
+    let top = ["title", "tools"].iter().filter_map(|n| area(n)).map(|r| r.bottom() - screen.top()).fold(0.0, f32::max);
+    let bottom = ["zoom", "pages", "help"].iter().filter_map(|n| area(n)).map(|r| screen.bottom() - r.top()).fold(0.0, f32::max);
+    (top, bottom)
 }
 
 /* ---------------------------------------------------------------- retour */
@@ -104,20 +114,24 @@ fn board_name(app: &mut App, ui: &mut Ui) {
     let mut buf: String = if editing { ui.data(|d| d.get_temp(id)).unwrap_or_else(|| app.ed.doc.name.clone()) } else { app.ed.doc.name.clone() };
     let hover_id = id.with("hover");
     let hovered: bool = ui.data(|d| d.get_temp(hover_id)).unwrap_or(false);
+    // As wide as the name, within the room of the widest title card (the tool bar is placed after that room and must not move): what the
+    // menu button and the "unsaved" mark leave of it.
+    let font = FontId::proportional(14.0);
+    let width = |text: &str, font: FontId| ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x;
+    let state = save_state(app);
+    let mark = if state.is_empty() { 0.0 } else { width(&state, FontId::proportional(11.0)) + 18.0 };
+    let (needed, room) = (width(&buf, font.clone()) + 4.0, TITLE_CARD_ROOM - 80.0 - mark);
+    let cut = needed > room.max(150.0);
+    let desired = needed.clamp(150.0, room.max(150.0));
     let fill = if editing || hovered { p.ui2 } else { Color32::TRANSPARENT };
     let resp = egui::Frame::new().fill(fill).corner_radius(6.0).show(ui, |ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut buf)
-                .id(id)
-                .frame(false)
-                .desired_width(150.0)
-                .margin(vec2(6.0, 6.0))
-                .font(FontId::proportional(14.0))
-                .char_limit(80),
-        )
+        ui.add(egui::TextEdit::singleline(&mut buf).id(id).frame(false).desired_width(desired).margin(vec2(6.0, 6.0)).font(font).char_limit(80))
     });
     ui.data_mut(|d| d.insert_temp(hover_id, resp.response.hovered()));
-    let r = resp.inner;
+    let mut r = resp.inner;
+    if cut && !editing {
+        r = r.on_hover_text(app.ed.doc.name.clone());
+    }
     if r.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, buf.clone()));
     }
@@ -533,11 +547,8 @@ fn key(app: &App, a: Action) -> String {
 
 /// "New from template": a sub-menu of the boards `crate::templates` builds. Not for a guest, whose board is the host's.
 fn template_items(app: &mut App, ui: &mut Ui, enabled: bool) {
-    let button = egui::Button::new(egui::RichText::new(t("New from template")).size(13.0))
-        .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
-        .min_size(vec2(ui.available_width(), 32.0));
     ui.add_enabled_ui(enabled, |ui| {
-        egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+        theme::submenu(ui, "filenew", "New from template", |ui| {
             theme::menu_style(ui);
             ui.set_width(230.0);
             for template in crate::templates::Template::ALL {
@@ -804,11 +815,8 @@ fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
     let editable = !app.view_only() && !app.ed.is_read_only() && !app.ed.page().is_locked(object);
     let current = object.link.clone();
     let others: Vec<(Id, String)> = app.ed.doc.pages.iter().filter(|p| p.id != app.ed.current).map(|p| (p.id.clone(), p.name.clone())).collect();
-    let button = egui::Button::new(egui::RichText::new(t("Link to page…")).size(13.0))
-        .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
-        .min_size(vec2(ui.available_width(), 32.0));
     ui.add_enabled_ui(editable, |ui| {
-        egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+        theme::submenu(ui, "arrow", "Link to page…", |ui| {
             theme::menu_style(ui);
             ui.set_width(220.0);
             if others.is_empty() {

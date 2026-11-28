@@ -325,6 +325,8 @@ mod tests_minimap;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests_pdf;
 #[cfg(test)]
+mod tests_polish;
+#[cfg(test)]
 mod tests_restore;
 #[cfg(test)]
 mod tests_search;
