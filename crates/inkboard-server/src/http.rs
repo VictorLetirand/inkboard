@@ -77,8 +77,8 @@ impl Clock for SystemClock {
     fn now(&self) -> u64 {
         u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
-    /// The time of the system (which goes on while the machine sleeps) when it is ahead of the monotonic clock; never behind it, and
-    /// never back when somebody sets the system clock back.
+    /// The time of the system (which goes on while the machine sleeps) when it is ahead of the monotonic clock; never behind it. It does
+    /// not always move forward: if the system time is set ahead and then back, it goes back by that much, though never under `now`.
     fn wall(&self) -> u64 {
         let system = SystemTime::now().duration_since(self.1).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         system.max(self.now())
@@ -124,7 +124,12 @@ pub struct Settings {
     pub log: Log,
     /// The remote agent at `/mcp`; without it that path is not found.
     pub mcp: Option<Mcp>,
+    /// How an imported file is read; `None` is `Imported::read`. Only a test puts another one, to hold an analysis where it is.
+    pub read_import: Option<ImportReader>,
 }
+
+/// A function that reads the bytes of an imported file.
+pub type ImportReader = fn(&[u8]) -> Result<Imported>;
 
 /// The remote agent (`--mcp-http`).
 #[derive(Debug)]
@@ -211,6 +216,8 @@ struct Context {
     calls: SyncSender<Call>,
     /// A call of the remote agent is being run: another one is refused as busy, never queued.
     mcp_busy: AtomicBool,
+    /// A file is being analysed by a thread of its own: another import is refused as busy, never queued.
+    analysing: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -234,7 +241,7 @@ pub fn start(listener: std::net::TcpListener, settings: Settings) -> Result<(Pag
     };
     let (calls, waiting) = std::sync::mpsc::sync_channel(QUEUED_CALLS);
     let (stop, stopped) = oneshot::channel();
-    let context = Arc::new(Context { settings, auth: Mutex::default(), calls, mcp_busy: AtomicBool::new(false) });
+    let context = Arc::new(Context { settings, auth: Mutex::default(), calls, mcp_busy: AtomicBool::new(false), analysing: Arc::new(AtomicBool::new(false)) });
     let thread = std::thread::Builder::new().name("inkboard-http".to_owned()).spawn(move || runtime.block_on(accept(listener, context, stopped)))?;
     Ok((Page { stop: Some(stop), thread: Some(thread) }, Calls(waiting)))
 }
@@ -686,8 +693,20 @@ impl Context {
         if let Err(why) = check_id(&id) {
             return refused(why.to_string());
         }
+        // One analysis at a time, whatever happens to the connections: the turn is held by the thread that analyses, so a connection that
+        // expires or closes does not give it back while the thread still runs. Another file is refused at once, not queued.
+        if self.analysing.swap(true, Ordering::SeqCst) {
+            return Answer::text(StatusCode::SERVICE_UNAVAILABLE, "The server is busy: try again.");
+        }
+        let turn = Turn(self.analysing.clone());
+        let read = self.settings.read_import.unwrap_or(Imported::read);
         // read by a thread of its own: a large file must not hold the page, nor the other requests, while it is parsed
-        let board = match tokio::task::spawn_blocking(move || Imported::read(&bytes)).await {
+        let board = match tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            read(&bytes)
+        })
+        .await
+        {
             Ok(Ok(board)) => board,
             Ok(Err(why)) => return refused(why.to_string()),
             Err(_) => return refused("the file could not be read".to_owned()),
@@ -942,6 +961,15 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// The turn of the one analysis at a time, given back when the thread that holds it ends, however it ends.
+struct Turn(Arc<AtomicBool>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Gives the remote agent's turn back when the call ends, however it ends.

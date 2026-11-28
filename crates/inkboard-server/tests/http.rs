@@ -181,6 +181,7 @@ impl Site {
             clock: clock.clone(),
             log: Arc::new(move |line: &str| said.lock().unwrap().push(line.to_owned())),
             mcp: None,
+            read_import: None,
         };
         change(&mut settings);
         let (page, calls) = http::start(listener, settings).unwrap();
@@ -997,4 +998,135 @@ fn a_large_import_is_read_off_the_thread_of_the_page() {
     });
     assert!(import_took > Duration::from_millis(900), "the file was too quick to read for this test to mean anything: {import_took:?}");
     assert!(page_wait < import_took / 3, "the page waited {page_wait:?} for an import of {import_took:?}");
+}
+
+/* ------------------------------------------------------------------------------------------------ one analysis at a time */
+
+/// Holds the analysis of a file where it is, so that the tests see what happens meanwhile. It is a function, not a closure: the tests of
+/// this group take `HELD` one after the other.
+struct Hold {
+    entered: bool,
+    released: bool,
+}
+
+static HELD: (Mutex<Hold>, std::sync::Condvar) = (Mutex::new(Hold { entered: false, released: false }), std::sync::Condvar::new());
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn held_read(bytes: &[u8]) -> anyhow::Result<inkboard_server::folder::Imported> {
+    let (lock, signal) = &HELD;
+    let mut held = lock.lock().unwrap();
+    held.entered = true;
+    signal.notify_all();
+    // bounded: a test that goes wrong must end, not wait for ever
+    let until = Instant::now() + Duration::from_secs(8);
+    while !held.released && Instant::now() < until {
+        held = signal.wait_timeout(held, Duration::from_millis(50)).unwrap().0;
+    }
+    inkboard_server::folder::Imported::read(bytes)
+}
+
+fn hold_next_analysis() {
+    *HELD.0.lock().unwrap() = Hold { entered: false, released: false };
+}
+
+fn wait_until_analysing() {
+    let (lock, signal) = &HELD;
+    let mut held = lock.lock().unwrap();
+    while !held.entered {
+        let (next, timeout) = signal.wait_timeout(held, Duration::from_secs(20)).unwrap();
+        assert!(!timeout.timed_out(), "the analysis never began");
+        held = next;
+    }
+}
+
+fn release_analysis() {
+    HELD.0.lock().unwrap().released = true;
+    HELD.1.notify_all();
+}
+
+/// The bytes of a request to import `name`, as the page sends it.
+fn import_request(site: &Site, login: &Login, name: &str) -> Vec<u8> {
+    let body = board_bytes(name);
+    let mut all = format!(
+        "POST /import HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nCookie: {}\r\nX-CSRF-Token: {}\r\nX-Board-Name: {name}\r\nContent-Length: {}\r\n\r\n",
+        site.host(),
+        site.origin(),
+        login.cookie,
+        login.csrf,
+        body.len()
+    )
+    .into_bytes();
+    all.extend_from_slice(&body);
+    all
+}
+
+#[test]
+fn a_second_import_is_refused_at_once_while_one_is_analysed_and_the_next_one_is_taken() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut site = Site::with("one-at-a-time", &["plan"], |s| s.read_import = Some(held_read));
+    let login = site.login();
+    hold_next_analysis();
+    let (addr, first, second, third) =
+        (site.addr, import_request(&site, &login, "first"), import_request(&site, &login, "second"), import_request(&site, &login, "third"));
+    let (busy, answered, after) = site.during(move || {
+        let importer = std::thread::spawn(move || Reply::parse(&exchange(addr, &first)));
+        wait_until_analysing();
+        let started = Instant::now();
+        let busy = Reply::parse(&exchange(addr, &second));
+        let quick = started.elapsed();
+        assert!(quick < Duration::from_secs(5), "the refusal waited {quick:?}");
+        release_analysis();
+        let answered = importer.join().unwrap();
+        // the turn is back once the thread that held it has ended
+        let mut after = Reply::parse(&exchange(addr, &third));
+        for _ in 0..200 {
+            if after.status != 503 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            after = Reply::parse(&exchange(addr, &third));
+        }
+        (busy, answered, after)
+    });
+    assert_eq!(busy.status, 503, "{}", busy.body);
+    assert!(busy.body.contains("The server is busy: try again."), "{}", busy.body);
+    assert_eq!(answered.status, 200, "{}", answered.body);
+    assert_eq!(after.status, 200, "{}", after.body);
+    assert!(site.dir.board("first").exists() && site.dir.board("third").exists(), "the files taken are written");
+    assert!(!site.dir.board("second").exists(), "the refused one is not");
+}
+
+#[test]
+fn a_connection_that_ends_during_the_analysis_does_not_give_the_turn_back() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // the connection is allowed so little time that it expires (and the client leaves) while the analysis is held
+    let mut site = Site::with("abandoned", &["plan"], |s| {
+        s.read_import = Some(held_read);
+        s.timing = Timing { request: Duration::from_millis(300), import: Duration::from_millis(600), ..Timing::default() };
+    });
+    let login = site.login();
+    hold_next_analysis();
+    let (addr, first, second, third) =
+        (site.addr, import_request(&site, &login, "first"), import_request(&site, &login, "second"), import_request(&site, &login, "third"));
+    let (busy, after) = site.during(move || {
+        let mut gone = TcpStream::connect(addr).unwrap();
+        gone.write_all(&first).unwrap();
+        wait_until_analysing();
+        // the connection of the first import expires, and the client closes its side
+        std::thread::sleep(Duration::from_millis(2_500));
+        drop(gone);
+        let busy = Reply::parse(&exchange(addr, &second));
+        release_analysis();
+        let mut after = Reply::parse(&exchange(addr, &third));
+        for _ in 0..200 {
+            if after.status != 503 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            after = Reply::parse(&exchange(addr, &third));
+        }
+        (busy, after)
+    });
+    assert_eq!(busy.status, 503, "the analysis still runs, so the turn is still taken: {}", busy.body);
+    assert_eq!(after.status, 200, "{}", after.body);
 }

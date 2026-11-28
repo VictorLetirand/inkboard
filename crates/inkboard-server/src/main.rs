@@ -195,6 +195,7 @@ fn prepare_page(args: &Serve, folder: &Path) -> Result<Option<(TcpListener, Sett
         clock: Arc::new(SystemClock::default()),
         log: Arc::new(say),
         mcp,
+        read_import: None,
     };
     Ok(Some((listener, settings)))
 }
