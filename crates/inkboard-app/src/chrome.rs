@@ -805,12 +805,12 @@ fn link_items(app: &mut App, ui: &mut Ui, id: &Id) {
     }
 }
 
-/// "Link to a web address." and "Remove the web address" for a single object.
+/// "Link to a web address…" and "Remove the web address" for a single object.
 fn web_items(app: &mut App, ui: &mut Ui, id: &Id) {
     let Some(object) = app.ed.page().get(id) else { return };
     let editable = !app.view_only() && !app.ed.is_read_only() && !app.ed.page().is_locked(object);
     let current = object.url.clone();
-    let label = if current.is_some() { "Edit the web address." } else { "Link to a web address." };
+    let label = if current.is_some() { "Edit the web address…" } else { "Link to a web address…" };
     if mi_if(ui, "globe", label, "", editable) {
         app.dialog = Some(Dialog::WebAddress { id: id.clone(), text: current.clone().unwrap_or_default(), error: None });
     }

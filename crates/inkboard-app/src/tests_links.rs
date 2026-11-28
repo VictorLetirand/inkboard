@@ -1060,3 +1060,19 @@ fn the_wheel_does_it_end_to_end() {
     }
     assert_eq!(b.t.app().ed.current, b.detail);
 }
+
+/// The entries that ask for an address end with an ellipsis, as the other entries that open a box do (the context menu cannot be
+/// opened by the test harness, so the sources are read: the key used by the menu, and the French text that answers it).
+#[test]
+fn the_entries_that_ask_for_an_address_end_with_an_ellipsis_in_both_languages() {
+    let (menu, table) = (include_str!("chrome.rs"), include_str!("i18n_fr.rs"));
+    for key in ["Link to a web address", "Edit the web address"] {
+        let quoted = format!("\"{key}");
+        let at = menu.find(&quoted).unwrap_or_else(|| panic!("{key}: in the menu")) + quoted.len();
+        assert_eq!(menu[at..].chars().next(), Some('\u{2026}'), "{key}: the menu key ends with an ellipsis");
+        let entry = format!("(\"{key}\u{2026}\", \"");
+        let at = table.find(&entry).unwrap_or_else(|| panic!("{key}: the French table has the key")) + entry.len();
+        let french = &table[at..at + table[at..].find('"').unwrap()];
+        assert!(french.ends_with('\u{2026}'), "{key}: the French text ends with an ellipsis: {french}");
+    }
+}
