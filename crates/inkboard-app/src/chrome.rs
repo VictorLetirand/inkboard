@@ -1012,8 +1012,13 @@ mod top_row_tests {
     /// The reference layout of a 1024 x 700 window (measured before the top row was reworked): it must stay as it is, to the pixel.
     #[test]
     fn the_layout_of_a_1024_by_700_window_does_not_move() {
-        for (french, title_right) in [(false, 295.5), (true, 325.8)] {
-            let t = app(1024.0, french);
+        // measured with the fonts shipped with the application: the system's differ from one machine to another
+        for (french, title_right) in [(false, 298.8), (true, 331.2)] {
+            let mut t = app(1024.0, french);
+            t.app().fonts_pref = true;
+            for _ in 0..4 {
+                t.h.step();
+            }
             let (title, tools) = (card(&t, "title"), card(&t, "tools"));
             let near = |a: egui::Rect, b: egui::Rect| (a.min - b.min).length() < 0.06 && (a.max - b.max).length() < 0.06;
             assert!(near(title, egui::Rect::from_min_max(egui::pos2(12.0, 12.0), egui::pos2(title_right, 56.0))), "title card {title:?}");
