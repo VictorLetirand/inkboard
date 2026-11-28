@@ -81,7 +81,7 @@ fn web_bench_host() {
             }
             Ok("people") => {
                 let names: Vec<String> =
-                    host.app().share.host.as_ref().map(|s| s.members().into_iter().filter(|m| m.connected).map(|m| m.name).collect()).unwrap_or_default();
+                    host.app().share.host.as_ref().map_or_default(|s| s.members().into_iter().filter(|m| m.connected).map(|m| m.name).collect());
                 println!("PEOPLE {}", names.join(","));
             }
             Ok("agent") => {

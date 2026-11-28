@@ -69,7 +69,7 @@ fn rich_of(o: &Object, cell: Option<(usize, usize)>) -> Option<RichText> {
             let (r, c) = cell.unwrap_or((0, 0));
             Some(t.cell(r, c).cloned().unwrap_or_default())
         }
-        Kind::Connector(c) => Some(c.label.as_ref().map(|l| l.text.clone()).unwrap_or_default()),
+        Kind::Connector(c) => Some(c.label.as_ref().map_or_default(|l| l.text.clone())),
         _ => None,
     }
 }

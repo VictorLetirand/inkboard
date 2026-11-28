@@ -219,7 +219,7 @@ fn canvas_expected(src: &str) -> (usize, usize) {
             _ => skipped += 1,
         }
     }
-    for e in v["edges"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    for e in v["edges"].as_array().map_or_default(Vec::as_slice) {
         if e["fromNode"].as_str().is_some_and(|f| ids.contains(&f)) && e["toNode"].as_str().is_some_and(|t| ids.contains(&t)) {
             labels += usize::from(!blank(e["label"].as_str().unwrap_or("")));
         } else {

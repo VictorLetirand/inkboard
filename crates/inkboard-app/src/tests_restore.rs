@@ -486,7 +486,7 @@ fn a_new_board_resets_the_tracking() {
 }
 
 fn opened_message(t: &mut T) -> String {
-    t.app().toast.clone().map(|(m, _)| m).unwrap_or_default()
+    t.app().toast.clone().map_or_default(|(m, _)| m)
 }
 
 #[test]

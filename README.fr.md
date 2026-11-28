@@ -47,7 +47,7 @@ cargo run --release -p inkboard-cli -- info schema.drawio
 
 Le code est portable (Rust + egui, pas d'API propre à un système en dehors de `inkboard-pen`), mais seul Windows a été lancé et utilisé à la main : sous Linux et macOS, seuls les tests automatiques (sans fenêtre) ont tourné, en intégration continue. Sous Linux et macOS : polices système cherchées dans les dossiers habituels
 (à défaut, les polices intégrées d'egui : Manuscrit et Serif y ressemblent à Sans), raccourcis avec Cmd à la place de Ctrl sous macOS, pas d'installateur ni de paquet. Le workflow CI
-(`.github/workflows/ci.yml`) teste les trois systèmes et est vert (Rust stable 1.99).
+(`.github/workflows/ci.yml`) teste les trois systèmes et est vert (Rust stable 1.100).
 
 ## Contenu
 

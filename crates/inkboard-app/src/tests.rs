@@ -1902,7 +1902,7 @@ fn final_rows(t: &mut T, id: &Id) -> Vec<(f32, f32)> {
 }
 
 fn editor_rows(t: &mut T) -> Vec<(f32, f32)> {
-    t.app().editor_probe.clone().map(|p| p.rows).unwrap_or_default()
+    t.app().editor_probe.clone().map_or_default(|p| p.rows)
 }
 
 fn assert_rows_match(editor: &[(f32, f32)], expected: &[(f32, f32)], what: &str) {
@@ -2745,7 +2745,7 @@ fn the_final_export_message_keeps_what_was_left_out() {
     let (_, dropped) = t.app().export_files(&req);
     assert_eq!(dropped, 1);
     t.app().report_export(&req, dropped, "Exported: plan.mmd");
-    let message = t.app().toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+    let message = t.app().toast.as_ref().map_or_default(|(m, _)| m.clone());
     assert!(message.starts_with("Exported: plan.mmd"), "{message}");
     assert!(message.to_lowercase().contains("freehand"), "the list of what was left out is missing: {message}");
     // nothing left out: the message alone

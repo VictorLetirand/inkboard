@@ -148,7 +148,7 @@ impl Exporter<'_> {
             ),
             ("roughness", json!(0)),
             ("opacity", json!((st.opacity * 100.0).round())),
-            ("groupIds", json!(o.group.as_ref().map(|g| vec![g.as_str().to_owned()]).unwrap_or_default())),
+            ("groupIds", json!(o.group.as_ref().map_or_default(|g| vec![g.as_str().to_owned()]))),
             ("frameId", Value::Null),
             ("roundness", Value::Null),
             ("seed", json!(seed_of(o.id.as_str()))),
@@ -474,7 +474,7 @@ impl Scene<'_> {
         if geom == BoxGeom::Rect && e.get("roundness").is_some_and(|r| !r.is_null()) {
             st.roundness = 0.45;
         }
-        let mut label = self.labels.get(id).map(|t| label_of(t)).unwrap_or_default();
+        let mut label = self.labels.get(id).map_or_default(|t| label_of(t));
         if !self.labels.contains_key(id) {
             label.align = Align::Center;
         } else if st.width == 0.0
@@ -545,10 +545,9 @@ fn element_points(e: &Value, angle: f64) -> Vec<Pt> {
     let mut pts: Vec<Pt> = e
         .get("points")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|p| Some(Pt::new(x + p.get(0)?.as_f64()?, y + p.get(1)?.as_f64()?))).collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter_map(|p| Some(Pt::new(x + p.get(0)?.as_f64()?, y + p.get(1)?.as_f64()?))).collect());
     if angle != 0.0 {
-        let center = Rect::from_points(pts.iter().copied()).map(|r| r.center()).unwrap_or_default();
+        let center = Rect::from_points(pts.iter().copied()).map_or_default(|r| r.center());
         for p in &mut pts {
             *p = p.rotate(center, angle);
         }
@@ -562,8 +561,7 @@ fn freedraw(e: &Value, angle: f64) -> Option<Object> {
     if pts.is_empty() {
         return None;
     }
-    let mut pressures: Vec<f32> =
-        e.get("pressures").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_f64().map(num::f32)).collect()).unwrap_or_default();
+    let mut pressures: Vec<f32> = e.get("pressures").and_then(Value::as_array).map_or_default(|a| a.iter().filter_map(|v| v.as_f64().map(num::f32)).collect());
     if pts.len() == 1 {
         pts.push(pts[0]);
         pressures.extend(pressures.first().copied());
@@ -610,8 +608,7 @@ pub fn import(content: &str, name: &str, measurer: &dyn Measurer) -> Result<Impo
     let els: Vec<&Value> = root
         .get("elements")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter(|e| !e.get("isDeleted").and_then(Value::as_bool).unwrap_or(false)).collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter(|e| !e.get("isDeleted").and_then(Value::as_bool).unwrap_or(false)).collect());
     let files = root.get("files").and_then(Value::as_object);
     let mut report = Report::default();
     let mut doc = Document::new(name);

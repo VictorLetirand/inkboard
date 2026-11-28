@@ -588,7 +588,7 @@ fn save(t: &mut T, name: &str) {
     image.save(out).unwrap();
 }
 
-/// `cargo +1.99.1 test -p inkboard-app capture_lot_p -- --ignored` writes `context/mcp-remote/lot-p-*.png`.
+/// `cargo +1.100.1 test -p inkboard-app capture_lot_p -- --ignored` writes `context/mcp-remote/lot-p-*.png`.
 #[test]
 #[ignore = "writes screenshots"]
 fn capture_lot_p_screenshots() {

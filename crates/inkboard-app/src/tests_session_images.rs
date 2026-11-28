@@ -95,7 +95,7 @@ fn insert_raw(t: &mut T, mime: &str, bytes: Vec<u8>) -> Id {
 }
 
 fn toast(t: &mut T) -> String {
-    t.app().toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default()
+    t.app().toast.as_ref().map_or_default(|(m, _)| m.clone())
 }
 
 /* ------------------------------------------------------------------ a room: the real host and applications as guests */

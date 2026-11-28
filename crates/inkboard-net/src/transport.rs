@@ -479,7 +479,7 @@ impl IrohTransport {
     /// Host side: the hints known right now (no waiting; empty for a guest). They improve while the relay and the local addresses
     /// are discovered: compare with the ones in use to refresh the links.
     pub fn current_hints(&self) -> Vec<String> {
-        self.host.as_ref().map(|h| snapshot_hints(&h.endpoint, &self.cfg)).unwrap_or_default()
+        self.host.as_ref().map_or_default(|h| snapshot_hints(&h.endpoint, &self.cfg))
     }
 
     /// Host side: the ticket of the link for `role` (identity and hints of this endpoint, key of the role).

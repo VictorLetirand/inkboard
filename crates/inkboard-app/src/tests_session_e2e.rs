@@ -527,7 +527,7 @@ fn network_errors_are_classified_for_the_guest() {
 
 /* ------------------------------------------------------------------------------------------------------ public relay */
 
-/// By hand, with Internet access: `cargo +1.99.1 test -p inkboard-app public_relay -- --ignored`. Both sides use the public relays
+/// By hand, with Internet access: `cargo +1.100.1 test -p inkboard-app public_relay -- --ignored`. Both sides use the public relays
 /// of n0 (no loopback); the guest reaches the host through a relay or a direct path found with its help.
 #[test]
 #[ignore = "needs Internet: uses the public relays of n0"]

@@ -959,7 +959,7 @@ fn capture(t: &mut T, name: &str) {
     image.save(&path).expect("save the capture");
 }
 
-/// `cargo +1.99.1 test -p inkboard-app capture_lot_d -- --ignored` writes `context/mcp-remote/lot-d-*.png`.
+/// `cargo +1.100.1 test -p inkboard-app capture_lot_d -- --ignored` writes `context/mcp-remote/lot-d-*.png`.
 #[test]
 #[ignore = "writes the screenshots of context/mcp-remote"]
 fn capture_lot_d_screenshots() {

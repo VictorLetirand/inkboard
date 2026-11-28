@@ -245,7 +245,7 @@ fn connector_cell(page: &Page, c: &Connector, st: &Style, id: &str, (ox, oy): (f
         geom.push_str("</Array>");
     }
     geom.push_str("</mxGeometry>");
-    let value = c.label.as_ref().map(|l| rich_to_html(&l.text)).unwrap_or_default();
+    let value = c.label.as_ref().map_or_default(|l| rich_to_html(&l.text));
     if let Some(l) = &c.label {
         let _ = write!(style, "fontFamily={};fontSize={};fontColor={};", font_name(l.family), l.size, hex(st.stroke));
     }
@@ -309,7 +309,7 @@ fn page_xml(doc: &Document, page: &Page, m: &dyn Measurer) -> String {
                 for r in 0..t.rows() {
                     for c in 0..t.cols() {
                         let cr = t.cell_rect(r, c);
-                        let text = t.cell(r, c).map(rich_to_html).unwrap_or_default();
+                        let text = t.cell(r, c).map_or_default(rich_to_html);
                         let head = t.header && r == 0;
                         let style = format!(
                             "rounded=0;whiteSpace=wrap;html=1;fillColor={};strokeColor={};strokeWidth={};fontFamily={};fontSize={};align=left;spacingLeft=8;fontColor={};{}",
@@ -774,7 +774,7 @@ impl Builder<'_> {
     /// Creates the object of a vertex; returns its id when it can receive connectors.
     fn vertex(&mut self, c: &Cell, r: Rect, out: &mut Vec<Object>) -> Option<Id> {
         let s = &c.style;
-        let shape = s.get("shape").map_or_else(|| c.names.first().map(|n| n.to_ascii_lowercase()).unwrap_or_default(), |v| v.to_ascii_lowercase());
+        let shape = s.get("shape").map_or_else(|| c.names.first().map_or_default(|n| n.to_ascii_lowercase()), |v| v.to_ascii_lowercase());
         let angle = s.get("rotation").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).to_radians();
         // images
         if s.get("shape").is_some_and(|v| v == "image") || (s.contains_key("image") && !c.names.iter().any(|n| n == "text")) {

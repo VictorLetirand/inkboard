@@ -180,7 +180,7 @@ fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
                 theme::vsep(ui);
             }
             for (tool, icon, label) in *group {
-                let key = Action::for_tool(*tool).map(|a| app.keymap.label(a)).unwrap_or_default();
+                let key = Action::for_tool(*tool).map_or_default(|a| app.keymap.label(a));
                 let mut tip = if key.is_empty() { t(label) } else { format!("{} ({key})", t(label)) };
                 let lockable = lockable(*tool);
                 if lockable {
@@ -208,7 +208,7 @@ fn tool_row(app: &mut App, ui: &mut Ui, view_only: bool) {
         if theme::icon_button(ui, "library", app.palette.open, !view_only).on_hover_text(t("Icon library")).clicked() {
             app.palette.toggle();
         }
-        let key = Action::for_tool(Tool::Laser).map(|a| app.keymap.label(a)).unwrap_or_default();
+        let key = Action::for_tool(Tool::Laser).map_or_default(|a| app.keymap.label(a));
         if theme::icon_button(ui, "laser", app.tool == Tool::Laser, true).on_hover_text(format!("{} ({key})", t("Laser pointer"))).clicked() {
             app.set_tool(Tool::Laser);
         }

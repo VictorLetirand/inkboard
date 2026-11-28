@@ -813,7 +813,7 @@ impl Context {
     }
 
     fn login_page(&self, status: StatusCode, said: Option<&str>) -> Answer {
-        let said = said.map(|text| format!("<p class=\"error\">{}</p>\n", escape(text))).unwrap_or_default();
+        let said = said.map_or_default(|text| format!("<p class=\"error\">{}</p>\n", escape(text)));
         self.page(
             status,
             &format!(

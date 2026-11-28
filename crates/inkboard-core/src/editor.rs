@@ -101,7 +101,7 @@ impl Editor {
                 if let Some(log) = e.op_log.as_mut() {
                     log.truncate(logged);
                 }
-                for op in e.open.as_mut().map(|v| v.split_off(start)).unwrap_or_default().iter().rev() {
+                for op in e.open.as_mut().map_or_default(|v| v.split_off(start)).iter().rev() {
                     e.doc.apply(&op.inverse());
                 }
                 e.rev = rev;
@@ -459,7 +459,7 @@ impl Editor {
     /// Operations applied since the last call, in order (empty when not recording). Undo and redo are not recorded: a guest never
     /// undoes locally.
     pub fn take_recorded_ops(&mut self) -> Vec<Op> {
-        self.op_log.as_mut().map(std::mem::take).unwrap_or_default()
+        self.op_log.as_mut().map_or_default(std::mem::take)
     }
 
     /// A read-only editor ignores every modification (no change, no revision, no history, nothing recorded).

@@ -14,7 +14,7 @@
 #   docker exec -i <container> inkboard-mcp --root /data --live-file /data/.inkboard-server.live.json
 
 # The web client, built as the published page is (.github/workflows/pages.yml).
-FROM rust:1.99-bookworm AS web
+FROM rust:1.100-bookworm AS web
 RUN apt-get update && apt-get install -y --no-install-recommends clang lld llvm
 # Trunk 0.22.0: on x86_64 the published binary, checked against its SHA-256; elsewhere built from the registry.
 RUN if [ "$(uname -m)" = x86_64 ]; then \
@@ -30,7 +30,7 @@ COPY . .
 ENV CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
 RUN bash scripts/build_web.sh
 
-FROM rust:1.99-bookworm AS build
+FROM rust:1.100-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p inkboard-server -p inkboard-mcp

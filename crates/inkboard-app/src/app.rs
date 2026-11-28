@@ -1212,7 +1212,7 @@ impl App {
             println!("objects: {}", self.ed.page().objects.len());
             println!("frame (CPU): mean {avg:.2} ms · median {med:.2} ms · p95 {p95:.2} ms · worst {worst:.2} ms");
             println!("cache rebuild (once per modification): {:.1} ms", self.caches.build_ms);
-            let picks = self.bench.as_ref().map(|b| b.pick_ms.clone()).unwrap_or_default();
+            let picks = self.bench.as_ref().map_or_default(|b| b.pick_ms.clone());
             if !picks.is_empty() {
                 println!("hover (lookup under the pointer): mean {:.3} ms", picks.iter().sum::<f64>() / num::f64_of(picks.len()));
             }

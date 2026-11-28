@@ -271,7 +271,7 @@ fn send_host_gesture(app: &mut App, now: u64) {
     let ids: Vec<Id> = match &app.drag {
         Some(Drag::Move { orig, .. } | Drag::Resize { orig, .. } | Drag::Rotate { orig, .. }) => orig.iter().map(|o| o.id.clone()).collect(),
         Some(Drag::Endpoint { orig, .. } | Drag::Via { orig, .. }) => vec![orig.id.clone()],
-        _ => app.prop_edit.as_ref().map(|v| v.iter().map(|o| o.id.clone()).collect()).unwrap_or_default(),
+        _ => app.prop_edit.as_ref().map_or_default(|v| v.iter().map(|o| o.id.clone()).collect()),
     };
     if ids.is_empty() {
         gesture.last_sent.clear();
@@ -398,7 +398,7 @@ fn refresh_remote(app: &mut App, members: &[MemberView]) {
         let Some(m) = members.iter().find(|m| m.id.0 == *id) else { continue };
         p.state.participant.name.clone_from(&m.name);
         p.state.participant.color = Color32::from_rgb(m.color.0, m.color.1, m.color.2);
-        let sel = app.share.remote.get(&ParticipantId(*id)).map(|r| r.selection.as_slice()).unwrap_or_default();
+        let sel = app.share.remote.get(&ParticipantId(*id)).map_or_default(|r| r.selection.as_slice());
         p.state.selection = sel.iter().filter_map(|i| page.get(i)).map(|o| page.bounds(o)).collect();
     }
 }
@@ -466,7 +466,7 @@ fn relays_dir(share: &Share) -> std::path::PathBuf {
 
 /// Draws the consent window (when somebody waits) and the Share window (when open). Call after the application frame.
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let pending: Vec<PendingView> = app.share.host.as_ref().map(SessionHost::pending).unwrap_or_default();
+    let pending: Vec<PendingView> = app.share.host.as_ref().map_or_default(SessionHost::pending);
     if !pending.is_empty() || app.share.open {
         let mut acts: Vec<Act> = Vec::new();
         if !pending.is_empty() {
@@ -513,7 +513,7 @@ fn consent_window(ctx: &egui::Context, pending: &[PendingView], acts: &mut Vec<A
 fn share_window(app: &mut App, ctx: &egui::Context, acts: &mut Vec<Act>) {
     let mut open = true;
     let running = app.share.is_running();
-    let members: Vec<MemberView> = app.share.host.as_ref().map(SessionHost::members).unwrap_or_default();
+    let members: Vec<MemberView> = app.share.host.as_ref().map_or_default(SessionHost::members);
     let published = app.share.addr.as_ref().map(|a| published_address(a, app.share.relays_only));
     // "relays only" with no relay known yet: a link would reach nobody, so none is offered
     let waiting_for_relay = app.share.relays_only && published.as_ref().is_some_and(|a| a.relays.is_empty());

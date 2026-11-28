@@ -335,7 +335,7 @@ pub(super) fn full(doc: &Document, z: usize, o: &Object) -> Value {
 fn searchable(o: &Object) -> String {
     match &o.kind {
         Kind::Box(b) => b.label.text.to_plain(),
-        Kind::Connector(c) => c.label.as_ref().map(|l| l.text.to_plain()).unwrap_or_default(),
+        Kind::Connector(c) => c.label.as_ref().map_or_default(|l| l.text.to_plain()),
         Kind::Table(t) => t.cells.iter().map(RichText::to_plain).collect::<Vec<_>>().join("\n"),
         Kind::Image(i) => i.latex.clone().unwrap_or_default(),
         Kind::Pen(_) => String::new(),

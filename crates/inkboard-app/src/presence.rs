@@ -569,7 +569,7 @@ pub fn follow_frame(app: &mut App, ctx: &egui::Context) {
 pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
     let mut set: Option<Option<u32>> = None;
     if app.guest_active() {
-        let people: Vec<(u32, String, Color32)> = app.guest.as_ref().map(|g| g.others()).unwrap_or_default();
+        let people: Vec<(u32, String, Color32)> = app.guest.as_ref().map_or_default(|g| g.others());
         if let Some(f) = app.agent.remote.following
             && !people.iter().any(|p| p.0 == f)
         {

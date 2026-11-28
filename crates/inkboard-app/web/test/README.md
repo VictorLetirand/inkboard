@@ -44,7 +44,7 @@ export PUPPETEER_DIR=~/pptr/node_modules/puppeteer-core
 export CC_wasm32_unknown_unknown=<llvm>/bin/clang  AR_wasm32_unknown_unknown=<llvm>/bin/llvm-ar
 node e2e.mjs                 # builds ../dist-e2e with trunk (release, features web-glow + web-test), then runs the scenarios
 node e2e.mjs --skip-build    # reuse ../dist-e2e;  --headed to watch;  --out <dir> for the screenshots (default ./results-e2e)
-# RUST_TOOLCHAIN=1.99.1 (default) picks the Rust toolchain; needs Internet (public relay) and takes about 4 minutes
+# RUST_TOOLCHAIN=1.100.1 (default) picks the Rust toolchain; needs Internet (public relay) and takes about 4 minutes
 ```
 
 The page is built with the `web-test` feature (adds `window.__inkboard_test`: `join`, `leave`, `copy_image`, `state()`; the join/session windows also report

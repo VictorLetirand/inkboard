@@ -380,7 +380,7 @@ fn form_window(app: &mut App, ctx: &egui::Context) {
 }
 
 fn joining_window(app: &mut App, ctx: &egui::Context) {
-    let host = app.guest.as_ref().map(|g| g.host_name().to_owned()).unwrap_or_default();
+    let host = app.guest.as_ref().map_or_default(|g| g.host_name().to_owned());
     let mut cancel = false;
     let width = fit(ctx, 380.0);
     modal(t("Join a session")).show(ctx, |ui| {
@@ -499,7 +499,7 @@ pub(crate) fn session_bar_extra(ctx: &egui::Context) -> f32 {
 pub const PHONE_BAR_SHIFT: f32 = 60.0;
 
 fn banners(app: &mut App, ctx: &egui::Context, state: &GuestState) {
-    let host = app.guest.as_ref().map(|g| g.host_name().to_owned()).unwrap_or_default();
+    let host = app.guest.as_ref().map_or_default(|g| g.host_name().to_owned());
     #[cfg(test)]
     let host = app.join.force_banner.clone().unwrap_or(host);
     let view = app.view_only();

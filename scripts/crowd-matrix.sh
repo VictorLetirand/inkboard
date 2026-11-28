@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Load-test matrix of shared sessions: host and guests in two processes on this machine (loopback), one run per (guests, objects).
 # Usage: scripts/crowd-matrix.sh OUT_DIR "5 10 20 50 100" "1000 5000 20000" [extra options of `crowd run`...]
-# Needs: cargo +1.99.1; builds the host test executable and the `crowd` tool first (release, no LTO: faster to build, same hot code).
+# Needs: cargo +1.100.1; builds the host test executable and the `crowd` tool first (release, no LTO: faster to build, same hot code).
 # Method and how to read the results: context/mcp-remote/test-charge.md
 set -u
 OUT="${1:?output folder}"
@@ -10,11 +10,11 @@ OBJECTS="${3:-1000 5000 20000}"
 shift 3 2>/dev/null || shift $#
 cd "$(dirname "$0")/.."
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-cargo +1.99.1 build --release -p inkboard-crowd || exit 1
+cargo +1.100.1 build --release -p inkboard-crowd || exit 1
 # HOST_EXE: a test executable kept from an earlier build (to compare two versions of the host under the same conditions)
 EXE="${HOST_EXE:-}"
 if [ -z "$EXE" ]; then
-  EXE=$(cargo +1.99.1 test -p inkboard-app --release --no-run --message-format=json 2>/dev/null \
+  EXE=$(cargo +1.100.1 test -p inkboard-app --release --no-run --message-format=json 2>/dev/null \
     | grep -o '"executable":"[^"]*inkboard-[0-9a-f]*\.exe"\|"executable":"[^"]*deps/inkboard-[0-9a-f]*"' | head -1 | sed 's/"executable":"//; s/"$//; s/\\\\/\//g')
 fi
 [ -n "$EXE" ] || { echo "cannot find the test executable of inkboard-app"; exit 1; }

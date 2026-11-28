@@ -407,7 +407,7 @@ mod tests {
         o.iter().filter_map(|x| if let Kind::Connector(c) = &x.kind { Some(c) } else { None }).collect()
     }
     fn cell(t: &Table, r: usize, c: usize) -> String {
-        t.cell(r, c).map(RichText::to_plain).unwrap_or_default()
+        t.cell(r, c).map_or_default(RichText::to_plain)
     }
     fn table_named<'a>(o: &'a [Object], name: &str) -> (&'a Object, &'a Table) {
         tables(o).into_iter().find(|(_, t)| cell(t, 0, 0).ends_with(name)).unwrap_or_else(|| panic!("no table {name}"))

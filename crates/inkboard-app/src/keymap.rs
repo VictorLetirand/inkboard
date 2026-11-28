@@ -443,7 +443,7 @@ impl Keymap {
 
     /// First shortcut of an action, ready to display (empty when there is none).
     pub fn label(&self, a: Action) -> String {
-        self.bindings(a).first().copied().map(Shortcut::label).unwrap_or_default()
+        self.bindings(a).first().copied().map_or_default(Shortcut::label)
     }
 
     /// Binds a shortcut to an action. If it was already used by another action it is removed from it,

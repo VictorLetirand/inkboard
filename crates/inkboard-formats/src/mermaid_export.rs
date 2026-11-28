@@ -266,7 +266,7 @@ pub(crate) fn analyze(page: &Page) -> (Flowchart, Skipped, usize) {
                 flow.links.push(FlowLink {
                     from,
                     to,
-                    label: c.label.as_ref().map(|l| normalize(&l.text.to_plain())).unwrap_or_default(),
+                    label: c.label.as_ref().map_or_default(|l| normalize(&l.text.to_plain())),
                     start,
                     end,
                     stroke: if o.style.width >= THICK_FROM {
