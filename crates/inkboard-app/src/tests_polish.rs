@@ -74,3 +74,32 @@ fn a_new_board_is_named_in_the_language_of_the_interface() {
     }
     set_for_thread(None);
 }
+
+#[test]
+fn in_a_narrow_window_the_pages_sit_clear_of_the_other_cards() {
+    for (w, h) in [(640.0, 480.0), (420.0, 700.0)] {
+        let mut t = window(w, h);
+        for i in 0..3 {
+            t.app().ed.add_page(&format!("A rather long page name {i}"));
+        }
+        for _ in 0..4 {
+            t.h.step();
+        }
+        let (pages, screen) = (card(&mut t, "pages"), t.h.ctx.content_rect());
+        assert!(screen.contains_rect(pages), "{w}x{h}: the pages leave the window: {pages:?}");
+        for other in ["zoom", "help", "tools", "title"] {
+            let r = card(&mut t, other);
+            assert!(!pages.shrink(1.0).intersects(r), "{w}x{h}: the pages are on top of {other}: {pages:?} / {r:?}");
+        }
+    }
+}
+
+/// A character the fonts do not have is drawn as a square.
+#[test]
+fn the_signs_of_the_page_bar_exist_in_the_fonts() {
+    let t = T::new();
+    let font = egui::FontId::proportional(13.0);
+    for sign in crate::chrome::PAGE_SIGNS {
+        assert!(t.h.ctx.fonts_mut(|f| f.has_glyphs(&font, sign)), "no glyph for {sign:?}");
+    }
+}

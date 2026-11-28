@@ -335,6 +335,10 @@ const PAGES_MARGIN: f32 = 12.0;
 const CARD_PAD: f32 = 10.0;
 /// From this many pages the page list of the compact mode gets a search field.
 const PAGES_SEARCH: usize = 12;
+/// Previous page, next page, and the mark of the list of pages.
+pub const PAGE_SIGNS: [&str; 3] = ["◀", "▶", "▼"];
+/// Below this room between the two bottom cards, the pages go on a row of their own above them.
+const PAGES_MIN: f32 = 200.0;
 
 /// How the page card is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -423,8 +427,13 @@ fn page_menu(app: &mut App, ui: &mut Ui, id: &Id, name: &str, count: usize) {
 }
 
 fn pages_card(app: &mut App, ctx: &Context) {
-    let room = pages_room(ctx);
-    theme::floating(ctx, "pages", Align2::CENTER_BOTTOM, vec2(0.0, -12.0), 3, |ui| {
+    let (mut room, mut up) = (pages_room(ctx), 12.0);
+    if room < PAGES_MIN {
+        // a narrow window: the whole width, above the zoom and help cards
+        let row = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name))).map_or(44.0, |r| r.height());
+        (room, up) = (ctx.content_rect().width() - 2.0 * PAGES_MARGIN, 12.0 + row("zoom").max(row("help")) + 6.0);
+    }
+    theme::floating(ctx, "pages", Align2::CENTER_BOTTOM, vec2(0.0, -up), 3, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = TAB_GAP;
             let pages: Vec<(Id, String)> = app.ed.doc.pages.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
@@ -485,7 +494,7 @@ fn compact_pages(app: &mut App, ui: &mut Ui, pages: &[(Id, String)], room: f32) 
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, font.clone(), color);
         resp.on_hover_text(tip).clicked() && enabled
     };
-    if step(ui, "◀", cur > 0, t("Previous page")) {
+    if step(ui, PAGE_SIGNS[0], cur > 0, t("Previous page")) {
         goto_page(app, &pages[cur - 1].0.clone());
     }
     let (id, name) = &pages[cur];
@@ -496,7 +505,7 @@ fn compact_pages(app: &mut App, ui: &mut Ui, pages: &[(Id, String)], room: f32) 
     let (rect, resp) = ui.allocate_exact_size(vec2(width, TAB_H), Sense::click());
     ui.painter().rect_filled(rect, 8.0, if resp.hovered() { pal.ui2 } else { pal.acbg });
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - gal.size().y / 2.0), gal, pal.ac);
-    ui.painter().text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, "▾", font.clone(), pal.ac);
+    ui.painter().text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, PAGE_SIGNS[2], FontId::proportional(9.0), pal.ac);
     let resp = resp.on_hover_text(name);
     resp.context_menu(|ui| page_menu(app, ui, id, name, pages.len()));
     egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(240.0).show(|ui| {
@@ -521,7 +530,7 @@ fn compact_pages(app: &mut App, ui: &mut Ui, pages: &[(Id, String)], room: f32) 
             }
         });
     });
-    if step(ui, "▶", cur + 1 < pages.len(), t("Next page")) {
+    if step(ui, PAGE_SIGNS[1], cur + 1 < pages.len(), t("Next page")) {
         goto_page(app, &pages[cur + 1].0.clone());
     }
 }
