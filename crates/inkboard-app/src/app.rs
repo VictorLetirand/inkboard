@@ -242,6 +242,11 @@ fn autosave_path() -> PathBuf {
     platform::data_dir().join("autosave.inkboard.json")
 }
 
+/// An empty board, named in the language of the interface (a file that is opened keeps its own name).
+fn blank_board() -> Document {
+    Document::new(&t("Untitled"))
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, screenshot: Option<PathBuf>) -> Self {
         Self::build(cc, open, screenshot, true)
@@ -296,7 +301,7 @@ impl App {
             ui_demo: String::new(),
             edit_demo: false,
             formula_demo: false,
-            ed: Editor::new(Document::default()),
+            ed: Editor::new(blank_board()),
             sel: Vec::new(),
             tool: Tool::Select,
             tool_lock: false,
@@ -502,7 +507,7 @@ impl App {
     }
 
     pub fn new_document(&mut self) {
-        self.ed.reset(Document::default());
+        self.ed.reset(blank_board());
         self.restore.reset_tracking();
         self.links.clear();
         self.cancel_pdf();

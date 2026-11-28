@@ -61,3 +61,16 @@ fn a_long_board_name_is_not_cut_and_the_tools_do_not_move() {
     assert!(!card(&mut t, "title").intersects(card(&mut t, "tools")));
     set_for_thread(None);
 }
+
+#[test]
+fn a_new_board_is_named_in_the_language_of_the_interface() {
+    for (lang, name) in [(Lang::Fr, "Sans titre"), (Lang::En, "Untitled")] {
+        set_for_thread(Some(lang));
+        let mut t = T::new();
+        assert_eq!(t.app().ed.doc.name, name, "at start");
+        t.app().ed.set_name("Plan");
+        t.app().new_document();
+        assert_eq!(t.app().ed.doc.name, name, "after New board");
+    }
+    set_for_thread(None);
+}
