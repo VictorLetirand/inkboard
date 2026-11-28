@@ -8,5 +8,5 @@ Un **cadre** est un rectangle qui emporte ce qu'il contient. N'importe quel rect
 - **Ctrl maintenu** (Commande sur macOS) au début du geste, ou avec les flèches du clavier : le cadre bouge seul.
 - **Redimensionner ou supprimer** un cadre ne touche jamais à son contenu.
 - **Une seule annulation** par geste, quel que soit le nombre d'objets déplacés. En session partagée, le déplacement de chaque participant emporte le contenu de la même façon.
-- **Dupliquer, copier (Ctrl+C, Ctrl+V) ou glisser avec Alt** un cadre emporte son contenu, verrouillé compris. *Couper* n'enlève que le cadre.
+- **Dupliquer, copier (Ctrl+C, Ctrl+V) ou glisser avec Alt** un cadre emporte son contenu, verrouillé compris. *Couper* retire du tableau le cadre et son contenu, en une seule annulation ; le contenu verrouillé reste en place et n'est pas mis au presse-papiers.
 - La marque est le champ facultatif `is_frame` d'un rectangle, dans la version 4 du fichier et du protocole de partage (refusé sur toute autre forme). Les autres formats (draw.io, Excalidraw, JSON Canvas) dessinent le cadre comme un simple rectangle.
