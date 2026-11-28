@@ -707,6 +707,13 @@ fn main_menu(app: &mut App, ui: &mut Ui) {
         if mi_if(ui, "timer", "Restore points…", "", app.restore_available()) {
             app.open_restore_window();
         }
+        // the web client has no PDF reader
+        #[cfg(not(target_arch = "wasm32"))]
+        if mi_if(ui, "page", "Import a PDF to annotate.", "", !guest && !view_only)
+            && let Some(path) = crate::platform::pick_pdf()
+        {
+            app.start_pdf_import(&path);
+        }
         theme::menu_sep(ui);
         background_items(app, ui, &p);
         if theme::menu_item(ui, Some("select"), "Animate the agent", "", app.agent.animate, true) {

@@ -56,6 +56,8 @@ mod links_ui;
 mod live;
 mod names;
 mod panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod pdf_ui;
 mod pen_test;
 mod platform;
 mod presence;
@@ -314,6 +316,8 @@ mod tests_crowd_ui;
 mod tests_hostile_host;
 #[cfg(test)]
 mod tests_links;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_pdf;
 #[cfg(test)]
 mod tests_restore;
 #[cfg(test)]

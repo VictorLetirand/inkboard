@@ -75,8 +75,9 @@ pub fn copy_image(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), Stri
 /// Asks for a board file to open.
 pub fn pick_board() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml"])
+        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml", "pdf"])
         .add_filter("Inkboard", &["inkboard", "json"])
+        .add_filter("PDF", &["pdf"])
         .pick_file()
 }
 
@@ -111,3 +112,8 @@ pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
 
 /// Relay addresses of an invitation link: what the network crate decides on the desktop.
 pub use inkboard_net::config::{check_relay_url, is_known_relay};
+
+/// A PDF to import and annotate.
+pub fn pick_pdf() -> Option<PathBuf> {
+    rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file()
+}

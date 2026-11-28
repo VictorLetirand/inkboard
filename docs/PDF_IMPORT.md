@@ -1,0 +1,11 @@
+# Importing a PDF to annotate it
+
+*Version française : [fr/PDF_IMPORT.md](fr/PDF_IMPORT.md)*
+
+Desktop application only: *main menu > Import a PDF to annotate...*, or open a `.pdf` file like any other (the file dialog, a drag from the system). The pages are read with [`hayro`](https://crates.io/crates/hayro), a PDF renderer written in Rust (MIT OR Apache-2.0).
+
+- **One Inkboard page per PDF page**, added after the pages of the board, in **one undo step**. Each page holds the picture of the PDF page, **locked, on a locked layer** named *PDF page*, so that a stray click does not move it; you annotate over it on the other layer. The picture is a PNG of 1 600 pixels on its longest side, placed at the size of the PDF page (1 point = 1 unit). The PDF itself is not kept in the file, and the annotated board cannot be written back as a PDF.
+- **The interface is never held up.** The file is read and drawn by a thread of its own; a window shows the progress and a *Cancel* button. Nothing reaches the board until all pages are drawn, and cancelling leaves the board as it was. Replacing the board meanwhile (*New board*, opening a file, a restore point) cancels the import.
+- **Hostile files.** Files over 64 MB are refused without being read; at most 200 pages; a page side between 1 and 14 400 points (200 inches); a picture over 12 MB is refused; 256 MB of pictures in all. A file that is not a PDF, is damaged, truncated or encrypted gives a reason and changes nothing. A page that the renderer cannot draw is reported and left without a picture; a failure inside the renderer is caught and never ends the application. A page that takes very long to draw cannot be interrupted before it ends, only before the next one.
+- **Nothing is run or followed:** no script, no link, no external font or file; the file is only read as pictures. What `hayro` does not support (PDFs with a password, some blending modes) is shown as the reason or as a page drawn without it.
+- Not available in a shared session, in read-only mode, or while another import runs. **Not in the web client**: it does not carry the PDF reader.
