@@ -128,8 +128,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             let mut accepted = false;
             modal(t("Rename page")).open(&mut open).collapsible(false).show(ctx, |ui| {
                 let r = ui.text_edit_singleline(&mut name);
+                // Enter takes the focus away from the field: that is read before the focus is asked for again
+                let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 r.request_focus();
-                if ui.button("OK").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                if ui.button("OK").clicked() || entered {
                     accepted = true;
                 }
             });
@@ -154,6 +156,8 @@ fn web_address_dialog(app: &mut App, ctx: &egui::Context, id: Id, mut text: Stri
         ui.label(t("Clicking the object will ask before opening this address in your browser. Only http:// and https:// addresses are accepted."));
         let field =
             ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY).hint_text("https://").char_limit(inkboard_core::weburl::MAX_URL_LEN));
+        // Enter takes the focus away from the field: that is read before the focus is asked for again
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.memory(|m| m.focused().is_none()) {
             field.request_focus();
         }
@@ -161,7 +165,7 @@ fn web_address_dialog(app: &mut App, ctx: &egui::Context, id: Id, mut text: Stri
             ui.colored_label(Color32::from_rgb(0xe0, 0x31, 0x31), e);
         }
         ui.horizontal(|ui| {
-            accepted = ui.button("OK").clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            accepted = ui.button("OK").clicked() || entered;
             cancelled = ui.button(t("Cancel")).clicked();
         });
     });

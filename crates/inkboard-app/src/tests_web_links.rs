@@ -251,3 +251,31 @@ fn an_export_that_cannot_carry_addresses_says_so_and_the_others_say_nothing() {
     plain.app().report_export(&req, 0, "Exported: x");
     assert_eq!(plain.app().toast.as_ref().map(|(m, _)| m.as_str()), Some("Exported: x"));
 }
+
+#[test]
+fn enter_validates_the_address_box() {
+    let mut t = T::new();
+    let a = t.add_rect(100.0, 100.0, 200.0, 100.0);
+    t.app().dialog = Some(Dialog::WebAddress { id: a.clone(), text: String::new(), error: None });
+    t.h.step();
+    t.h.step();
+    t.h.event(egui::Event::Text("https://example.com/x".to_owned()));
+    t.h.step();
+    t.key(egui::Key::Enter);
+    t.h.step();
+    assert_eq!(t.app().ed.page().get(&a).and_then(|o| o.url.clone()).as_deref(), Some("https://example.com/x"));
+    assert!(t.app().dialog.is_none(), "the box closed");
+}
+
+#[test]
+fn enter_validates_the_rename_page_box() {
+    let mut t = T::new();
+    let page = t.app().ed.current.clone();
+    t.app().dialog = Some(Dialog::RenamePage { id: page.clone(), name: "Plan".to_owned() });
+    t.h.step();
+    t.h.step();
+    t.key(egui::Key::Enter);
+    t.h.step();
+    assert!(t.app().dialog.is_none(), "the box closed");
+    assert_eq!(t.app().ed.doc.pages[0].name, "Plan");
+}
