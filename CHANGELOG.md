@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Board restored after a restart:** a board that was never saved and is restored from the safety copy now stays "Unsaved", so *New board* or a template asks before replacing it instead of silently deleting the copy.
+
 ## [0.2.0-rc.5] - 2026-11-05
 
 **Release candidate.** Two points of friction from daily use: the page bar adapts to the room available (ellipsized tabs, then a compact drop-down) and exports can cover several pages at once. No change to the file format or to live sharing.

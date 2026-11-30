@@ -387,6 +387,27 @@ fn the_autosave_keeps_its_name_and_an_existing_one_is_restored() {
     });
 }
 
+/// A board restored from the safety copy was never saved to a file: "New" must ask, and keep the copy until it is confirmed.
+#[test]
+fn a_restored_board_is_unsaved_so_new_asks_and_keeps_the_safety_copy() {
+    isolated("a_restored_board_is_unsaved_so_new_asks_and_keeps_the_safety_copy", |dir| {
+        let data = autosave_file().parent().unwrap().to_path_buf();
+        assert!(data.starts_with(dir), "never the real data folder");
+        std::fs::create_dir_all(&data).unwrap();
+        let (mut t, _) = board();
+        inkboard_core::serial::save(&t.app().ed.doc, &autosave_file()).unwrap();
+
+        let mut t2 = harness((1300.0, 850.0), true);
+        assert_eq!(t2.objects().len(), 3, "setup: the previous board is restored");
+        assert!(t2.app().dirty(), "a restored board is still unsaved");
+
+        press(&mut t2, Keymap::default_for(Action::New)[0]);
+        assert!(confirm_new_is_open(&mut t2), "no confirmation before replacing the restored board");
+        assert_eq!(t2.objects().len(), 3, "nothing replaced yet");
+        assert!(autosave_file().exists(), "the safety copy is kept until the user confirms");
+    });
+}
+
 #[test]
 fn ctrl_n_without_unsaved_changes_starts_a_new_board_without_asking() {
     isolated("ctrl_n_without_unsaved_changes_starts_a_new_board_without_asking", |_| {
