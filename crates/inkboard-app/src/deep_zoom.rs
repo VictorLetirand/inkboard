@@ -89,6 +89,11 @@ impl Link {
 /// An object covers this share of the window to show its page, and keeps showing it down to the second one.
 const SHOW_COVER: f32 = 0.25;
 const HIDE_COVER: f32 = 0.18;
+/// Or an object as wide as this share of the window with at least this share of the window visible, and the same to keep showing it.
+const WIDE_SHOW: f32 = 0.6;
+const WIDE_SHOW_COVER: f32 = 0.10;
+const WIDE_KEEP: f32 = 0.45;
+const WIDE_KEEP_COVER: f32 = 0.06;
 /// Narrowest object (screen points) that shows its page, and the width it keeps showing it down to.
 const MIN_WIDTH: f32 = 160.0;
 const KEEP_WIDTH: f32 = 128.0;
@@ -112,7 +117,10 @@ pub fn wants_preview(object: egui::Rect, window: egui::Rect, shown: bool) -> boo
         return false;
     }
     let cover = object.intersect(window).area() / area;
-    if shown { cover >= HIDE_COVER && object.width() >= KEEP_WIDTH } else { cover >= SHOW_COVER && object.width() >= MIN_WIDTH }
+    // an object that hangs out of the window (the box of a corner one zooms into) shows its page once it is wide enough, with less visible
+    let (wide, wide_cover) = if shown { (WIDE_KEEP, WIDE_KEEP_COVER) } else { (WIDE_SHOW, WIDE_SHOW_COVER) };
+    let by_share = if shown { cover >= HIDE_COVER && object.width() >= KEEP_WIDTH } else { cover >= SHOW_COVER && object.width() >= MIN_WIDTH };
+    by_share || (object.width() >= wide * window.width() && cover >= wide_cover)
 }
 
 /// Which linked objects show their page right now, and since when (for the fade and for the margin of the decision).

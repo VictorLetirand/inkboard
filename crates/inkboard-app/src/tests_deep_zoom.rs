@@ -356,3 +356,27 @@ fn an_object_without_a_preview_is_drawn_as_before_and_the_label_fades_with_the_a
         assert!(differs < off_pixels.len() / 40, "the label is gone at once instead of fading: {differs} pixels differ");
     }
 }
+
+#[test]
+fn a_wide_object_that_hangs_out_of_the_window_shows_its_page_with_a_smaller_visible_share() {
+    let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+    // 70 % of the width, 12 % of the window visible: the box of a corner
+    let wide = Rect::from_min_size(pos2(100.0, 662.8), vec2(700.0, 1000.0));
+    assert!(crate::deep_zoom::wants_preview(wide, window, false), "wide and 12 % visible shows it");
+    // 50 % of the width and the same visible share: not yet
+    let narrow = Rect::from_min_size(pos2(100.0, 608.0), vec2(500.0, 1000.0));
+    assert!(!crate::deep_zoom::wants_preview(narrow, window, false), "half the width is not enough");
+    // 70 % wide but only 8 % visible: not yet
+    let little = Rect::from_min_size(pos2(100.0, 714.0), vec2(700.0, 1000.0));
+    assert!(!crate::deep_zoom::wants_preview(little, window, false), "8 % visible is not enough");
+    // once shown it stays down to 45 % of the width and 6 % visible, and goes under them
+    let still = Rect::from_min_size(pos2(100.0, 700.0), vec2(500.0, 1000.0));
+    assert!(crate::deep_zoom::wants_preview(still, window, true), "500 wide, 100 high visible (6.25 %) is kept");
+    assert!(!crate::deep_zoom::wants_preview(still, window, false), "and not shown from nothing");
+    let width = Rect::from_min_size(pos2(100.0, 662.8), vec2(440.0, 1000.0));
+    assert!(!crate::deep_zoom::wants_preview(width, window, true), "under 45 % of the width it stops");
+    let share = Rect::from_min_size(pos2(100.0, 745.0), vec2(700.0, 1000.0));
+    assert!(!crate::deep_zoom::wants_preview(share, window, true), "under 6 % visible it stops");
+    // the old rule is untouched: a small object fully visible
+    assert!(crate::deep_zoom::wants_preview(Rect::from_min_size(pos2(10.0, 10.0), vec2(500.0, 400.0)), window, false));
+}
