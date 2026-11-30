@@ -362,18 +362,24 @@ impl App {
         if restore && platform::PERSISTS {
             app.load_keymap();
         }
+        let mut restored = false;
         match open {
             // fonts only exist after the first frame: opening is deferred
             Some(p) => app.pending_open = Some(p),
             None if restore && platform::PERSISTS && app.screenshot.is_none() => {
                 let a = autosave_path();
                 if a.exists() && inkboard_core::serial::load(&a).map(|d| app.ed.reset(d)).is_ok() {
+                    restored = true;
                     app.toast(&t("Previous board restored"));
                 }
             }
             None => {}
         }
         app.saved_rev = app.ed.revision();
+        if restored {
+            // the safety copy is not a saved file: the board stays "unsaved", so that "New" asks before replacing it
+            app.saved_rev = app.saved_rev.wrapping_sub(1);
+        }
         app
     }
 

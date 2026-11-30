@@ -42,6 +42,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 - A fitted view (templates, *Fit all*, opening a file) no longer slides under the floating cards; a long board name is shown; a new board is named in the language of the interface; on a dark board the text of a lightly filled shape stays readable; in a narrow window the page bar no longer sits on the other cards.
 - **Live mode (MCP), shared boards:** an `add_image` written `inkboard_add_image` inside a `batch` is now refused like `add_image` while guests can edit.
 - **Automatic backup:** a failed backup (full disk, unreadable folder) is now reported by a message, once, instead of being ignored silently.
+- **Board restored after a restart:** a board that was never saved and is restored from the safety copy now stays "Unsaved", so *New board* or a template asks before replacing it instead of silently deleting the copy.
 - **Live mode (MCP):** the token that protects the local server now comes from the operating system's random source, and on Linux and macOS the file that holds it is readable by its owner only.
 
 ## [0.2.0-rc.5] - 2026-11-05
