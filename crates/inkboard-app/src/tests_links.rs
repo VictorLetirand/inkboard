@@ -1076,3 +1076,176 @@ fn the_entries_that_ask_for_an_address_end_with_an_ellipsis_in_both_languages() 
         assert!(french.ends_with('\u{2026}'), "{key}: the French text ends with an ellipsis: {french}");
     }
 }
+
+/* ------------------------------------------------ deep zoom: the hand-over */
+
+/// Where the point `q` of page `page` is on the screen, for the view that page has now.
+fn on_screen(t: &mut T, q: Pt) -> egui::Pos2 {
+    let (c, v) = (t.app().canvas_rect.min, t.app().ed.page().view);
+    egui::pos2(c.x + (v.x + v.zoom * q.x) as f32, c.y + (v.y + v.zoom * q.y) as f32)
+}
+
+/// The geometry of the link that leads from `from` to `to` (the first linked object of `from`).
+fn link_to(t: &mut T, from: &Id, to: &Id) -> crate::deep_zoom::Link {
+    let doc = &t.app().ed.doc;
+    // the largest one: it is the one that covers the window
+    let object = doc
+        .page(from)
+        .unwrap()
+        .objects
+        .iter()
+        .filter(|o| o.link.as_ref() == Some(to))
+        .filter_map(Object::frame)
+        .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+        .expect("a linked object");
+    crate::deep_zoom::Link::new(object, doc.page(to).unwrap().content_bounds())
+}
+
+/// A point of the page `to` that is easy to follow: the middle of what it holds.
+fn landmark(t: &mut T, to: &Id) -> Pt {
+    let c = t.app().ed.doc.page(to).unwrap().content_bounds().unwrap();
+    Pt::new(c.x + c.w / 2.0, c.y + c.h / 2.0)
+}
+
+fn distance(a: egui::Pos2, b: egui::Pos2) -> f32 {
+    (a - b).length()
+}
+
+#[test]
+fn the_hand_over_to_the_linked_page_leaves_every_point_of_the_screen_where_it_was() {
+    let (mut b, _) = zoom_board();
+    zoom_to(&mut b.t, 2.0);
+    let link = link_to(&mut b.t, &b.first.clone(), &b.detail.clone());
+    let q = landmark(&mut b.t, &b.detail.clone());
+    let outer = b.t.app().ed.page().view;
+    let rect = b.t.app().canvas_rect.min;
+    let before = egui::pos2(rect.x + (outer.x + outer.zoom * link.outer_point(q).x) as f32, rect.y + (outer.y + outer.zoom * link.outer_point(q).y) as f32);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.detail, "the page opened");
+    let after = on_screen(&mut b.t, q);
+    assert!(distance(before, after) < 0.5, "the landmark was at {before:?} and is at {after:?}");
+    assert!(b.t.app().links.transition_for_test().is_none(), "no fade: the picture does not change");
+}
+
+#[test]
+fn a_progressive_zoom_from_one_to_eight_opens_the_page_without_a_jump_and_zooming_out_goes_back_the_same_way() {
+    let (mut b, _) = zoom_board();
+    let (first, detail) = (b.first.clone(), b.detail.clone());
+    let link = link_to(&mut b.t, &first, &detail);
+    let q = landmark(&mut b.t, &detail);
+    let mut now = 10.0;
+    let mut z: f64 = 1.0;
+    let mut jumped = false;
+    while z < 8.0 {
+        z *= 1.04;
+        now += 0.016;
+        zoom_to(&mut b.t, z.min(8.0));
+        let outer = b.t.app().ed.page().view;
+        let rect = b.t.app().canvas_rect.min;
+        let expected =
+            egui::pos2(rect.x + (outer.x + outer.zoom * link.outer_point(q).x) as f32, rect.y + (outer.y + outer.zoom * link.outer_point(q).y) as f32);
+        let was = b.t.app().ed.current.clone();
+        gesture(&mut b.t, true, now);
+        if was == first && b.t.app().ed.current == detail {
+            jumped = true;
+            let after = on_screen(&mut b.t, q);
+            assert!(distance(expected, after) < 0.5, "at zoom {z}: the landmark was at {expected:?} and is at {after:?}");
+        }
+        if jumped {
+            break;
+        }
+    }
+    assert!(jumped, "the page opened before 8x");
+    // zooming out after a pause goes back, with the same continuity
+    let inner_zoom = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, inner_zoom * 0.8);
+    let seen = on_screen(&mut b.t, q);
+    gesture(&mut b.t, false, now + 1.0);
+    assert_eq!(b.t.app().ed.current, first, "zooming out went back");
+    let outer = b.t.app().ed.page().view;
+    let rect = b.t.app().canvas_rect.min;
+    let back = egui::pos2(rect.x + (outer.x + outer.zoom * link.outer_point(q).x) as f32, rect.y + (outer.y + outer.zoom * link.outer_point(q).y) as f32);
+    assert!(distance(seen, back) < 0.5, "the landmark was at {seen:?} and is at {back:?}");
+}
+
+#[test]
+fn two_levels_in_a_row_are_each_continuous_and_nothing_goes_back_and_forth() {
+    let (mut b, big) = zoom_board();
+    let (first, second) = (b.first.clone(), b.detail.clone());
+    // the second page holds a big shape linked to a third page
+    let third = b.t.app().ed.add_page("Third");
+    b.t.add_rect(20.0, 20.0, 100.0, 60.0);
+    b.t.app().ed.current = second.clone();
+    let door = b.t.add_rect(0.0, 0.0, 600.0, 400.0);
+    set_raw_link(&mut b.t, &door, third.clone());
+    b.t.app().ed.current = first.clone();
+    let _ = big;
+    let mut now = 10.0;
+    let mut z: f64 = 1.0;
+    let mut trail = vec![first.clone()];
+    while z < 8.0 && b.t.app().ed.current != third {
+        z *= 1.05;
+        now += 0.5;
+        let here = b.t.app().ed.current.clone();
+        if here != first {
+            // keep zooming on the page that is open: a pause between gestures re-arms the hand-over
+            let v = b.t.app().ed.page().view.zoom;
+            zoom_to(&mut b.t, (v * 1.1).min(8.0));
+        } else {
+            zoom_to(&mut b.t, z);
+        }
+        let before = b.t.app().ed.current.clone();
+        let (outer, rect) = (b.t.app().ed.page().view, b.t.app().canvas_rect.min);
+        let target = b.t.app().ed.doc.page(&before).unwrap().objects.iter().find_map(|o| o.link.clone());
+        gesture(&mut b.t, true, now);
+        let now_on = b.t.app().ed.current.clone();
+        if now_on != before {
+            trail.push(now_on.clone());
+            let link = link_to(&mut b.t, &before, &now_on);
+            let q = landmark(&mut b.t, &now_on);
+            let expected =
+                egui::pos2(rect.x + (outer.x + outer.zoom * link.outer_point(q).x) as f32, rect.y + (outer.y + outer.zoom * link.outer_point(q).y) as f32);
+            let after = on_screen(&mut b.t, q);
+            assert!(distance(expected, after) < 0.5, "{before:?} to {now_on:?}: {expected:?} against {after:?}");
+            let _ = target;
+        }
+    }
+    assert_eq!(trail, vec![first, second, third], "the pages opened one after the other");
+}
+
+#[test]
+fn the_hand_over_works_in_read_only_mode_and_changes_no_document() {
+    let (mut b, _) = zoom_board();
+    b.t.app().ed.set_read_only(true);
+    let before = all_objects(&mut b.t);
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.detail);
+    assert_eq!(all_objects(&mut b.t), before);
+}
+
+#[test]
+fn the_back_button_still_returns_after_a_hand_over() {
+    let (mut b, _) = zoom_board();
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert!(b.t.app().can_go_back());
+    b.t.app().link_back();
+    assert_eq!(b.t.app().ed.current, b.first);
+}
+
+#[test]
+fn a_turned_object_still_opens_its_page_with_the_old_fade() {
+    let (mut b, big) = zoom_board();
+    b.t.app().ed.doc.pages[0].objects.iter_mut().find(|o| o.id == big).unwrap().kind = {
+        let mut kind = b.t.app().ed.doc.pages[0].objects.iter().find(|o| o.id == big).unwrap().kind.clone();
+        if let Kind::Box(x) = &mut kind {
+            x.frame.angle = 0.0001;
+        }
+        kind
+    };
+    zoom_to(&mut b.t, 2.0);
+    gesture(&mut b.t, true, 10.0);
+    assert_eq!(b.t.app().ed.current, b.detail, "a turned object is followed as before");
+    assert!(b.t.app().links.transition_for_test().is_some(), "with the fade, since no view can match");
+}
