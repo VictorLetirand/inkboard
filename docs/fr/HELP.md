@@ -14,4 +14,4 @@ nouveau, *Fermer* ou un clic à côté de la boîte la ferment.
 - Une boîte ou une fenêtre a une seule notice pour tout son contenu. Les objets dessinés sur le tableau n'en ont pas.
 - Dans un navigateur, la page retient F1 pour que l'aide du navigateur ne s'ouvre pas. Si vous donnez une autre touche à la
   commande, le navigateur peut la garder pour lui.
-- Pas de notice sur un écran tactile sans clavier.
+- Sur un écran tactile ou au stylet, maintenez le doigt immobile environ une seconde sur un bouton ou une entrée de menu : sa notice s'ouvre, et le bouton n'est pas actionné. Maintenir sur le tableau lui-même n'ouvre rien.

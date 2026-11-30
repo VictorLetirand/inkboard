@@ -12,4 +12,4 @@ shortcut. Elsewhere, F1 lists every notice; typing narrows the list. Escape, F1 
 - A box or a window has one notice for all of its content. Objects drawn on the board have none.
 - In a browser, the page keeps F1 so that the browser's own help does not open. If you give the command another key, the browser may
   use that key for itself.
-- There is no notice on a touch screen without a keyboard.
+- On a touch screen or with a pen, hold a finger still on a button or a menu entry for about a second: its notice opens, and the button is not pressed. Holding still on the board itself opens nothing.

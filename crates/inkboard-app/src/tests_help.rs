@@ -4,6 +4,7 @@ use crate::app::Dialog;
 use crate::help_texts::ENTRIES;
 use crate::i18n::{Lang, set_for_thread};
 use crate::tests::T;
+use crate::tools::Tool;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use egui_kittest::kittest::{NodeT, Queryable};
 use inkboard_core::*;
@@ -125,6 +126,68 @@ fn the_list_is_narrowed_by_what_is_typed_and_leads_to_a_notice() {
     t.h.step();
     assert_eq!(shown(&mut t), Some("minimap"));
     close(&mut t);
+}
+
+fn touch_event(t: &mut T, phase: egui::TouchPhase, p: egui::Pos2) {
+    t.h.event(Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos: p, force: None });
+}
+
+/// A finger put down on `p`, kept still for `steps` frames (a quarter of a second each), then lifted.
+fn hold(t: &mut T, p: egui::Pos2, steps: usize) {
+    touch_event(t, egui::TouchPhase::Start, p);
+    t.mv(p);
+    t.button(p, true, Modifiers::NONE);
+    for _ in 0..steps {
+        t.h.step();
+    }
+}
+
+fn lift(t: &mut T, p: egui::Pos2) {
+    touch_event(t, egui::TouchPhase::End, p);
+    t.button(p, false, Modifiers::NONE);
+    t.h.step();
+    t.h.step();
+}
+
+#[test]
+fn a_long_touch_opens_the_notice_without_pressing_the_button_and_a_tap_still_presses_it() {
+    let mut t = T::new();
+    let at = spot(&mut t, "Arrow — snaps to shapes");
+    assert_eq!(t.app().tool, Tool::Select);
+    hold(&mut t, at, 5);
+    assert_eq!(shown(&mut t), Some("arrow"), "the notice of the button under the finger");
+    lift(&mut t, at);
+    assert!(t.app().help.is_some(), "lifting the finger does not close it");
+    assert_eq!(t.app().tool, Tool::Select, "the button was not pressed");
+    close(&mut t);
+
+    // a short touch is a tap: no notice, the button works
+    hold(&mut t, at, 1);
+    lift(&mut t, at);
+    assert!(t.app().help.is_none());
+    assert_eq!(t.app().tool, Tool::Arrow);
+}
+
+#[test]
+fn a_long_touch_that_moves_or_lands_on_the_board_opens_no_notice() {
+    let mut t = T::new();
+    let board = t.h.ctx.content_rect().center();
+    hold(&mut t, board, 6);
+    lift(&mut t, board);
+    assert!(t.app().help.is_none(), "the board has no notice, not even the list");
+
+    let at = spot(&mut t, "Fit all");
+    touch_event(&mut t, egui::TouchPhase::Start, at);
+    t.mv(at);
+    t.button(at, true, Modifiers::NONE);
+    let away = at + egui::vec2(40.0, 0.0);
+    touch_event(&mut t, egui::TouchPhase::Move, away);
+    t.mv(away);
+    for _ in 0..5 {
+        t.h.step();
+    }
+    assert!(t.app().help.is_none(), "a finger that moves is dragging");
+    lift(&mut t, away);
 }
 
 #[test]

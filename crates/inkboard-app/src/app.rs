@@ -202,6 +202,8 @@ pub struct App {
     /// The open notice (F1), and whether the key has just been pressed: it is opened once the frame is drawn.
     pub help: Option<crate::help::Help>,
     pub help_wanted: bool,
+    /// The notice of the current long touch has been asked for (once per press).
+    pub help_touch_done: bool,
     pub help_refocus: Option<egui::Id>,
     /// Placement of the text lines by the text editor on the last frame (tests).
     pub editor_probe: Option<crate::rich_edit::EditorProbe>,
@@ -331,6 +333,7 @@ impl App {
             dialog: None,
             help: None,
             help_wanted: false,
+            help_touch_done: false,
             help_refocus: None,
             prop_edit: None,
             space_down: false,

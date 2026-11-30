@@ -111,8 +111,35 @@ pub fn begin_frame(app: &mut App, ctx: &egui::Context) {
     ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_) | Event::Ime(_) | Event::Paste(_) | Event::Copy | Event::Cut)));
 }
 
+/// A finger or a pen held still on a widget that has a notice for longer than a click lasts: asks for that notice, once per press. Such a
+/// press is no longer a click, so nothing is triggered when it ends. Anywhere else (the board) a long touch keeps its usual meaning.
+fn long_touch(app: &mut App, ctx: &egui::Context) -> bool {
+    let click = ctx.options(|o| o.input_options.max_click_duration);
+    let (held, start, origin, now, time) =
+        ctx.input(|i| (i.pointer.primary_down() && i.any_touches(), i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos(), i.time));
+    if !held {
+        app.help_touch_done = false;
+        return false;
+    }
+    let (Some(start), Some(origin), Some(now)) = (start, origin, now) else { return false };
+    // moved: it is a drag
+    if app.help_touch_done || now.distance(origin) > 6.0 {
+        return false;
+    }
+    if time - start <= click {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        return false;
+    }
+    app.help_touch_done = true;
+    at(ctx, origin).is_some()
+}
+
 /// The end of a frame, everything being drawn: opens the notice that was asked for and draws the open one.
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    // the marks of this frame are all there now: a long touch can tell whether it landed on something that has a notice
+    if app.help.is_none() && !app.help_wanted && !app.presenting && !app.recording_shortcut() && long_touch(app, ctx) {
+        app.help_wanted = true;
+    }
     if std::mem::take(&mut app.help_wanted) {
         let found = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| at(ctx, p));
         egui::Popup::close_all(ctx);
