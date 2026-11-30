@@ -42,6 +42,8 @@ mod app;
 mod bench_icons;
 mod chrome;
 mod clipboard;
+#[allow(dead_code, reason = "the preview and the hand-over, in the next steps, use it")]
+mod deep_zoom;
 mod fonts;
 mod help;
 mod help_texts;
@@ -316,6 +318,8 @@ mod tests;
 mod tests_crowd;
 #[cfg(test)]
 mod tests_crowd_ui;
+#[cfg(test)]
+mod tests_deep_zoom;
 #[cfg(test)]
 mod tests_frames;
 #[cfg(test)]

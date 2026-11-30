@@ -431,6 +431,11 @@ fn pages_room(ctx: &Context) -> f32 {
     2.0 * (c - left).min(right - c) - 2.0 * PAGES_MARGIN
 }
 
+#[cfg(test)]
+pub(crate) fn goto_page_for_test(app: &mut App, id: &Id) {
+    goto_page(app, id);
+}
+
 fn goto_page(app: &mut App, id: &Id) {
     app.commit_editing();
     app.ed.current = id.clone();

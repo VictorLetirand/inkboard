@@ -38,18 +38,39 @@ pub struct Links {
     last_zoom_input: Option<f64>,
     /// A zoom may open or leave a page: true from the start of a gesture until it made a jump.
     armed: bool,
-    /// The last jump made by zooming, so that zooming out below its arrival level goes back.
-    arrival: Option<ZoomJump>,
+    /// The jumps made by zooming, the last one on top: zooming out below the arrival level of the last one goes back, and so on down the
+    /// chain. Emptied by anything else that changes the page (the button, a tab, a click on a badge, another board).
+    arrival: Vec<ZoomJump>,
     /// Time the last zoom jump started, for the short fade.
     transition: Option<f64>,
     /// The jump is waiting for the first frame drawn on the new page: the pause that re-arms is counted from it.
     awaiting_frame: bool,
+    /// The linked objects that show their page inside themselves (deep zoom).
+    pub previews: std::cell::RefCell<crate::deep_zoom::Previews>,
+}
+
+impl Links {
+    /// When the fade of the last jump began, if there was one.
+    #[cfg(test)]
+    #[must_use]
+    pub fn transition_for_test(&self) -> Option<f64> {
+        self.transition
+    }
+
+    /// The linked objects that show their page inside themselves right now.
+    #[cfg(test)]
+    #[must_use]
+    pub fn shown_previews(&self) -> Vec<Id> {
+        self.previews.borrow().shown()
+    }
 }
 
 /// A page opened by zooming into a link.
 struct ZoomJump {
     target: Id,
     source: Id,
+    /// The object of the source page that led to the target.
+    object: Id,
     /// Zoom of the target page right after the jump.
     zoom: f64,
 }
@@ -58,6 +79,7 @@ impl Links {
     /// Forgets the pages to go back to: the board they belonged to was replaced.
     pub fn clear(&mut self) {
         self.back.clear();
+        self.arrival.clear();
     }
 }
 
@@ -197,7 +219,7 @@ impl App {
             return;
         }
         crate::presence::follow(self, None);
-        self.links.arrival = None;
+        self.links.arrival.clear();
         self.links.back.push(self.ed.current.clone());
         self.show_page(target);
         // a page never looked at has the default view, which would show an empty corner
@@ -208,7 +230,7 @@ impl App {
 
     /// Returns to the page the last followed link was left from; pages deleted since are skipped.
     pub fn link_back(&mut self) {
-        self.links.arrival = None;
+        self.links.arrival.clear();
         while let Some(page) = self.links.back.pop() {
             if self.ed.doc.page(&page).is_some() {
                 self.commit_editing();
@@ -291,7 +313,7 @@ pub fn just_jumped(app: &App, now: f64) -> bool {
 }
 
 /// Nothing may jump by zooming while the user is doing something else, or while the view is moved by the application.
-fn zoom_blocked(app: &App) -> bool {
+pub fn zoom_blocked(app: &App) -> bool {
     app.presenting
         || app.screenshot.is_some()
         || app.editing.is_some()
@@ -315,10 +337,18 @@ fn covering_link(app: &App, cam: &Cam, at: egui::Pos2) -> Option<Id> {
     })
 }
 
+/// How the page an object of `source` leads to sits inside it (deep zoom), if the object and the page are still there.
+fn handover_link(app: &App, source: &Id, object: &Id) -> Option<crate::deep_zoom::Link> {
+    let o = app.ed.doc.page(source)?.get(object)?;
+    let target = app.ed.doc.page(o.link.as_ref()?)?;
+    Some(crate::deep_zoom::Link::new(o.frame()?, target.content_bounds()))
+}
+
 /// One zoom step made by the user with the pointer at `at` (`cam` is the camera after the step). With the option on, zooming in on a
 /// linked object that fills the window opens its page, and zooming out below the level reached on arrival goes back. After a jump a new
 /// gesture is needed (a pause in the zoom input) for the next one, so a page never opens and closes by itself.
 pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now: f64) {
+    let mut smooth = false;
     if app.links.last_zoom_input.is_none_or(|t| now - t > ZOOM_PAUSE_SECS) {
         app.links.armed = true;
     }
@@ -329,28 +359,58 @@ pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now
     if zoom_in {
         let Some(object) = covering_link(app, cam, at) else { return };
         let source = app.ed.current.clone();
+        let (outer, link) = (app.ed.page().view, handover_link(app, &source, &object));
+        // (following a link by a click forgets the jumps; a jump by zoom is one more on the chain)
+        let chain = std::mem::take(&mut app.links.arrival);
         app.follow_link(&object);
         if app.ed.current == source {
+            app.links.arrival = chain;
             return;
         }
-        if app.fit_pending {
+        app.links.arrival = chain;
+        // deep zoom: the linked page takes the place the object gave it, so that no point of the screen moves; an object that cannot
+        // be matched by a view (it is turned) keeps the page fitted and the fade
+        let matched = link.and_then(|l| l.view_inside(outer));
+        if let Some(view) = matched {
+            app.set_view(view);
+            app.fit_pending = false;
+        } else if app.fit_pending {
             app.fit_view(false);
             app.fit_pending = false;
         }
-        app.links.arrival = Some(ZoomJump { target: app.ed.current.clone(), source, zoom: app.ed.page().view.zoom });
+        let target = app.ed.current.clone();
+        app.links.arrival.push(ZoomJump { target, source, object, zoom: app.ed.page().view.zoom });
+        smooth = matched.is_some();
     } else {
-        let back = app
-            .links
-            .arrival
-            .as_ref()
-            .is_some_and(|j| j.target == app.ed.current && app.links.back.last() == Some(&j.source) && app.ed.page().view.zoom < j.zoom * ZOOM_OUT_SLACK);
-        if !back {
-            return;
+        // only the last jump counts, and only while it is still where the user is: otherwise the chain is stale
+        let top = app.links.arrival.last().map(|j| (j.target == app.ed.current && app.links.back.last() == Some(&j.source), j.zoom));
+        match top {
+            Some((true, zoom)) if app.ed.page().view.zoom < zoom * ZOOM_OUT_SLACK => {}
+            Some((false, _)) => {
+                app.links.arrival.clear();
+                return;
+            }
+            _ => return,
         }
+        let way = app.links.arrival.pop().map(|j| (j.source, j.object));
+        let rest = std::mem::take(&mut app.links.arrival);
+        let inner = app.ed.page().view;
         app.link_back();
+        // the jumps below the one undone stay, if the page that was reached is the one that was expected (a page deleted meanwhile ends it)
+        if way.as_ref().is_some_and(|(source, _)| *source == app.ed.current) {
+            app.links.arrival = rest;
+        }
+        // the way back is the same calculation the other way round
+        if let Some((source, object)) = way
+            && app.ed.current == source
+            && let Some(view) = handover_link(app, &source, &object).and_then(|l| l.view_outside(inner))
+        {
+            app.set_view(view);
+            smooth = true;
+        }
     }
     app.links.armed = false;
-    app.links.transition = Some(now);
+    app.links.transition = (!smooth).then_some(now);
     app.links.awaiting_frame = true;
 }
 
