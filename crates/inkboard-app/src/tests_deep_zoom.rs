@@ -291,3 +291,68 @@ fn deep_zoom_cost() {
     let off = mean_frame_ms(&mut t, 10);
     println!("100 000 objects, no preview: {on:.1} ms option on, {off:.1} ms option off ({:.2}x)", on / off);
 }
+
+/// The pixels of the screen rectangle of the big object, as a flat list.
+fn pixels_inside(t: &mut T, frame: Frame) -> Vec<u8> {
+    let image = t.h.render().expect("render");
+    let (c, v) = (t.app().canvas_rect.min, t.app().ed.page().view);
+    let x0 = (c.x + (v.x + frame.x * v.zoom) as f32) as u32 + 2;
+    let y0 = (c.y + (v.y + frame.y * v.zoom) as f32) as u32 + 2;
+    let (x1, y1) = (((f64::from(x0) + frame.w * v.zoom) as u32 - 4).min(image.width()), ((f64::from(y0) + frame.h * v.zoom) as u32 - 4).min(image.height()));
+    let mut out = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            out.extend_from_slice(&image.get_pixel(x, y).0);
+        }
+    }
+    out
+}
+
+fn labelled(text: &str) -> Document {
+    let mut doc = document(&[Some(1), None], BIG);
+    let o = doc.pages[0].objects.last_mut().unwrap();
+    o.style.fill = Some(Color::Rgb(255, 255, 200));
+    if let Kind::Box(b) = &mut o.kind {
+        b.label = Label::new(text, 64.0, Align::Center);
+    }
+    doc
+}
+
+#[test]
+fn the_label_of_the_object_does_not_show_through_a_shown_preview() {
+    let view = View { x: 100.0, y: 100.0, zoom: 1.0 };
+    let mut with = open(labelled("Level one: zoom here"), view);
+    assert_eq!(with.app().links.shown_previews().len(), 1);
+    let a = pixels_inside(&mut with, BIG);
+    let mut without = open(labelled(""), view);
+    let b = pixels_inside(&mut without, BIG);
+    assert!(a == b, "the label of the object is still seen inside the preview");
+}
+
+#[test]
+fn an_object_without_a_preview_is_drawn_as_before_and_the_label_fades_with_the_appearance() {
+    // option off: the label is there
+    let view = View { x: 100.0, y: 100.0, zoom: 1.0 };
+    let mut off = open(labelled("Level one: zoom here"), view);
+    off.app().links.zoom_into = false;
+    settle(&mut off);
+    let off_pixels = pixels_inside(&mut off, BIG);
+    let mut blank = open(labelled(""), view);
+    blank.app().links.zoom_into = false;
+    settle(&mut blank);
+    assert!(off_pixels != pixels_inside(&mut blank, BIG), "without a preview the label is drawn");
+    // the first frame of the fade: the preview is not opaque yet, so the label is still all there, as without a preview
+    let mut t = harness();
+    t.app().ed.reset(labelled("Level one: zoom here"));
+    t.app().fit_pending = false;
+    t.app().set_view(view);
+    t.h.step();
+    t.app().links.zoom_into = true;
+    t.h.step();
+    if t.app().links.shown_previews().len() == 1 {
+        // (the second frame shows the object for the first time with the option on: alpha is near nothing)
+        let first = pixels_inside(&mut t, BIG);
+        let differs = first.iter().zip(&off_pixels).filter(|(a, b)| a != b).count();
+        assert!(differs < off_pixels.len() / 40, "the label is gone at once instead of fading: {differs} pixels differ");
+    }
+}

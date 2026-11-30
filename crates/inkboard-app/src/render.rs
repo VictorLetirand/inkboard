@@ -476,9 +476,12 @@ impl Renderer<'_> {
                 continue;
             }
             let faded = ghost.contains(&o.id);
-            self.object(o, skip_text == Some(&o.id), if faded { 0.3 } else { 1.0 }, &get);
-            if o.link.is_some() && self.deep.is_some() {
-                self.preview(o);
+            // deep zoom: once the preview is opaque the object keeps its outline but not its own text, which would show through
+            let preview = if o.link.is_some() && self.deep.is_some() { self.preview_alpha(o) } else { None };
+            let own_text_hidden = preview.is_some_and(|alpha| alpha >= 1.0);
+            self.object(o, skip_text == Some(&o.id) || own_text_hidden, if faded { 0.3 } else { 1.0 }, &get);
+            if let Some(alpha) = preview {
+                self.preview(o, alpha);
             }
             if faded && let Some(m) = moving.iter().find(|m| m.id == o.id) {
                 self.object(m, false, 1.0, &get);
@@ -493,23 +496,32 @@ impl Renderer<'_> {
     /// Deep zoom: a linked object that is large on the screen shows the page it leads to inside itself, fitted in its rectangle and clipped
     /// to it, over what the object itself draws (which stays under, faded). Painting only: nothing is selectable, nothing is exported. At
     /// most `MAX_DEPTH` pages deep, and a page that is being drawn is never drawn inside itself.
-    fn preview(&mut self, o: &Object) {
-        use crate::deep_zoom::{Deep, Link, MAX_DEPTH, is_upright};
-        let (Some(deep), Some(target), Some(frame)) = (self.deep.as_ref(), o.link.as_ref(), o.frame()) else { return };
+    fn preview_alpha(&self, o: &Object) -> Option<f32> {
+        use crate::deep_zoom::{MAX_DEPTH, is_upright};
+        let (deep, target, frame) = (self.deep.as_ref()?, o.link.as_ref()?, o.frame()?);
         let page: &Page = self.page;
         if deep.stack.len() >= MAX_DEPTH || *target == page.id || deep.stack.contains(target) || page.is_locked(o) || !is_upright(&frame) {
-            return;
+            return None;
         }
+        self.doc.page(target)?;
+        let rect = self.cam.rect_s(frame.rect());
+        deep.state.borrow_mut().decide(&o.id, rect, deep.window, deep.now, !deep.stack.is_empty())
+    }
+
+    /// Paints the preview decided by `preview_alpha`, `alpha` opaque.
+    fn preview(&mut self, o: &Object, alpha: f32) {
+        use crate::deep_zoom::{Deep, Link};
+        let (Some(deep), Some(target), Some(frame)) = (self.deep.as_ref(), o.link.as_ref(), o.frame()) else { return };
+        let page: &Page = self.page;
         let Some(inner) = self.doc.page(target) else { return };
         let rect = self.cam.rect_s(frame.rect());
-        let Some(alpha) = deep.state.borrow_mut().decide(&o.id, rect, deep.window, deep.now, !deep.stack.is_empty()) else { return };
         let view = inkboard_core::View { x: f64::from(self.cam.origin.x), y: f64::from(self.cam.origin.y), zoom: f64::from(self.cam.zoom) };
         let cache = deep.state.borrow_mut().page_cache(inner, deep.revision);
         let Some(view) = Link::new(frame, cache.content).view_inside(view) else { return };
         let clip = rect.intersect(self.painter.clip_rect());
         let mut painter = self.painter.with_clip_rect(clip);
         painter.multiply_opacity(alpha);
-        painter.rect_filled(rect, 0.0, self.bg.gamma_multiply(0.82));
+        painter.rect_filled(rect, 0.0, self.bg);
         let mut stack = deep.stack.clone();
         stack.push(page.id.clone());
         let child_deep = Deep { window: deep.window, now: deep.now, state: deep.state, revision: deep.revision, stack };
