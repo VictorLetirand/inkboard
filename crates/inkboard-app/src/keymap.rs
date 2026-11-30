@@ -410,7 +410,7 @@ impl Keymap {
             Action::ToolTable => vec![S::key(Key::B)],
             Action::ToolLaser => vec![S::key(Key::F)],
             Action::Present => vec![S::key(Key::F5)],
-            Action::Help => vec![S::key(Key::F3)],
+            Action::Help => vec![S::key(Key::F1)],
         }
     }
 

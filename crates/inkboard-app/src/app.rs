@@ -199,7 +199,7 @@ pub struct App {
     pub pdf_job: Option<crate::pdf_ui::PdfJob>,
     pub toast: Option<(String, Instant)>,
     pub dialog: Option<Dialog>,
-    /// The open notice (F3), and whether the key has just been pressed: it is opened once the frame is drawn.
+    /// The open notice (F1), and whether the key has just been pressed: it is opened once the frame is drawn.
     pub help: Option<crate::help::Help>,
     pub help_wanted: bool,
     pub help_refocus: Option<egui::Id>,

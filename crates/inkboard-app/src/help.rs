@@ -1,4 +1,4 @@
-//! The notices: F3 (a command, so it can be changed) on a button or a menu entry says what it is for.
+//! The notices: F1 (a command, so it can be changed) on a button or a menu entry says what it is for.
 //!
 //! Every widget that can be asked about records where it was drawn on the frame ([`mark`]); the key looks for the mark under the
 //! pointer. The texts are in [`crate::help_texts`]. While a notice is open the keyboard goes to it and to nothing else, so that what was

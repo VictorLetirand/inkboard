@@ -1,4 +1,4 @@
-//! The notices (F3): the right one opens, nothing is changed by it, and no button is left without one.
+//! The notices (F1): the right one opens, nothing is changed by it, and no button is left without one.
 
 use crate::app::Dialog;
 use crate::help_texts::ENTRIES;
@@ -12,8 +12,8 @@ fn shown(t: &mut T) -> Option<&'static str> {
     t.app().help.as_ref().expect("a notice is open").shown
 }
 
-fn f3(t: &mut T) {
-    t.h.key_press(Key::F3);
+fn f1(t: &mut T) {
+    t.h.key_press(Key::F1);
     for _ in 0..3 {
         t.h.step();
     }
@@ -40,23 +40,23 @@ fn over(t: &mut T, key: &str) {
 }
 
 #[test]
-fn f3_on_a_button_opens_its_notice_and_elsewhere_the_list() {
+fn f1_on_a_button_opens_its_notice_and_elsewhere_the_list() {
     let mut t = T::new();
     for (key, id) in [("Arrow — snaps to shapes", "arrow"), ("Undo", "undo"), ("Fit all", "fit"), ("Share", "share")] {
         over(&mut t, key);
-        f3(&mut t);
-        assert_eq!(shown(&mut t), Some(id), "F3 on {key:?}");
+        f1(&mut t);
+        assert_eq!(shown(&mut t), Some(id), "F1 on {key:?}");
         close(&mut t);
     }
     let middle = t.h.ctx.content_rect().center();
     t.mv(middle);
-    f3(&mut t);
+    f1(&mut t);
     assert_eq!(shown(&mut t), None, "the list of notices");
     close(&mut t);
 }
 
 #[test]
-fn f3_in_a_menu_closes_it_and_triggers_nothing() {
+fn f1_in_a_menu_closes_it_and_triggers_nothing() {
     let mut t = T::new();
     let a = t.add_rect(100.0, 100.0, 200.0, 100.0);
     let at = t.at(101.0, 150.0);
@@ -68,7 +68,7 @@ fn f3_in_a_menu_closes_it_and_triggers_nothing() {
     t.h.step();
     let before = (t.app().ed.doc.clone(), t.app().ed.revision());
     over(&mut t, "Turn into a frame");
-    f3(&mut t);
+    f1(&mut t);
     assert_eq!(shown(&mut t), Some("frame"));
     assert_eq!((t.app().ed.doc.clone(), t.app().ed.revision()), before, "nothing changed");
     assert_eq!(t.app().sel, [a], "the selection stays");
@@ -88,7 +88,7 @@ fn a_text_being_typed_and_a_box_being_filled_in_are_left_as_they_were() {
     t.h.step();
     t.h.event(Event::Text("before".to_owned()));
     t.h.step();
-    f3(&mut t);
+    f1(&mut t);
     assert!(t.app().help.is_some() && t.app().editing.is_some(), "the notice opens and the typing is not ended");
     t.h.event(Event::Text("zzz".to_owned()));
     t.h.step();
@@ -103,7 +103,7 @@ fn a_text_being_typed_and_a_box_being_filled_in_are_left_as_they_were() {
     t.app().dialog = Some(Dialog::WebAddress { id: a.clone(), text: "https://example.com".to_owned(), error: None });
     t.h.step();
     t.h.step();
-    f3(&mut t);
+    f1(&mut t);
     t.h.key_press(Key::Enter);
     t.h.step();
     close(&mut t);
@@ -116,7 +116,7 @@ fn the_list_is_narrowed_by_what_is_typed_and_leads_to_a_notice() {
     let mut t = T::new();
     let middle = t.h.ctx.content_rect().center();
     t.mv(middle);
-    f3(&mut t);
+    f1(&mut t);
     t.h.event(Event::Text("mini-map".to_owned()));
     t.h.step();
     t.h.step();
@@ -128,15 +128,26 @@ fn the_list_is_narrowed_by_what_is_typed_and_leads_to_a_notice() {
 }
 
 #[test]
-fn the_shortcut_can_be_changed() {
+fn f3_is_left_to_searches_and_opens_nothing_by_default() {
     let mut t = T::new();
-    let (map, warnings) = crate::keymap::Keymap::from_json(r#"{"version":1,"bindings":{"view.help":["F1"]}}"#).unwrap();
-    assert_eq!(warnings, 0);
-    t.app().keymap = map;
+    let at = spot(&mut t, "Undo");
+    t.mv(at);
     t.h.key_press(Key::F3);
     t.h.step();
-    assert!(t.app().help.is_none(), "F3 no longer");
+    t.h.step();
+    assert!(t.app().help.is_none(), "F3 is not the notice key");
+}
+
+#[test]
+fn the_shortcut_can_be_changed() {
+    let mut t = T::new();
+    let (map, warnings) = crate::keymap::Keymap::from_json(r#"{"version":1,"bindings":{"view.help":["F7"]}}"#).unwrap();
+    assert_eq!(warnings, 0);
+    t.app().keymap = map;
     t.h.key_press(Key::F1);
+    t.h.step();
+    assert!(t.app().help.is_none(), "F1 no longer");
+    t.h.key_press(Key::F7);
     t.h.step();
     assert!(t.app().help.is_some());
 }
