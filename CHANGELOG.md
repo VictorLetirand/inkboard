@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Added
 
+- **Deep zoom (with *View > Zoom into links*):** a linked object that covers a quarter of the window shows the page it leads to inside itself (two levels deep, painting only: not selectable, not exported), and zooming in goes into that page, and out again, without the picture jumping or fading ([details](docs/ZOOM_INTO_LINK.md)).
 - **Notices (F1):** put the pointer on a button or a menu entry and press F1 to read what it does and its shortcut; elsewhere, F1 lists every notice; on a touch screen, hold a finger still on a button for about a second. In English and French, offline, with a key that can be changed ([details](docs/HELP.md)).
 - **Real frames:** a rectangle can be turned into a frame (context menu, or `add_frame`); moving it carries what is entirely inside it, locked objects excepted, as one undo step, with Ctrl to move it alone; duplicating, copying or cutting it takes its content (a cut leaves locked content in place) ([details](docs/FRAMES.md)). The optional field `is_frame` is part of file version 4 and of the sharing protocol.
 - **Templates and mini-map:** *New from template* (blank, kanban, retrospective, SWOT, flowchart, three-tier architecture), built in code and translated, with the same confirmation as *New board*; an optional *Mini-map* (View menu, off by default) at the bottom right, sampled and cheap on large boards ([details](docs/TEMPLATES_MINIMAP.md)).

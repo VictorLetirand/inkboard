@@ -1187,12 +1187,12 @@ fn two_levels_in_a_row_are_each_continuous_and_nothing_goes_back_and_forth() {
         z *= 1.05;
         now += 0.5;
         let here = b.t.app().ed.current.clone();
-        if here != first {
+        if here == first {
+            zoom_to(&mut b.t, z);
+        } else {
             // keep zooming on the page that is open: a pause between gestures re-arms the hand-over
             let v = b.t.app().ed.page().view.zoom;
             zoom_to(&mut b.t, (v * 1.1).min(8.0));
-        } else {
-            zoom_to(&mut b.t, z);
         }
         let before = b.t.app().ed.current.clone();
         let (outer, rect) = (b.t.app().ed.page().view, b.t.app().canvas_rect.min);
