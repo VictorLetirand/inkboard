@@ -116,7 +116,7 @@ impl Default for Caches {
 }
 
 /// Below this many objects a linear scan is simpler and just as fast: no spatial index.
-const INDEX_MIN_OBJECTS: usize = 400;
+pub(crate) const INDEX_MIN_OBJECTS: usize = 400;
 
 #[expect(clippy::struct_excessive_bools, reason = "independent UI states (panels, modes, pending actions)")]
 pub struct App {

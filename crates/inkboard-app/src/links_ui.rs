@@ -44,6 +44,17 @@ pub struct Links {
     transition: Option<f64>,
     /// The jump is waiting for the first frame drawn on the new page: the pause that re-arms is counted from it.
     awaiting_frame: bool,
+    /// The linked objects that show their page inside themselves (deep zoom).
+    pub previews: std::cell::RefCell<crate::deep_zoom::Previews>,
+}
+
+impl Links {
+    /// The linked objects that show their page inside themselves right now.
+    #[cfg(test)]
+    #[must_use]
+    pub fn shown_previews(&self) -> Vec<Id> {
+        self.previews.borrow().shown()
+    }
 }
 
 /// A page opened by zooming into a link.
@@ -291,7 +302,7 @@ pub fn just_jumped(app: &App, now: f64) -> bool {
 }
 
 /// Nothing may jump by zooming while the user is doing something else, or while the view is moved by the application.
-fn zoom_blocked(app: &App) -> bool {
+pub fn zoom_blocked(app: &App) -> bool {
     app.presenting
         || app.screenshot.is_some()
         || app.editing.is_some()

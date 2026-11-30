@@ -4,7 +4,10 @@
 //! The linked page is fitted in the rectangle of the object (centered, margin included, never stretched); a point of the page then has a place
 //! in the page of the object, and the view of the linked page that shows the same picture follows from the view of the object's page.
 
-use inkboard_core::{Frame, Pt, Rect, View};
+use eframe::egui;
+use inkboard_core::{Frame, Id, Pt, Rect, View};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 /// Share of the smaller side of an object kept free around the linked page, on each side.
 const MARGIN_SHARE: f64 = 0.1;
@@ -54,8 +57,7 @@ impl Link {
 
     /// Is the object not turned (or turned by whole turns)?
     fn upright(&self) -> bool {
-        let a = self.frame.angle.rem_euclid(std::f64::consts::TAU);
-        a < 1e-9 || std::f64::consts::TAU - a < 1e-9
+        is_upright(&self.frame)
     }
 
     /// The view of the linked page that shows what the view of the page of the object shows, point for point. `None` when the object is
@@ -84,6 +86,115 @@ impl Link {
     }
 }
 
+/// An object covers this share of the window to show its page, and keeps showing it down to the second one.
+const SHOW_COVER: f32 = 0.25;
+const HIDE_COVER: f32 = 0.18;
+/// Narrowest object (screen points) that shows its page, and the width it keeps showing it down to.
+const MIN_WIDTH: f32 = 160.0;
+const KEEP_WIDTH: f32 = 128.0;
+/// Time the preview takes to appear.
+const FADE_SECS: f64 = 0.15;
+/// How many pages are drawn inside one another: the linked page, and what its own linked objects show.
+pub const MAX_DEPTH: usize = 2;
+
+/// Is the object not turned (or turned by whole turns)? Only such an object can show a page that a view can match.
+#[must_use]
+pub fn is_upright(frame: &Frame) -> bool {
+    let a = frame.angle.rem_euclid(std::f64::consts::TAU);
+    a < 1e-9 || std::f64::consts::TAU - a < 1e-9
+}
+
+/// Whether a linked object shows its page: it covers enough of the window and is wide enough on the screen, with a margin before it stops.
+#[must_use]
+pub fn wants_preview(object: egui::Rect, window: egui::Rect, shown: bool) -> bool {
+    let area = window.area();
+    if area <= 0.0 || !object.is_finite() || !object.intersects(window) {
+        return false;
+    }
+    let cover = object.intersect(window).area() / area;
+    if shown { cover >= HIDE_COVER && object.width() >= KEEP_WIDTH } else { cover >= SHOW_COVER && object.width() >= MIN_WIDTH }
+}
+
+/// Which linked objects show their page right now, and since when (for the fade and for the margin of the decision).
+#[derive(Default)]
+pub struct Previews {
+    since: HashMap<Id, f64>,
+    seen: HashSet<Id>,
+    animating: bool,
+    /// What a page that is shown needs to be drawn quickly, kept while it is shown and the document has not changed.
+    pages: HashMap<Id, (u64, std::rc::Rc<PageCache>)>,
+    pages_seen: HashSet<Id>,
+}
+
+/// The lookup table and the spatial index of a page shown inside an object, and what it holds (to fit it).
+pub struct PageCache {
+    pub ids: HashMap<Id, usize>,
+    pub index: Option<inkboard_core::spatial::SpatialIndex>,
+    pub content: Option<Rect>,
+}
+
+impl Previews {
+    /// Decides for one object during a frame: how opaque its preview is (`None`: no preview).
+    /// Inside another preview (`nested`) the window share cannot be asked of an object that is already small: only its width counts.
+    pub fn decide(&mut self, id: &Id, object: egui::Rect, window: egui::Rect, now: f64, nested: bool) -> Option<f32> {
+        let shown = self.since.contains_key(id);
+        let wanted = if nested {
+            object.is_finite() && object.width() >= if shown { KEEP_WIDTH } else { MIN_WIDTH } && object.intersects(window)
+        } else {
+            wants_preview(object, window, shown)
+        };
+        if !wanted {
+            self.since.remove(id);
+            return None;
+        }
+        let since = *self.since.entry(id.clone()).or_insert(now);
+        self.seen.insert(id.clone());
+        let k = ((now - since) / FADE_SECS).clamp(0.0, 1.0);
+        self.animating |= k < 1.0;
+        Some(inkboard_core::num::f32(k))
+    }
+
+    /// The tables of a page that is shown, rebuilt when the document changed (`revision`).
+    pub fn page_cache(&mut self, page: &inkboard_core::Page, revision: u64) -> std::rc::Rc<PageCache> {
+        self.pages_seen.insert(page.id.clone());
+        if let Some((rev, cache)) = self.pages.get(&page.id)
+            && *rev == revision
+        {
+            return cache.clone();
+        }
+        let ids = inkboard_core::spatial::id_index(page);
+        let index = (page.objects.len() >= crate::app::INDEX_MIN_OBJECTS).then(|| inkboard_core::spatial::SpatialIndex::build(page, &ids));
+        let cache = std::rc::Rc::new(PageCache { ids, index, content: page.content_bounds() });
+        self.pages.insert(page.id.clone(), (revision, cache.clone()));
+        cache
+    }
+
+    /// Ends a frame: what was not visited is forgotten. True while a preview is still fading in (another frame is needed).
+    pub fn end_frame(&mut self) -> bool {
+        let seen = std::mem::take(&mut self.seen);
+        self.since.retain(|id, _| seen.contains(id));
+        let pages = std::mem::take(&mut self.pages_seen);
+        self.pages.retain(|id, _| pages.contains(id));
+        std::mem::take(&mut self.animating)
+    }
+
+    /// The objects that show their page.
+    #[must_use]
+    pub fn shown(&self) -> Vec<Id> {
+        self.since.keys().cloned().collect()
+    }
+}
+
+/// What the drawing of a page needs to draw the previews of its linked objects.
+pub struct Deep<'a> {
+    pub window: egui::Rect,
+    pub now: f64,
+    pub state: &'a RefCell<Previews>,
+    /// The revision of the document: what was kept about a page is valid while it is the same.
+    pub revision: u64,
+    /// The pages being drawn, from the outermost: a link to one of them is drawn as an ordinary object.
+    pub stack: Vec<Id>,
+}
 #[cfg(test)]
 mod tests {
     use super::*;

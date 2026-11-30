@@ -934,6 +934,7 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
 }
 
 /// Draws the canvas and handles the user's input.
+#[allow(clippy::too_many_lines, reason = "one frame of the canvas, in the order it is drawn")]
 pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
     let rect = ui.available_rect_before_wrap();
     let (resp, painter) = ui.allocate_painter(rect.size(), Sense::click_and_drag());
@@ -1004,6 +1005,8 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
     // objects somebody else is moving: the board's version fades, theirs is drawn over it below
     ghost.extend(app.agent.remote.ghosts.keys().cloned());
     let editing_id = app.editing.as_ref().map(|e| e.id.clone());
+    // deep zoom: never while something else is under way (see `zoom_blocked`)
+    let deep_on = app.links.zoom_into && !crate::links_ui::zoom_blocked(app);
     {
         let page = app.ed.page();
         let fresh = !app.objects_moving();
@@ -1018,11 +1021,21 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
             bg: Color32::from_rgb(r, g, b),
             ids: Some(&app.caches.ids),
             index: if fresh { app.caches.spatial.as_ref() } else { None },
+            deep: deep_on.then(|| crate::deep_zoom::Deep {
+                window: app.canvas_rect,
+                now: ctx.input(|i| i.time),
+                state: &app.links.previews,
+                revision: app.ed.revision(),
+                stack: Vec::new(),
+            }),
         };
         rd.background(rect);
         let moving: Vec<&inkboard_core::Object> =
             app.agent.remote.ghosts.values().filter(|g| page.index_of(&g.object.id).is_some()).map(|g| &g.object).collect();
         rd.page(rect, editing_id.as_ref(), &ghost, &moving);
+    }
+    if app.links.previews.borrow_mut().end_frame() {
+        ctx.request_repaint();
     }
     draw_overlay(app, &painter, &cam, dark);
     crate::links_ui::paint(app, ui, &painter, &cam);
@@ -1086,6 +1099,7 @@ fn draw_overlay(app: &mut App, painter: &egui::Painter, cam: &Cam, dark: bool) {
             bg: Color32::from_rgb(r, g, b),
             ids: None,
             index: None,
+            deep: None,
         };
         rd.draw_one(d);
     }
@@ -1140,6 +1154,7 @@ fn draw_overlay(app: &mut App, painter: &egui::Painter, cam: &Cam, dark: bool) {
             bg: Color32::from_rgb(r, g, b),
             ids: None,
             index: None,
+            deep: None,
         };
         rd.draw_one(&Object {
             kind: if pts.len() < 2 {

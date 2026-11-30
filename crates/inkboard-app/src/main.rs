@@ -319,6 +319,8 @@ mod tests_crowd;
 #[cfg(test)]
 mod tests_crowd_ui;
 #[cfg(test)]
+mod tests_deep_zoom;
+#[cfg(test)]
 mod tests_frames;
 #[cfg(test)]
 mod tests_help;

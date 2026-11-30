@@ -325,3 +325,41 @@ fn export_demo_board_png() {
         check("export_demo_board_png", &image);
     });
 }
+
+#[test]
+fn deep_zoom_two_levels() {
+    visual("deep_zoom_two_levels", || {
+        let mut t = app(Lang::En);
+        // three pages: the first shows the second inside a large object, which shows the third inside one of its own
+        let mut doc = Document::new("Deep zoom");
+        for n in 2..=3 {
+            doc.pages.push(Page::new(&format!("Page {n}")));
+        }
+        let ids: Vec<Id> = doc.pages.iter().map(|p| p.id.clone()).collect();
+        let fills = [Color::Rgb(0xa5, 0xd8, 0xff), Color::Rgb(0xb2, 0xf2, 0xbb), Color::Rgb(0xff, 0xec, 0x99)];
+        for (i, page) in doc.pages.iter_mut().enumerate() {
+            let mut tag = Object::new_box(
+                BoxGeom::Rect,
+                Frame::new(40.0, 40.0, 220.0, 80.0),
+                Style { fill: Some(fills[i]), ..Style::default() },
+                label(&format!("Page {}", i + 1), FontFamily::Sans, 24.0, Align::Center),
+            );
+            tag.id = Id::from(format!("tag-{i}").as_str());
+            page.objects.push(tag);
+            if i + 1 < ids.len() {
+                let mut door = Object::new_box(
+                    BoxGeom::Rect,
+                    Frame::new(300.0, 140.0, 520.0, 330.0),
+                    Style { fill: Some(Color::Rgb(255, 255, 255)), ..Style::default() },
+                    label("", FontFamily::Sans, 20.0, Align::Center),
+                );
+                door.link = Some(ids[i + 1].clone());
+                page.objects.push(door);
+            }
+        }
+        t.app().ed.reset(doc);
+        t.app().links.zoom_into = true;
+        center_on(&mut t, Pt::new(560.0, 305.0), 1.5);
+        capture(&mut t, "deep_zoom_two_levels");
+    });
+}
