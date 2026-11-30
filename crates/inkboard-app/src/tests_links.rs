@@ -1249,3 +1249,117 @@ fn a_turned_object_still_opens_its_page_with_the_old_fade() {
     assert_eq!(b.t.app().ed.current, b.detail, "a turned object is followed as before");
     assert!(b.t.app().links.transition_for_test().is_some(), "with the fade, since no view can match");
 }
+
+/* ------------------------------------------------ deep zoom: going back through several levels */
+
+/// Pages one, two and three in a chain: a big shape of each leads to the next. Page one is shown, zoomed in on its shape.
+fn chain() -> (Board, Id) {
+    let (mut b, _) = zoom_board();
+    let (first, second) = (b.first.clone(), b.detail.clone());
+    let third = b.t.app().ed.add_page("Third");
+    b.t.add_rect(20.0, 20.0, 100.0, 60.0);
+    b.t.app().ed.current = second.clone();
+    let door = b.t.add_rect(0.0, 0.0, 600.0, 400.0);
+    set_raw_link(&mut b.t, &door, third.clone());
+    b.t.app().ed.current = first;
+    (b, third)
+}
+
+/// Zooms in, one gesture after the other, until `page` is the current one. Returns the time reached.
+fn forward_to(b: &mut Board, page: &Id, mut now: f64) -> f64 {
+    let mut guard = 0;
+    while b.t.app().ed.current != *page && guard < 60 {
+        guard += 1;
+        now += 0.5;
+        let v = b.t.app().ed.page().view.zoom;
+        zoom_to(&mut b.t, (v * 1.25).min(8.0));
+        gesture(&mut b.t, true, now);
+    }
+    assert_eq!(b.t.app().ed.current, *page, "zooming in reached the page");
+    now
+}
+
+/// One zoom out gesture below the arrival level, after a pause; the landmark of the page left must not move.
+fn out_once(b: &mut Board, now: f64) -> f64 {
+    let from = b.t.app().ed.current.clone();
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.7);
+    let q = landmark(&mut b.t, &from);
+    let seen = on_screen(&mut b.t, q);
+    gesture(&mut b.t, false, now + 1.0);
+    let to = b.t.app().ed.current.clone();
+    assert_ne!(to, from, "zooming out left the page");
+    let link = link_to(&mut b.t, &to, &from);
+    let (outer, rect) = (b.t.app().ed.page().view, b.t.app().canvas_rect.min);
+    let back = egui::pos2(rect.x + (outer.x + outer.zoom * link.outer_point(q).x) as f32, rect.y + (outer.y + outer.zoom * link.outer_point(q).y) as f32);
+    assert!(distance(seen, back) < 0.5, "the landmark was at {seen:?} and is at {back:?}");
+    now + 1.0
+}
+
+#[test]
+fn zooming_out_goes_back_level_by_level_to_the_first_page() {
+    let (mut b, third) = chain();
+    let (first, second) = (b.first.clone(), b.detail.clone());
+    let now = forward_to(&mut b, &third, 10.0);
+    let now = out_once(&mut b, now);
+    assert_eq!(b.t.app().ed.current, second, "three to two");
+    let _ = out_once(&mut b, now);
+    assert_eq!(b.t.app().ed.current, first, "two to one, without the button");
+    assert!(b.t.app().links.back.is_empty());
+}
+
+#[test]
+fn the_back_button_after_a_deep_zoom_leaves_no_ghost_to_go_back_to() {
+    let (mut b, third) = chain();
+    let second = b.detail.clone();
+    let now = forward_to(&mut b, &third, 10.0);
+    b.t.app().link_back();
+    assert_eq!(b.t.app().ed.current, second);
+    // zooming out on page two no longer goes anywhere by itself: the button took what the zoom had stacked
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.5);
+    gesture(&mut b.t, false, now + 1.0);
+    assert_eq!(b.t.app().ed.current, second, "no page comes back by itself");
+}
+
+#[test]
+fn a_tab_clicked_in_the_middle_of_the_chain_leaves_nothing_inconsistent() {
+    let (mut b, third) = chain();
+    let (first, second) = (b.first.clone(), b.detail.clone());
+    let now = forward_to(&mut b, &second, 10.0);
+    // the tab of page three
+    crate::chrome::goto_page_for_test(b.t.app(), &third);
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.5);
+    gesture(&mut b.t, false, now + 1.0);
+    assert_eq!(b.t.app().ed.current, third, "zooming out does not leave a page that was not opened by zooming");
+    // and back on page two, by the tab, nothing is stacked either
+    crate::chrome::goto_page_for_test(b.t.app(), &second);
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.3);
+    gesture(&mut b.t, false, now + 3.0);
+    assert_eq!(b.t.app().ed.current, second);
+    let _ = first;
+}
+
+#[test]
+fn a_page_deleted_in_the_chain_ends_the_way_back_without_a_crash() {
+    let (mut b, third) = chain();
+    let (first, second) = (b.first.clone(), b.detail.clone());
+    let now = forward_to(&mut b, &third, 10.0);
+    b.t.app().ed.remove_page(&first);
+    let _ = out_once_allow_stop(&mut b, now);
+    let current = b.t.app().ed.current.clone();
+    assert!(b.t.app().ed.doc.page(&current).is_some(), "the current page exists");
+    let _ = second;
+}
+
+fn out_once_allow_stop(b: &mut Board, now: f64) -> f64 {
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.5);
+    gesture(&mut b.t, false, now + 1.0);
+    let v = b.t.app().ed.page().view.zoom;
+    zoom_to(&mut b.t, v * 0.5);
+    gesture(&mut b.t, false, now + 2.0);
+    now + 2.0
+}

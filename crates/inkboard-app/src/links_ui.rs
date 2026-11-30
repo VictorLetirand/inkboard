@@ -38,8 +38,9 @@ pub struct Links {
     last_zoom_input: Option<f64>,
     /// A zoom may open or leave a page: true from the start of a gesture until it made a jump.
     armed: bool,
-    /// The last jump made by zooming, so that zooming out below its arrival level goes back.
-    arrival: Option<ZoomJump>,
+    /// The jumps made by zooming, the last one on top: zooming out below the arrival level of the last one goes back, and so on down the
+    /// chain. Emptied by anything else that changes the page (the button, a tab, a click on a badge, another board).
+    arrival: Vec<ZoomJump>,
     /// Time the last zoom jump started, for the short fade.
     transition: Option<f64>,
     /// The jump is waiting for the first frame drawn on the new page: the pause that re-arms is counted from it.
@@ -78,6 +79,7 @@ impl Links {
     /// Forgets the pages to go back to: the board they belonged to was replaced.
     pub fn clear(&mut self) {
         self.back.clear();
+        self.arrival.clear();
     }
 }
 
@@ -217,7 +219,7 @@ impl App {
             return;
         }
         crate::presence::follow(self, None);
-        self.links.arrival = None;
+        self.links.arrival.clear();
         self.links.back.push(self.ed.current.clone());
         self.show_page(target);
         // a page never looked at has the default view, which would show an empty corner
@@ -228,7 +230,7 @@ impl App {
 
     /// Returns to the page the last followed link was left from; pages deleted since are skipped.
     pub fn link_back(&mut self) {
-        self.links.arrival = None;
+        self.links.arrival.clear();
         while let Some(page) = self.links.back.pop() {
             if self.ed.doc.page(&page).is_some() {
                 self.commit_editing();
@@ -358,10 +360,14 @@ pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now
         let Some(object) = covering_link(app, cam, at) else { return };
         let source = app.ed.current.clone();
         let (outer, link) = (app.ed.page().view, handover_link(app, &source, &object));
+        // (following a link by a click forgets the jumps; a jump by zoom is one more on the chain)
+        let chain = std::mem::take(&mut app.links.arrival);
         app.follow_link(&object);
         if app.ed.current == source {
+            app.links.arrival = chain;
             return;
         }
+        app.links.arrival = chain;
         // deep zoom: the linked page takes the place the object gave it, so that no point of the screen moves; an object that cannot
         // be matched by a view (it is turned) keeps the page fitted and the fade
         let matched = link.and_then(|l| l.view_inside(outer));
@@ -372,20 +378,28 @@ pub fn zoom_gesture(app: &mut App, cam: &Cam, at: egui::Pos2, zoom_in: bool, now
             app.fit_view(false);
             app.fit_pending = false;
         }
-        app.links.arrival = Some(ZoomJump { target: app.ed.current.clone(), source, object, zoom: app.ed.page().view.zoom });
+        let target = app.ed.current.clone();
+        app.links.arrival.push(ZoomJump { target, source, object, zoom: app.ed.page().view.zoom });
         smooth = matched.is_some();
     } else {
-        let back = app
-            .links
-            .arrival
-            .as_ref()
-            .is_some_and(|j| j.target == app.ed.current && app.links.back.last() == Some(&j.source) && app.ed.page().view.zoom < j.zoom * ZOOM_OUT_SLACK);
-        if !back {
-            return;
+        // only the last jump counts, and only while it is still where the user is: otherwise the chain is stale
+        let top = app.links.arrival.last().map(|j| (j.target == app.ed.current && app.links.back.last() == Some(&j.source), j.zoom));
+        match top {
+            Some((true, zoom)) if app.ed.page().view.zoom < zoom * ZOOM_OUT_SLACK => {}
+            Some((false, _)) => {
+                app.links.arrival.clear();
+                return;
+            }
+            _ => return,
         }
-        let way = app.links.arrival.as_ref().map(|j| (j.source.clone(), j.object.clone()));
+        let way = app.links.arrival.pop().map(|j| (j.source, j.object));
+        let rest = std::mem::take(&mut app.links.arrival);
         let inner = app.ed.page().view;
         app.link_back();
+        // the jumps below the one undone stay, if the page that was reached is the one that was expected (a page deleted meanwhile ends it)
+        if way.as_ref().is_some_and(|(source, _)| *source == app.ed.current) {
+            app.links.arrival = rest;
+        }
         // the way back is the same calculation the other way round
         if let Some((source, object)) = way
             && app.ed.current == source
