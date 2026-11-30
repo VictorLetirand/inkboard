@@ -130,6 +130,7 @@ Avec un dossier servi, `inkboard://live` ne sert qu'aux notifications : sa lectu
 | `arrange_objects` | Aligne, répartit, dispose en grille (`grid`), empile (premier plan / arrière-plan), groupe, dégroupe, verrouille, déverrouille. |
 | `add_frame` | **Cadre de regroupement** autour d'objets existants en un appel : un seul `rect` ajusté à l'union des `ids` plus `padding`, avec son propre titre en haut à gauche, placé derrière eux ; `frame` le réajuste plus tard. Voir [`add_frame`](#add_frame). |
 | `duplicate_objects` | Copie des objets (une ou plusieurs copies, avec un décalage) ; les connecteurs entre objets copiés sont conservés. |
+| `point_to_page` | Fait mener un objet vers une autre page, ou retire ce lien (ce que fait *Lier à une page…* dans l'application). |
 | `format_text` | Gras, italique, souligné, barré, couleur, surlignage sur du texte **déjà présent sur le tableau** : une partie du texte d'une forme, l'étiquette d'un connecteur ou une cellule de tableau. |
 | `auto_layout` | Réorganise un graphe de formes, images et tableaux reliés (TB, LR, BT, RL) ; `gap_x` / `gap_y`, `ids` ; une icône et son libellé forment un seul nœud et un cadre est disposé autour de son contenu. Voir [`auto_layout`](#auto_layout). |
 | `add_page` | Nouvelle page. |
@@ -312,6 +313,16 @@ Résultat : `{layout, objects, nodes, frames}` (`nodes` compte un groupe une foi
 | `delete` | `page` ; supprime aussi ses objets (`objects_removed`). La dernière page d'un tableau ne peut pas être supprimée. |
 
 `rename` et `delete` exigent `page` (la première page n'est jamais supposée). `add_page` crée des pages.
+
+## `point_to_page`
+
+Fait mener un objet vers une autre page du tableau : `{"id": "…", "to": 2}` (`to` est un numéro de page à partir de 1, ou un nom), ou `{"id": "…", "remove": true}`. `page` dit où est l'objet (la première page par défaut). C'est le lien de l'application : une petite flèche sur l'objet ouvre la page, et avec *Vue > Zoomer sur les liens* un zoom avant sur un grand objet lié montre cette page à l'intérieur, puis l'ouvre sans saut. Usage typique : une page d'ensemble dont chaque bloc a sa page de détail.
+
+- Renvoie `linked_to` (`{"number", "name"}`, ou `null` après un retrait). Une seule étape d'annulation en mode direct.
+- Refusé, sans rien changer : une page inconnue, la page de l'objet lui-même, un objet verrouillé (le déverrouiller d'abord), un tableau en lecture seule, `to` et `remove` ensemble ou aucun des deux.
+- Un lien remplace l'adresse web de l'objet, s'il en avait une.
+- `describe_board` avec `detail` `"full"` donne `link` sur un objet lié : `{"page": 2, "name": "Detail"}`, ou `{"page": null, "broken": true}` si la page a été supprimée. Un objet sans lien n'a pas de clé `link`.
+- Le lien ne survit pas à un export vers un autre format (draw.io, Excalidraw, JSON Canvas, SVG, PNG, PDF) ; seul le fichier Inkboard le garde.
 
 ## `delete_object`
 

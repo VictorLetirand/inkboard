@@ -131,6 +131,7 @@ With a served folder, `inkboard://live` only serves for notifications: reading i
 | `arrange_objects` | Aligns, distributes, lays out in a grid (`grid`), stacks (front/back), groups, ungroups, locks, unlocks. |
 | `add_frame` | **Grouping frame** around existing objects in one call: one `rect` sized to the union of `ids` plus `padding`, its own title at the top left, placed behind them; `frame` re-fits it later. See [`add_frame`](#add_frame). |
 | `duplicate_objects` | Copies objects (one or several copies, with an offset); connectors between copied objects are kept. |
+| `point_to_page` | Makes an object lead to another page, or removes that link (what the application's *Link to page…* does). |
 | `format_text` | Bold, italic, underline, strike, color, highlight on text **already on the board**: a part of a shape's text, a connector's label or a table cell. |
 | `auto_layout` | Rearranges a graph of connected shapes, images and tables (TB, LR, BT, RL); `gap_x` / `gap_y`, `ids`; an icon and its label are one node and a frame is laid out around its content. See [`auto_layout`](#auto_layout). |
 | `add_page` | New page. |
@@ -342,6 +343,16 @@ Result: `{layout, objects, nodes, frames}` (`nodes` counts a group once).
 | `delete` | `page`; also deletes its objects (`objects_removed`). The last page of a board cannot be deleted. |
 
 `rename` and `delete` require `page` (the first page is never assumed). `add_page` creates pages.
+
+## `point_to_page`
+
+Makes an object lead to another page of the board: `{"id": "…", "to": 2}` (`to` is a page number from 1, or a name), or `{"id": "…", "remove": true}`. `page` says where the object is (the first page by default). It is the link of the application: a small arrow on the object opens the page, and with *View > Zoom into links* zooming in on a large linked object shows that page inside it and then opens it without a jump. Typical use: an overview page whose blocks each have a detail page.
+
+- Returns `linked_to` (`{"number", "name"}`, or `null` after a removal). One undo step in live mode.
+- Refused, and nothing changes: an unknown page, the object's own page, a locked object (unlock it first), a read-only board, `to` and `remove` together or neither.
+- A link replaces the web address of the object, if it had one.
+- `describe_board` with `detail` `"full"` gives `link` on a linked object: `{"page": 2, "name": "Detail"}`, or `{"page": null, "broken": true}` if the page was deleted. An object without link has no `link` key.
+- The link does not survive an export to another format (draw.io, Excalidraw, JSON Canvas, SVG, PNG, PDF); only the Inkboard file keeps it.
 
 ## `delete_object`
 

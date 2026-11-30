@@ -844,6 +844,12 @@ pub fn summary_in(doc: &Document, o: &Object) -> Value {
         let colors: Vec<String> = inkboard_core::svgcolor::svg_colors(&a.data).into_iter().map(|(r, g, b)| Color::rgb(r, g, b).to_hex()).collect();
         v["colors"] = json!(colors);
     }
+    if let Some(link) = &o.link {
+        v["link"] = match doc.pages.iter().position(|p| p.id == *link) {
+            Some(i) => json!({"page": i + 1, "name": doc.pages[i].name}),
+            None => json!({"page": null, "broken": true}),
+        };
+    }
     v
 }
 
