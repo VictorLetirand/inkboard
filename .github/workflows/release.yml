@@ -87,9 +87,16 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
+      # cargo-packager installs its tools with mode 764 and copies AppRun from there; the appimagetool of the linuxdeploy plugin (a continuous
+      # build, November 2026) now refuses an AppRun that other users cannot execute. A first run fetches the tools (and stops there), they are
+      # opened up, and the real run uses them.
       - name: Package
         if: runner.os == 'Linux'
-        run: cargo packager --release -c Packager.toml --formats all
+        run: |
+          cargo packager --release -c Packager.toml --formats appimage || true
+          find "$HOME" -type f -name 'AppRun-*' -exec chmod a+rx {} + -print
+          rm -rf dist/.cargo-packager
+          cargo packager --release -c Packager.toml --formats all
 
       # cargo-packager writes the AppDir with owner-only permissions (directories 700, AppRun 744) and the squashfs is owned by root:
       # any other user (e.g. the AppImage catalog test, run under firejail) gets "AppRun: Permission denied".
