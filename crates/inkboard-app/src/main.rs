@@ -42,7 +42,11 @@ mod app;
 mod bench_icons;
 mod chrome;
 mod clipboard;
+#[allow(dead_code, reason = "the preview and the hand-over, in the next steps, use it")]
+mod deep_zoom;
 mod fonts;
+mod help;
+mod help_texts;
 mod i18n;
 mod i18n_fr;
 mod icons;
@@ -50,17 +54,24 @@ mod insert;
 mod join_ui;
 mod keymap;
 mod library;
+mod links_ui;
 #[cfg_attr(not(target_arch = "wasm32"), path = "live.rs")]
 #[cfg_attr(target_arch = "wasm32", path = "live_web.rs")]
 mod live;
+mod minimap;
 mod names;
 mod panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod pdf_ui;
 mod pen_test;
 mod platform;
 mod presence;
 mod render;
+mod restore_ui;
 mod rich_edit;
+mod search_ui;
 mod session_guest;
+mod templates;
 // the guest side uses a few checks of the host side: it stays compiled on the web, but nothing starts it there
 mod session_host;
 mod session_link;
@@ -308,7 +319,25 @@ mod tests_crowd;
 #[cfg(test)]
 mod tests_crowd_ui;
 #[cfg(test)]
+mod tests_deep_zoom;
+#[cfg(test)]
+mod tests_frames;
+#[cfg(test)]
+mod tests_help;
+#[cfg(test)]
 mod tests_hostile_host;
+#[cfg(test)]
+mod tests_links;
+#[cfg(test)]
+mod tests_minimap;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_pdf;
+#[cfg(test)]
+mod tests_polish;
+#[cfg(test)]
+mod tests_restore;
+#[cfg(test)]
+mod tests_search;
 #[cfg(test)]
 mod tests_session_e2e;
 #[cfg(test)]
@@ -316,8 +345,12 @@ mod tests_session_guest;
 #[cfg(test)]
 mod tests_session_host;
 #[cfg(test)]
+mod tests_templates;
+#[cfg(test)]
 mod tests_ui;
 #[cfg(test)]
 mod tests_visual;
 #[cfg(test)]
 mod tests_web_host;
+#[cfg(test)]
+mod tests_web_links;

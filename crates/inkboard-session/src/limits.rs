@@ -54,6 +54,8 @@ pub struct Limits {
     pub max_text_chars: usize,
     pub max_name_chars: usize,
     pub max_id_len: usize,
+    /// Longest web address an object may carry, in bytes.
+    pub max_url_len: usize,
     pub max_pen_points: usize,
     pub max_table_dim: usize,
     /// Color replacements of one SVG image.
@@ -115,6 +117,7 @@ impl Default for Limits {
             max_text_chars: 100_000,
             max_name_chars: 200,
             max_id_len: 64,
+            max_url_len: inkboard_core::weburl::MAX_URL_LEN,
             max_pen_points: 50_000,
             max_table_dim: 200,
             max_recolor_pairs: 256,
@@ -240,10 +243,27 @@ pub fn check_object(l: &Limits, o: &Object) -> Result<(), Violation> {
     if let Some(g) = &o.group {
         check_id(l, g)?;
     }
+    if let Some(link) = &o.link {
+        check_id(l, link)?;
+    }
+    if let Some(url) = &o.url {
+        if o.link.is_some() {
+            return Err(Violation::Malformed("an object has a page link or a web address, not both"));
+        }
+        if url.len() > l.max_url_len {
+            return Err(Violation::TextTooLong { len: url.len(), max: l.max_url_len });
+        }
+        if inkboard_core::weburl::check(url).is_err() {
+            return Err(Violation::Malformed("not a valid web address"));
+        }
+    }
     match &o.kind {
         Kind::Box(b) => {
             check_frame(l, &b.frame)?;
             check_len("font size", b.label.size, l.max_font_size, false)?;
+            if b.is_frame && b.geom != inkboard_core::BoxGeom::Rect {
+                return Err(Violation::Malformed("only a rectangle can be a frame"));
+            }
         }
         Kind::Image(i) => {
             check_frame(l, &i.frame)?;
@@ -531,5 +551,74 @@ impl RateLimiter {
     }
     pub fn check(&mut self, now_ms: u64, what: &'static str) -> Result<(), Violation> {
         if self.allow(now_ms) { Ok(()) } else { Err(Violation::RateExceeded { what }) }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use inkboard_core::geom::Frame;
+    use inkboard_core::style::Style;
+    use inkboard_core::{BoxGeom, Label};
+
+    fn linked(link: &str) -> Object {
+        let mut o = Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 80.0, 40.0), Style::default(), Label::default());
+        o.link = Some(Id(link.into()));
+        o
+    }
+
+    #[test]
+    fn a_frame_mark_is_only_for_a_rectangle() {
+        let l = Limits::default();
+        let mut o = linked("page-2");
+        o.link = None;
+        let Kind::Box(b) = &mut o.kind else { panic!("a box") };
+        b.is_frame = true;
+        assert_eq!(check_object(&l, &o), Ok(()), "a rectangle");
+        let Kind::Box(b) = &mut o.kind else { panic!("a box") };
+        b.geom = inkboard_core::BoxGeom::Ellipse;
+        assert_eq!(check_object(&l, &o), Err(Violation::Malformed("only a rectangle can be a frame")), "a hostile mark on another shape");
+    }
+
+    #[test]
+    fn a_web_address_is_bounded_checked_and_never_with_a_page_link() {
+        let l = Limits::default();
+        let with = |url: &str| {
+            let mut o = linked("page-2");
+            o.link = None;
+            o.url = Some(url.to_owned());
+            o
+        };
+        assert_eq!(check_object(&l, &with("https://example.com/a")), Ok(()));
+        for bad in [
+            "javascript:alert(1)",
+            "file:///x",
+            "data:text/html,x",
+            "https://user@example.com",
+            "https://a b.com",
+            "https://x.com/\n",
+            "https://x.com/\u{202e}",
+        ] {
+            assert_eq!(check_object(&l, &with(bad)), Err(Violation::Malformed("not a valid web address")), "{bad:?}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(l.max_url_len));
+        assert_eq!(check_object(&l, &with(&long)), Err(Violation::TextTooLong { len: long.len(), max: l.max_url_len }), "too long");
+        let hostile = format!("https://example.com/{}", "a".repeat(5_000_000));
+        assert!(check_object(&l, &with(&hostile)).is_err(), "a hostile length is refused without being read");
+        let mut both = with("https://example.com/");
+        both.link = Some(Id("page-2".into()));
+        assert_eq!(check_object(&l, &both), Err(Violation::Malformed("an object has a page link or a web address, not both")));
+    }
+
+    #[test]
+    fn a_link_is_bounded_like_any_other_identifier() {
+        let l = Limits::default();
+        assert_eq!(check_object(&l, &linked("page-2")), Ok(()));
+        assert_eq!(check_object(&l, &linked(&"p".repeat(l.max_id_len))), Ok(()));
+        assert_eq!(check_object(&l, &linked(&"p".repeat(l.max_id_len + 1))), Err(Violation::BadId), "a link too long");
+        assert_eq!(check_object(&l, &linked(&"p".repeat(1_000_000))), Err(Violation::BadId), "a hostile link");
+        assert_eq!(check_object(&l, &linked("")), Err(Violation::BadId), "an empty link");
+        let hostile = WireOp::Put { page: Id("p".into()), object: Box::new(linked(&"x".repeat(5_000))) };
+        assert!(check_ops(&l, &[hostile]).is_err(), "the check also applies to the objects of an operation");
     }
 }

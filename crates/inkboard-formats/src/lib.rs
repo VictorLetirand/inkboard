@@ -47,6 +47,9 @@ pub mod jsoncanvas;
 pub mod legacy;
 pub mod math;
 pub mod mermaid;
+pub mod mermaid_export;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pdf_import;
 pub mod raster;
 mod xml;
 

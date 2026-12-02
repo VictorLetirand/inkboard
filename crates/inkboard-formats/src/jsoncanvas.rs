@@ -161,7 +161,7 @@ pub fn import(content: &str, name: &str, measurer: &dyn Measurer) -> Result<Impo
             out.push(obj);
         }
     }
-    for e in root.get("edges").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+    for e in root.get("edges").and_then(Value::as_array).map_or_default(Vec::as_slice) {
         let get = |k: &str| e.get(k).and_then(Value::as_str);
         let (Some((a, _)), Some((z, _))) = (get("fromNode").and_then(|i| ids.get(i)), get("toNode").and_then(|i| ids.get(i))) else {
             report.skipped += 1;

@@ -93,7 +93,7 @@ fn create_board_refuses_an_existing_file_unless_overwrite() {
 }
 
 fn warnings(r: &Value) -> Vec<String> {
-    r["warnings"].as_array().map(|w| w.iter().map(|x| x.as_str().unwrap().to_owned()).collect()).unwrap_or_default()
+    r["warnings"].as_array().map_or_default(|w| w.iter().map(|x| x.as_str().unwrap().to_owned()).collect())
 }
 
 #[test]

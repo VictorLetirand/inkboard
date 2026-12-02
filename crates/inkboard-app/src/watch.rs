@@ -40,6 +40,7 @@ impl App {
         }
         let keep_page = doc.pages.iter().any(|p| p.id == current);
         self.ed.reset(doc);
+        self.restore.reset_tracking();
         if keep_page {
             self.ed.current = current;
         }

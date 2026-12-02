@@ -152,7 +152,7 @@ fn object(s: &Spec, id: Id, attach: &[Id], doc: &mut Document) -> Object {
     let style = Style { fill: s.fill.map(|(r, g, b)| Color::rgb(r, g, b)), width: s.width, opacity: s.opacity, ..Style::default() };
     let f = s.frame;
     let kind = match &s.shape {
-        Shape::Box(geom) => Kind::Box(BoxObj { geom: *geom, frame: f, label: Label::new(&s.text, 20.0, Align::Center), lang: None }),
+        Shape::Box(geom) => Kind::Box(BoxObj { geom: *geom, frame: f, label: Label::new(&s.text, 20.0, Align::Center), lang: None, is_frame: false }),
         Shape::Image { latex, mono, data } => {
             Kind::Image(ImageObj { frame: f, asset: doc.add_asset("image/png", data.clone()), latex: latex.clone(), mono: *mono, recolor: Vec::new() })
         }
@@ -181,7 +181,7 @@ fn object(s: &Spec, id: Id, attach: &[Id], doc: &mut Document) -> Object {
         }
     };
     let layer = Id::from(if s.layer2 { "l2" } else { "main" });
-    Object { id, kind, style, group: s.group.map(|g| Id(format!("g{g}"))), locked: s.locked, layer }
+    Object { id, kind, style, group: s.group.map(|g| Id(format!("g{g}"))), locked: s.locked, layer, link: None, url: None }
 }
 
 /// Deterministic ids (`p<page>`, `o<index>`), so a failing case is reproducible from the printed spec.
@@ -504,7 +504,7 @@ fn scene_page(cells: &[Cell], links: &[(Index, Index)], rotated: bool) -> Page {
         let kind = match c.geom {
             Some(geom) => {
                 let frame = Frame { x: cx - c.size.0 / 2.0, y: cy - c.size.1 / 2.0, w: c.size.0, h: c.size.1, angle: if rotated { c.angle } else { 0.0 } };
-                Kind::Box(BoxObj { geom, frame, label: Label::default(), lang: None })
+                Kind::Box(BoxObj { geom, frame, label: Label::default(), lang: None, is_frame: false })
             }
             None => Kind::Table(Table::new(Pt::new(cx - 70.0, cy - 22.0 * num::f64_of(c.rows)), c.rows, 1)),
         };

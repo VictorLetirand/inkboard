@@ -2,8 +2,11 @@
 //!
 //! ```text
 //! ink convert schema.mmd schema.drawio
+//! ink convert tableau.inkboard schema.mmd
 //! ink convert ancien.inkboard.json nouveau.inkboard
 //! ink info schema.drawio
+//! ink check tableau.inkboard [--json]
+//! ink diff avant.inkboard apres.inkboard [--json]
 //! ```
 
 use anyhow::{Context, Result, bail};
@@ -25,7 +28,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Converts a file. Input: .inkboard (or the older .inkboard.json), .json (prototype), .drawio, .excalidraw, .canvas, .mmd.
-    /// Output (by extension): .inkboard, .drawio, .excalidraw, .canvas, .svg, .png, .pdf.
+    /// Output (by extension): .inkboard, .drawio, .excalidraw, .canvas, .mmd (Mermaid flowchart of one page), .svg, .png, .pdf.
     Convert {
         input: PathBuf,
         output: PathBuf,
@@ -35,6 +38,22 @@ enum Cmd {
     },
     /// Shows a summary of a file's content.
     Info { input: PathBuf },
+    /// Looks for layout problems page by page (overlaps, text that overflows, arrows through shapes...). Exit code 0: none, 1: some, 2: the
+    /// file could not be read. Writes nothing.
+    Check {
+        input: PathBuf,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compares two boards by page and object identifier. Exit code 0: identical, 1: different, 2: a file could not be read. Writes nothing.
+    Diff {
+        before: PathBuf,
+        after: PathBuf,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Generates a large board (shapes, strokes, bound connectors) to measure performance.
     Bench { count: usize, output: PathBuf },
 }
@@ -55,6 +74,8 @@ fn main() -> Result<()> {
             println!("{} objects → {}", doc.pages[0].objects.len(), output.display());
             Ok(())
         }
+        Cmd::Check { input, json } => finish(run_check(&input, json)),
+        Cmd::Diff { before, after, json } => finish(run_diff(&before, &after, json)),
         Cmd::Info { input } => {
             let (doc, report) = read(&input)?;
             println!("{} — {} page(s)", doc.name, doc.pages.len());
@@ -93,6 +114,18 @@ fn main() -> Result<()> {
                     eprintln!("note: {dropped} element(s) that cannot be represented in JSON Canvas were skipped");
                 }
                 json
+            } else if ext == "mmd" || ext == "mermaid" {
+                let out = inkboard_formats::mermaid_export::export(&doc.pages[idx]);
+                if out.nodes == 0 {
+                    bail!("the page has no shape: nothing to export");
+                }
+                if out.skipped.total() > 0 {
+                    eprintln!("note: left out of the Mermaid flowchart: {}", out.skipped.summary());
+                }
+                if out.approximated > 0 {
+                    eprintln!("note: {} shape(s) with no Mermaid equivalent were written as rectangles", out.approximated);
+                }
+                out.text
             } else if ext == "png" {
                 let svg = export_svg(&doc, &doc.pages[idx], None, &ApproxMeasurer, &SvgOptions::default()).context("the page is empty: nothing to export")?;
                 let png = inkboard_formats::raster::svg_to_png(&svg, 2.0)?;
@@ -108,13 +141,64 @@ fn main() -> Result<()> {
             } else if ext == "svg" {
                 export_svg(&doc, &doc.pages[idx], None, &ApproxMeasurer, &SvgOptions::default()).context("the page is empty: nothing to export")?
             } else {
-                bail!("unrecognized output extension: {out_name} (expected: .inkboard, .inkboard.json, .drawio, .excalidraw, .canvas, .svg, .png, .pdf)");
+                bail!("unrecognized output extension: {out_name} (expected: .inkboard, .inkboard.json, .drawio, .excalidraw, .canvas, .mmd, .svg, .png, .pdf)");
             };
+            // the formats that are diagrams have no place for a web address: said, never dropped in silence
+            if matches!(ext.as_str(), "drawio" | "excalidraw" | "canvas" | "mmd" | "mermaid") {
+                let pages = if ext == "drawio" { &doc.pages[..] } else { &doc.pages[idx..=idx] };
+                let kept = pages.iter().flat_map(|p| p.objects.iter()).filter(|o| o.url.is_some()).count();
+                if kept > 0 {
+                    eprintln!("note: {kept} web address(es) are not kept by this format");
+                }
+            }
             inkboard_core::serial::write_atomic(&output, text.as_bytes()).with_context(|| format!("writing {}", output.display()))?;
             println!("{} → {}{}", input.display(), output.display(), if report.is_empty() { String::new() } else { format!("  (note: {report})") });
             Ok(())
         }
     }
+}
+
+/// Ends the process with the code a `check` or a `diff` gives: the result, or 2 and a message when a file could not be read.
+fn finish(result: Result<i32>) -> ! {
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(2)
+        }
+    }
+}
+
+/// Reads a board for `check` or `diff`: what the import could not keep goes to the error output, so that the result on the standard output
+/// stays what a script expects.
+fn read_reported(path: &Path) -> Result<Document> {
+    let (doc, report) = read(path)?;
+    if !report.is_empty() {
+        eprintln!("note: {}: {report}", path.display());
+    }
+    Ok(doc)
+}
+
+fn run_check(input: &Path, json: bool) -> Result<i32> {
+    let doc = read_reported(input)?;
+    let pages: Vec<_> = doc.pages.iter().map(|p| (p, inkboard_core::layout_check::check(p, &inkboard_core::layout_check::Options::default()))).collect();
+    let any = pages.iter().any(|(_, r)| !r.issues.is_empty());
+    println!("{}", if json { inkboard_core::diff::check_json(&pages) } else { inkboard_core::diff::check_text(&pages).trim_end().to_owned() });
+    Ok(i32::from(any))
+}
+
+fn run_diff(before: &Path, after: &Path, json: bool) -> Result<i32> {
+    for path in [before, after] {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let content = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        if inkboard_formats::detect(name, &content) != Some(inkboard_formats::Format::Native) {
+            bail!("{name} is not a native board (.inkboard): other formats do not keep the identifiers that ink diff compares by");
+        }
+    }
+    let (a, b) = (read_reported(before)?, read_reported(after)?);
+    let d = inkboard_core::diff::diff(&a, &b);
+    println!("{}", if json { inkboard_core::diff::to_json(&d) } else { inkboard_core::diff::to_text(&d).trim_end().to_owned() });
+    Ok(i32::from(!d.is_empty()))
 }
 
 /// Synthetic board: ~60 % labelled shapes, ~25 % strokes, ~15 % bound connectors.

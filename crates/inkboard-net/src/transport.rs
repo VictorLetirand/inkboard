@@ -303,6 +303,9 @@ async fn write_loop(mut send: SendStream, mut queue: mpsc::Receiver<Vec<u8>>, sh
 async fn bind_host(cfg: &NetConfig) -> Result<Endpoint> {
     let mut builder =
         Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(cfg.relays.mode()).transport_config(quic_config(cfg.idle_timeout));
+    if let Some(identity) = &cfg.identity {
+        builder = builder.secret_key(iroh::SecretKey::from_bytes(&identity.0));
+    }
     if cfg.loopback_only {
         builder = builder.clear_ip_transports().bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(local)?;
     } else if cfg.relay_only {
@@ -476,7 +479,7 @@ impl IrohTransport {
     /// Host side: the hints known right now (no waiting; empty for a guest). They improve while the relay and the local addresses
     /// are discovered: compare with the ones in use to refresh the links.
     pub fn current_hints(&self) -> Vec<String> {
-        self.host.as_ref().map(|h| snapshot_hints(&h.endpoint, &self.cfg)).unwrap_or_default()
+        self.host.as_ref().map_or_default(|h| snapshot_hints(&h.endpoint, &self.cfg))
     }
 
     /// Host side: the ticket of the link for `role` (identity and hints of this endpoint, key of the role).

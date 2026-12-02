@@ -1,0 +1,30 @@
+[package]
+name = "inkboard-server"
+description = "Serves an Inkboard board as a shared session on a machine without a screen."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+# The home page. Already in the build through the network layer, with these features.
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+inkboard-core = { path = "../inkboard-core" }
+inkboard-host = { path = "../inkboard-host" }
+inkboard-mcp = { path = "../inkboard-mcp" }
+inkboard-net = { path = "../inkboard-net" }
+inkboard-session = { path = "../inkboard-session" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# To be told to stop (signals, console events), and for the home page.
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+base64 = "0.23.1"
+
+[lints]
+workspace = true

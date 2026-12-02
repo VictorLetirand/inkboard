@@ -76,6 +76,14 @@ impl App {
         }
     }
 
+    /// Cuts the selection (see `cut_selection`) and leaves the marker in the system clipboard.
+    pub fn cut_to_system(&mut self, ctx: &eframe::egui::Context) {
+        self.cut_selection();
+        if !self.clipboard.is_empty() {
+            ctx.copy_text(MARKER.to_owned());
+        }
+    }
+
     /// Paste: internal objects, otherwise a table or text (a new text box), otherwise the system image.
     pub fn paste_event(&mut self, text: &str) {
         if text == MARKER && !self.clipboard.is_empty() {

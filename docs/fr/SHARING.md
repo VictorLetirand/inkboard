@@ -130,7 +130,7 @@ Si vous utilisez Inkboard avec un agent d'IA via MCP (voir [MCP.md](MCP.md)), l'
 
 ## Versions
 
-L'hôte et les invités n'ont pas besoin de la même version exacte. Un invité dont la version est proche de celle de l'hôte (protocole v7 ou plus récent des deux côtés) rejoint la session **en lecture seule**, quel que soit le lien utilisé, avec un message qui l'explique : mettre Inkboard à jour (ou recharger la page web) lui rend l'édition. Une version plus ancienne est refusée.
+L'hôte et les invités n'ont pas besoin de la même version exacte. Un invité dont la version est proche de celle de l'hôte (protocole v7 ou plus récent des deux côtés) rejoint la session **en lecture seule**, quel que soit le lien utilisé, avec un message qui l'explique : mettre Inkboard à jour (ou recharger la page web) lui rend l'édition. Une version plus ancienne est refusée. Le protocole v8 a ajouté le lien facultatif d'un objet vers une page ([PAGE_LINKS.md](PAGE_LINKS.md)) : un invité en v7 rejoint encore, en lecture seule.
 
 Pour les développeurs, quand le protocole change :
 

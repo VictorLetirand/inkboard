@@ -105,18 +105,15 @@ fn convert(raw: &Value, assets: &std::collections::BTreeMap<AssetId, Asset>) -> 
     };
     let frame = Frame { x, y, w, h, angle };
     let abs_pts = || -> Vec<Pt> {
-        raw.get("pts")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| {
-                        let coords = p.as_array()?;
-                        let local = Pt::new((coords.first()?.as_f64()? - 0.5) * w, (coords.get(1)?.as_f64()? - 0.5) * h);
-                        Some(frame.to_world(local))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        raw.get("pts").and_then(Value::as_array).map_or_default(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    let coords = p.as_array()?;
+                    let local = Pt::new((coords.first()?.as_f64()? - 0.5) * w, (coords.get(1)?.as_f64()? - 0.5) * h);
+                    Some(frame.to_world(local))
+                })
+                .collect()
+        })
     };
     let mut obj = match ty {
         "rect" | "ellipse" | "diamond" | "triangle" | "sticky" | "text" => {

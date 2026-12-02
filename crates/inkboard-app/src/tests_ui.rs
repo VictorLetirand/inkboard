@@ -210,6 +210,16 @@ fn check_action(action: Action, sc: Shortcut) -> Check {
             ensure!(Keymap::default().action_for(sc.key, sc.modifiers()) == Some(action), "{} is not bound to {action:?}", sc.label());
         }
         Action::Save => check_save(t, sc)?,
+        Action::Help => {
+            press(t, sc);
+            ensure!(t.app().help.is_some(), "the notices did not open");
+        }
+        Action::Find => {
+            ensure!(t.app().search.is_none(), "setup: the find bar is already open");
+            press(t, sc);
+            ensure!(t.app().search.is_some(), "the find bar did not open");
+            ensure!(t.app().tool != Tool::Laser, "Ctrl+F switched to the laser pointer");
+        }
         Action::Undo
         | Action::Redo
         | Action::SelectAll
@@ -384,6 +394,27 @@ fn the_autosave_keeps_its_name_and_an_existing_one_is_restored() {
         let mut t2 = harness((1300.0, 850.0), true);
         assert_eq!(t2.objects().len(), 3, "the previous board is restored");
         assert!(t2.app().path.is_none());
+    });
+}
+
+/// A board restored from the safety copy was never saved to a file: "New" must ask, and keep the copy until it is confirmed.
+#[test]
+fn a_restored_board_is_unsaved_so_new_asks_and_keeps_the_safety_copy() {
+    isolated("a_restored_board_is_unsaved_so_new_asks_and_keeps_the_safety_copy", |dir| {
+        let data = autosave_file().parent().unwrap().to_path_buf();
+        assert!(data.starts_with(dir), "never the real data folder");
+        std::fs::create_dir_all(&data).unwrap();
+        let (mut t, _) = board();
+        inkboard_core::serial::save(&t.app().ed.doc, &autosave_file()).unwrap();
+
+        let mut t2 = harness((1300.0, 850.0), true);
+        assert_eq!(t2.objects().len(), 3, "setup: the previous board is restored");
+        assert!(t2.app().dirty(), "a restored board is still unsaved");
+
+        press(&mut t2, Keymap::default_for(Action::New)[0]);
+        assert!(confirm_new_is_open(&mut t2), "no confirmation before replacing the restored board");
+        assert_eq!(t2.objects().len(), 3, "nothing replaced yet");
+        assert!(autosave_file().exists(), "the safety copy is kept until the user confirms");
     });
 }
 
@@ -1233,7 +1264,8 @@ fn the_main_menu_groups_the_exports_in_a_sub_menu_that_fits_a_700_px_window() {
     let mut sub: Vec<egui::Rect> =
         rects.into_iter().filter(|r| r.min.x >= menu.max.x - 1.0 && r.width() > 150.0 && r.height() < 40.0 && r.min.y < 640.0).collect();
     sub.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
-    assert_eq!(sub.len(), 6, "entries on the right of the main menu: {sub:?}");
+    // PNG, SVG, PDF, draw.io, Excalidraw, JSON Canvas, Mermaid
+    assert_eq!(sub.len(), 7, "entries on the right of the main menu: {sub:?}");
     let pdf = sub[2].center(); // PNG, SVG, PDF
     t.mv(pdf);
     t.button(pdf, true, egui::Modifiers::NONE);

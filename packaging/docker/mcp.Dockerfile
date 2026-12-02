@@ -8,7 +8,7 @@
 #
 # The server speaks MCP over standard input/output (hence `-i`). `--root /data` confines every file it reads or writes to that folder.
 
-FROM rust:1.99-bookworm AS build
+FROM rust:1.100-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p inkboard-mcp

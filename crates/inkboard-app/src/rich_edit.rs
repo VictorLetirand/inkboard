@@ -69,7 +69,7 @@ fn rich_of(o: &Object, cell: Option<(usize, usize)>) -> Option<RichText> {
             let (r, c) = cell.unwrap_or((0, 0));
             Some(t.cell(r, c).cloned().unwrap_or_default())
         }
-        Kind::Connector(c) => Some(c.label.as_ref().map(|l| l.text.clone()).unwrap_or_default()),
+        Kind::Connector(c) => Some(c.label.as_ref().map_or_default(|l| l.text.clone())),
         _ => None,
     }
 }
@@ -390,7 +390,9 @@ fn format_bar(ui: &mut egui::Ui, app: &App, align: Option<Align>) -> Option<BarA
             }
         }
         ui.separator();
-        ui.label("🖍");
+        // the icon of the highlighter, drawn: no font has the sign everywhere
+        let (mark, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        crate::icons::paint(ui.painter(), "highlighter", mark, ui.visuals().text_color());
         for c in HIGHLIGHTS {
             let on = app.format_active(Format::Highlight(Some(c)));
             if swatch(ui, c, on, "Highlight").clicked() {
@@ -441,7 +443,11 @@ fn editor_layout(app: &mut App, cam: &Cam, dark: bool) -> Option<EditorLayout> {
     };
     let (area, family, size, align, color, no_wrap): (egui::Rect, FontFamily, f32, Align, Color32, bool) = match &o.kind {
         Kind::Box(b) => {
-            let color = if b.geom == BoxGeom::Sticky { Color32::from_rgb(0x1e, 0x1e, 0x1e) } else { col(o.style.stroke, dark, 1.0) };
+            let color = match b.geom {
+                BoxGeom::Sticky => Color32::from_rgb(0x1e, 0x1e, 0x1e),
+                BoxGeom::Text => col(o.style.stroke, dark, 1.0),
+                _ => col(o.style.text_color(dark), dark, 1.0),
+            };
             let area = label_screen_rect(cam, &b.frame, b.label_rect());
             (area, b.label.family, num::f32(b.label.size) * cam.zoom, b.label.align, color, b.geom == BoxGeom::Text)
         }

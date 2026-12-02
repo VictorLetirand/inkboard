@@ -556,6 +556,54 @@ fn a_guest_can_follow_the_host_and_the_stop_button_ends_it() {
     assert_eq!(r.guests[a].app().agent.remote.following, None);
 }
 
+#[test]
+fn a_guest_zooming_into_a_link_changes_nothing_for_the_host_nor_the_board() {
+    let mut r = Room::new();
+    // the host's board: a big object linked to a second page
+    let big = r.host.add_rect(0.0, 0.0, 600.0, 400.0);
+    let first = r.host.app().ed.current.clone();
+    let detail = r.host.app().ed.add_page("Detail");
+    r.host.app().ed.current = first.clone();
+    assert!(r.host.app().ed.set_link(&big, Some(detail.clone())));
+    let a = r.join("Anna", Role::Edit);
+    r.pump(10);
+    let host_pages = r.host.app().ed.doc.pages.clone();
+    let host_view = r.host.app().ed.page().view;
+    // on the guest's side: the option on, the object centred, then a pinch in
+    let g = &mut r.guests[a];
+    g.app().links.zoom_into = true;
+    let guest_first = g.app().ed.doc.pages[0].id.clone();
+    g.app().ed.current = guest_first.clone();
+    let rect = g.app().canvas_rect;
+    g.app().set_view(View { x: f64::from(rect.width()) / 2.0 - 300.0, y: f64::from(rect.height()) / 2.0 - 200.0, zoom: 1.0 });
+    g.h.step();
+    g.mv(rect.center());
+    let can_undo = g.app().ed.can_undo();
+    let mut opened = false;
+    for _ in 0..40 {
+        g.h.event(Event::Zoom(1.15));
+        g.h.step();
+        if g.app().ed.current != guest_first {
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "the guest went into the linked page");
+    r.pump(10);
+    // the trail of pages does not sit under the list of the other participants
+    let (back, people) = {
+        let ctx = r.guests[a].h.ctx.clone();
+        let area = |name: &str| ctx.memory(|m| m.area_rect(eframe::egui::Id::new(name)));
+        (area("back"), area("guest-people"))
+    };
+    assert!(back.is_some() && people.is_some(), "both cards are shown: {back:?} {people:?}");
+    assert!(!back.unwrap().intersects(people.unwrap()), "the trail {back:?} covers the participants {people:?}");
+    assert_eq!(r.host.app().ed.current, first, "the host stayed on its page");
+    assert_eq!(r.host.app().ed.page().view, host_view, "and its view did not move");
+    assert_eq!(r.host.app().ed.doc.pages, host_pages, "the host's board is untouched");
+    assert_eq!(r.guests[a].app().ed.can_undo(), can_undo, "no undo step for the guest");
+}
+
 /* ------------------------------------------------------------------------------------------------------ the agent */
 
 #[test]
@@ -588,7 +636,7 @@ fn save(t: &mut T, name: &str) {
     image.save(out).unwrap();
 }
 
-/// `cargo +1.99.1 test -p inkboard-app capture_lot_p -- --ignored` writes `context/mcp-remote/lot-p-*.png`.
+/// `cargo +1.100.1 test -p inkboard-app capture_lot_p -- --ignored` writes `context/mcp-remote/lot-p-*.png`.
 #[test]
 #[ignore = "writes screenshots"]
 fn capture_lot_p_screenshots() {

@@ -11,6 +11,7 @@ use eframe::egui::{self, Key, Modifiers};
 use inkboard_core::editor::Order;
 use inkboard_core::num;
 use inkboard_core::{Arrowhead, Asset, BgPreset, BoxGeom, Color, Document, Editor, Format, Id, Kind, Label, Object, Page, Pt, Rect, Route, Style, View};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ pub struct ExportFile {
 }
 
 fn static_ext(ext: &str) -> &'static str {
-    ["png", "svg", "pdf", "excalidraw", "canvas"].into_iter().find(|e| *e == ext).unwrap_or("drawio")
+    ["png", "svg", "pdf", "excalidraw", "canvas", "mmd"].into_iter().find(|e| *e == ext).unwrap_or("drawio")
 }
 
 pub enum Dialog {
@@ -58,6 +59,16 @@ pub enum Dialog {
     },
     /// Confirmation before replacing a board that has unsaved changes with a new one.
     ConfirmNew,
+    /// The web address of the object `id`, being typed.
+    WebAddress {
+        id: Id,
+        text: String,
+        error: Option<String>,
+    },
+    /// The question before a web address is opened.
+    OpenAddress {
+        url: inkboard_core::weburl::WebUrl,
+    },
     /// LaTeX formula: insertion, or editing of the object `editing`.
     Formula {
         src: String,
@@ -105,7 +116,7 @@ impl Default for Caches {
 }
 
 /// Below this many objects a linear scan is simpler and just as fast: no spatial index.
-const INDEX_MIN_OBJECTS: usize = 400;
+pub(crate) const INDEX_MIN_OBJECTS: usize = 400;
 
 #[expect(clippy::struct_excessive_bools, reason = "independent UI states (panels, modes, pending actions)")]
 pub struct App {
@@ -139,6 +150,12 @@ pub struct App {
     pub ui_dark: bool,
     /// The style panel shows the layer list.
     pub layers_open: bool,
+    /// Find bar (Ctrl+F), when open.
+    pub search: Option<crate::search_ui::Search>,
+    /// Restore points: folder (empty in tests), clock, window.
+    pub restore: crate::restore_ui::RestoreUi,
+    /// Links from objects to pages: the pages to go back to.
+    pub links: crate::links_ui::Links,
     /// Interface language choice (system language, or forced).
     pub lang_pref: crate::i18n::Pref,
     /// Setting "Use built-in fonts" (the embedded set is also used during any shared session) and the set currently installed.
@@ -173,8 +190,21 @@ pub struct App {
     /// Arrowhead given to the next freehand strokes.
     pub pen_head: Arrowhead,
     pub snap: bool,
+    /// The template waiting for the answer to "Unsaved changes", for "New from template".
+    pub pending_template: Option<crate::templates::Template>,
+    /// The mini-map of the board (View menu).
+    pub minimap: crate::minimap::MiniMap,
+    /// The PDF being imported (desktop only: the web client has no PDF reader).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pdf_job: Option<crate::pdf_ui::PdfJob>,
     pub toast: Option<(String, Instant)>,
     pub dialog: Option<Dialog>,
+    /// The open notice (F1), and whether the key has just been pressed: it is opened once the frame is drawn.
+    pub help: Option<crate::help::Help>,
+    pub help_wanted: bool,
+    /// The notice of the current long touch has been asked for (once per press).
+    pub help_touch_done: bool,
+    pub help_refocus: Option<egui::Id>,
     /// Placement of the text lines by the text editor on the last frame (tests).
     pub editor_probe: Option<crate::rich_edit::EditorProbe>,
     /// Icon library palette.
@@ -203,6 +233,8 @@ pub struct App {
     pub last_paste_at: Option<Instant>,
     pub command_down_at: Option<Instant>,
     pub canvas_size: (f32, f32),
+    /// What the floating cards cover at the top and at the bottom of the canvas, as drawn on the last frame: a fitted view stays clear.
+    pub covered: (f32, f32),
     pub fit_selection_next: bool,
     pub pending_open: Option<PathBuf>,
     pub canvas_rect: egui::Rect,
@@ -214,6 +246,11 @@ pub struct App {
 
 fn autosave_path() -> PathBuf {
     platform::data_dir().join("autosave.inkboard.json")
+}
+
+/// An empty board, named in the language of the interface (a file that is opened keeps its own name).
+fn blank_board() -> Document {
+    Document::new(&t("Untitled"))
 }
 
 impl App {
@@ -259,6 +296,9 @@ impl App {
             keymap_path: None,
             ui_dark: false,
             layers_open: false,
+            search: None,
+            links: crate::links_ui::Links::default(),
+            restore: crate::restore_ui::RestoreUi::new((restore && platform::PERSISTS).then(|| platform::data_dir().join("restore"))),
             lang_pref,
             fonts_pref,
             fonts_embedded,
@@ -267,7 +307,7 @@ impl App {
             ui_demo: String::new(),
             edit_demo: false,
             formula_demo: false,
-            ed: Editor::new(Document::default()),
+            ed: Editor::new(blank_board()),
             sel: Vec::new(),
             tool: Tool::Select,
             tool_lock: false,
@@ -285,8 +325,16 @@ impl App {
             route: Route::Straight,
             pen_head: Arrowhead::None,
             snap: false,
+            pending_template: None,
+            minimap: crate::minimap::MiniMap::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pdf_job: None,
             toast: None,
             dialog: None,
+            help: None,
+            help_wanted: false,
+            help_touch_done: false,
+            help_refocus: None,
             prop_edit: None,
             space_down: false,
             screenshot,
@@ -306,6 +354,7 @@ impl App {
             last_paste_at: None,
             command_down_at: None,
             canvas_size: (1000.0, 700.0),
+            covered: (0.0, 0.0),
             fit_selection_next: false,
             pending_open: None,
             canvas_rect: egui::Rect::ZERO,
@@ -316,18 +365,24 @@ impl App {
         if restore && platform::PERSISTS {
             app.load_keymap();
         }
+        let mut restored = false;
         match open {
             // fonts only exist after the first frame: opening is deferred
             Some(p) => app.pending_open = Some(p),
             None if restore && platform::PERSISTS && app.screenshot.is_none() => {
                 let a = autosave_path();
                 if a.exists() && inkboard_core::serial::load(&a).map(|d| app.ed.reset(d)).is_ok() {
+                    restored = true;
                     app.toast(&t("Previous board restored"));
                 }
             }
             None => {}
         }
         app.saved_rev = app.ed.revision();
+        if restored {
+            // the safety copy is not a saved file: the board stays "unsaved", so that "New" asks before replacing it
+            app.saved_rev = app.saved_rev.wrapping_sub(1);
+        }
         app
     }
 
@@ -337,9 +392,14 @@ impl App {
         match std::fs::read(&kp) {
             Ok(bytes) => match Keymap::decode_text(&bytes).and_then(|text| Keymap::from_json(&text)) {
                 Ok((km, ignored)) => {
-                    self.keymap = km;
+                    let mut notes = Vec::new();
                     if ignored > 0 {
-                        self.toast(&tr!("Shortcuts: {} invalid entries ignored", ignored));
+                        notes.push(tr!("Shortcuts: {} invalid entries ignored", ignored));
+                    }
+                    notes.extend(km.abandoned_notice());
+                    self.keymap = km;
+                    if !notes.is_empty() {
+                        self.toast(&notes.join(" - "));
                     }
                 }
                 Err(e) => self.toast(&tr!("Shortcuts file ignored: {}", e)),
@@ -426,6 +486,7 @@ impl App {
 
     /// "New board": asks first when the current board has content and unsaved changes (the safety copy stays until confirmed).
     pub fn request_new_document(&mut self) {
+        self.pending_template = None;
         if self.dirty() && self.ed.doc.pages.iter().any(|p| !p.objects.is_empty()) {
             self.dialog = Some(Dialog::ConfirmNew);
         } else {
@@ -433,8 +494,39 @@ impl App {
         }
     }
 
+    /// "New from template": as "New board" (the same question when the board has unsaved changes), then the template instead of an
+    /// empty board.
+    pub fn request_new_from_template(&mut self, template: crate::templates::Template) {
+        self.pending_template = Some(template);
+        if self.dirty() && self.ed.doc.pages.iter().any(|p| !p.objects.is_empty()) {
+            self.dialog = Some(Dialog::ConfirmNew);
+        } else {
+            self.start_pending_board();
+        }
+    }
+
+    /// A new board: the template chosen with the question that is being answered, or an empty one.
+    pub fn start_pending_board(&mut self) {
+        self.new_document();
+        if let Some(template) = self.pending_template.take() {
+            self.ed.reset(template.document());
+            self.restore.reset_tracking();
+            self.saved_rev = self.ed.revision();
+            self.fit_pending = true;
+        }
+    }
+
+    /// Ends the import of a PDF, if one is running (the board it was for is replaced). Nothing on the web.
+    pub fn cancel_pdf(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pdf_cancel();
+    }
+
     pub fn new_document(&mut self) {
-        self.ed.reset(Document::default());
+        self.ed.reset(blank_board());
+        self.restore.reset_tracking();
+        self.links.clear();
+        self.cancel_pdf();
         self.path = None;
         self.sel.clear();
         self.textures.clear();
@@ -444,6 +536,11 @@ impl App {
     }
 
     pub fn open_path(&mut self, path: &Path) {
+        // a PDF is not a board: its pages are drawn and added, away from the interface
+        #[cfg(not(target_arch = "wasm32"))]
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            return self.start_pdf_import(path);
+        }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let content = match std::fs::read_to_string(path) {
             Ok(c) => c,
@@ -469,6 +566,9 @@ impl App {
                     Path::new(name).file_stem().and_then(|n| n.to_str()).unwrap_or("Imported").clone_into(&mut doc.name);
                 }
                 self.ed.reset(doc);
+                self.restore.reset_tracking();
+                self.links.clear();
+                self.cancel_pdf();
                 self.sel.clear();
                 self.textures.clear();
                 self.fit_pending = true;
@@ -558,9 +658,30 @@ impl App {
                 let (json, dropped) = inkboard_formats::jsoncanvas::export(page);
                 (Some(json), dropped)
             }
+            "mmd" => {
+                let out = inkboard_formats::mermaid_export::export(page);
+                ((out.nodes > 0).then_some(out.text), out.skipped.total())
+            }
             "svg" | "png" | "pdf" => (inkboard_core::svg::export(&self.ed.doc, page, ids, &self.measurer, &inkboard_core::svg::SvgOptions::default()), 0),
             _ => (None, 0),
         }
+    }
+
+    /// What a Mermaid export leaves out of `page`, in words (`None`: nothing).
+    pub fn mermaid_note(page: &Page) -> Option<String> {
+        let skipped = inkboard_formats::mermaid_export::export(page).skipped;
+        let parts: Vec<String> = [
+            (skipped.freehand, "{} freehand stroke(s)"),
+            (skipped.images, "{} image(s)"),
+            (skipped.tables, "{} table(s)"),
+            (skipped.unlinked_arrows, "{} arrow(s) not linked to two shapes"),
+            (skipped.hidden, "{} object(s) on hidden layers"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, text)| crate::i18n::t(text).replacen("{}", &n.to_string(), 1))
+        .collect();
+        (!parts.is_empty()).then(|| tr!("Mermaid: {} left out ({})", skipped.total(), parts.join(", ")))
     }
 
     /// Builds the files of an export without writing anything; an empty error means "nothing to export".
@@ -633,9 +754,6 @@ impl App {
     /// (the web build downloads each file instead).
     pub fn run_export(&mut self, req: &ExportReq) {
         let (files, dropped) = self.export_files(req);
-        if dropped > 0 {
-            self.toast(&tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped));
-        }
         let ext = req.ext;
         let mime = match ext {
             "png" => "image/png",
@@ -652,12 +770,12 @@ impl App {
             };
             if platform::DOWNLOADS {
                 match platform::download(&f.name, mime, bytes) {
-                    Ok(()) => self.toast(&tr!("Downloaded: {}", f.name)),
+                    Ok(()) => self.report_export(req, dropped, &tr!("Downloaded: {}", f.name)),
                     Err(e) => self.toast(&tr!("Cannot export: {}", e)),
                 }
             } else if let Some(p) = platform::pick_save_path(&f.name, ext, &[ext]) {
                 match std::fs::write(&p, bytes) {
-                    Ok(()) => self.toast(&tr!("Exported: {}", p.display())),
+                    Ok(()) => self.report_export(req, dropped, &tr!("Exported: {}", p.display())),
                     Err(e) => self.toast(&tr!("Cannot export: {}", e)),
                 }
             }
@@ -692,7 +810,34 @@ impl App {
         if !problems.is_empty() {
             msg = format!("{msg} · {}", problems.join(" · "));
         }
-        self.toast(&msg);
+        if problems.is_empty() {
+            self.report_export(req, dropped, &msg);
+        } else {
+            self.toast(&msg);
+        }
+    }
+
+    /// The final message of a successful export, with what the format could not hold: said after the result, so that nothing covers it.
+    pub fn report_export(&mut self, req: &ExportReq, dropped: usize, done: &str) {
+        let note = if dropped == 0 {
+            None
+        } else if req.ext == "mmd" {
+            req.pages.first().and_then(|&i| self.ed.doc.pages.get(i)).and_then(Self::mermaid_note)
+        } else {
+            Some(tr!("JSON Canvas: {} elements that cannot be represented were skipped", dropped))
+        };
+        let web = self.web_address_note(req);
+        let said: Vec<String> = note.into_iter().chain(web).collect();
+        self.toast(&if said.is_empty() { done.to_owned() } else { format!("{done}. {}", said.join(". ")) });
+    }
+
+    /// What an export of `req` leaves out about web addresses: the formats that are a diagram, not a picture, have no place for them.
+    fn web_address_note(&self, req: &ExportReq) -> Option<String> {
+        if !matches!(req.ext, "drawio" | "excalidraw" | "canvas" | "mmd") {
+            return None;
+        }
+        let kept: usize = req.pages.iter().filter_map(|&i| self.ed.doc.pages.get(i)).flat_map(|p| p.objects.iter()).filter(|o| o.url.is_some()).count();
+        (kept > 0).then(|| tr!("{} web address(es) are not kept by this format", kept))
     }
 
     pub fn import_mermaid(&mut self, text: &str, new_board: bool) -> Result<(), String> {
@@ -701,6 +846,9 @@ impl App {
             let mut doc = Document::new("Mermaid");
             doc.pages[0].objects = objs;
             self.ed.reset(doc);
+            self.restore.reset_tracking();
+            self.links.clear();
+            self.cancel_pdf();
             self.path = None;
             self.sel.clear();
             self.fit_pending = true;
@@ -738,8 +886,27 @@ impl App {
     /* --------------------------------------------------- Editing */
 
     pub fn copy_selection(&mut self) {
+        let taken = self.with_frame_contents(&self.sel, true);
+        self.copy_ids(&taken);
+    }
+
+    /// Cut: what a copy takes, except the locked content of a frame, which stays on the board; what goes to the clipboard leaves the
+    /// board in one undo step. A locked object that is itself selected is copied and stays, as before.
+    pub fn cut_selection(&mut self) {
+        let taken = self.with_frame_contents(&self.sel, false);
+        self.copy_ids(&taken);
         let page = self.ed.page();
-        self.clipboard = page.objects.iter().filter(|o| self.sel.contains(&o.id)).cloned().collect();
+        let gone: Vec<Id> = taken.into_iter().filter(|i| page.get(i).is_some_and(|o| !page.is_locked(o))).collect();
+        if !gone.is_empty() {
+            self.ed.remove(&gone);
+        }
+        self.sel.clear();
+    }
+
+    fn copy_ids(&mut self, taken: &[Id]) {
+        let page = self.ed.page();
+        let taken: HashSet<&Id> = taken.iter().collect();
+        self.clipboard = page.objects.iter().filter(|o| taken.contains(&o.id)).cloned().collect();
         self.clipboard_assets = self
             .clipboard
             .iter()
@@ -812,10 +979,13 @@ impl App {
         let page = self.ed.page();
         let b = if only_selection && !self.sel.is_empty() { page.bounds_of(&self.sel) } else { page.content_bounds() };
         let (w, h) = (f64::from(self.canvas_size.0.max(100.0)), f64::from(self.canvas_size.1.max(100.0)));
+        // a margin all around, and more where cards float over the canvas (none in a presentation or a capture)
+        let (top, bottom) = if self.presenting || self.screenshot.is_some() { (0.0, 0.0) } else { self.covered };
+        let (top, bottom) = ((f64::from(top) + 8.0).max(70.0), (f64::from(bottom) + 8.0).max(70.0));
         let view = match b {
             Some(b) => {
-                let z = ((w - 140.0) / b.w.max(1.0)).min((h - 140.0) / b.h.max(1.0)).clamp(0.05, 2.0);
-                View { x: w / 2.0 - b.center().x * z, y: h / 2.0 - b.center().y * z, zoom: z }
+                let z = ((w - 140.0) / b.w.max(1.0)).min((h - top - bottom).max(50.0) / b.h.max(1.0)).clamp(0.05, 2.0);
+                View { x: w / 2.0 - b.center().x * z, y: (top + h - bottom) / 2.0 - b.center().y * z, zoom: z }
             }
             None => View { x: w / 2.0, y: h / 2.0, zoom: 1.0 },
         };
@@ -829,7 +999,7 @@ impl App {
         }
     }
 
-    fn recording_shortcut(&self) -> bool {
+    pub(crate) fn recording_shortcut(&self) -> bool {
         matches!(self.dialog, Some(Dialog::Shortcuts { recording: Some(_), .. }))
     }
 
@@ -838,6 +1008,7 @@ impl App {
         let i = self.ed.doc.pages.iter().position(|p| p.id == self.ed.current).unwrap_or(0).checked_add_signed(d);
         if let Some(next) = i.and_then(|i| self.ed.doc.pages.get(i)).map(|p| p.id.clone()) {
             self.commit_editing();
+            self.links.went_to(&next);
             self.ed.current = next;
             self.sel.clear();
             self.fit_pending = true;
@@ -955,17 +1126,14 @@ impl App {
         if self.presenting {
             return self.present_keys(ctx);
         }
-        if ctx.wants_keyboard_input() || self.editing.is_some() || self.recording_shortcut() {
+        if ctx.wants_keyboard_input() || self.editing.is_some() || self.recording_shortcut() || self.help.is_some() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
                 egui::Event::Copy => self.copy_to_system(ctx),
-                egui::Event::Cut => {
-                    self.copy_to_system(ctx);
-                    self.delete_selection();
-                }
+                egui::Event::Cut => self.cut_to_system(ctx),
                 egui::Event::Paste(text) => {
                     self.last_paste_at = Some(Instant::now());
                     self.paste_event(&text);
@@ -997,7 +1165,11 @@ impl App {
                         Key::ArrowUp => Pt::new(0.0, -step),
                         _ => Pt::new(0.0, step),
                     };
-                    let sel: Vec<Id> = self.sel.iter().filter(|i| self.ed.page().get(i).is_some_and(|o| !self.ed.page().is_locked(o))).cloned().collect();
+                    let mut sel: Vec<Id> = self.sel.iter().filter(|i| self.ed.page().get(i).is_some_and(|o| !self.ed.page().is_locked(o))).cloned().collect();
+                    // a frame takes its content along, unless Ctrl is held
+                    if !m.command {
+                        sel = self.with_frame_contents(&sel, false);
+                    }
                     self.ed.translate(&sel, d);
                 }
                 _ => {}
@@ -1021,7 +1193,13 @@ impl App {
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::SelectAll => self.select_all(),
-            Action::Duplicate => self.sel = self.ed.duplicate(&sel, Pt::new(24.0, 24.0)),
+            Action::Find => self.open_search(),
+            // taken before the shortcuts are read (it must work while typing): this is for the command run another way
+            Action::Help => self.help_wanted = true,
+            Action::Duplicate => {
+                let all = self.with_frame_contents(&sel, true);
+                self.sel = self.ed.duplicate(&all, Pt::new(24.0, 24.0));
+            }
             Action::Delete => self.delete_selection(),
             Action::Group => self.ed.group(&sel),
             Action::Ungroup => self.ed.ungroup(&sel),
@@ -1157,7 +1335,7 @@ impl App {
             println!("objects: {}", self.ed.page().objects.len());
             println!("frame (CPU): mean {avg:.2} ms · median {med:.2} ms · p95 {p95:.2} ms · worst {worst:.2} ms");
             println!("cache rebuild (once per modification): {:.1} ms", self.caches.build_ms);
-            let picks = self.bench.as_ref().map(|b| b.pick_ms.clone()).unwrap_or_default();
+            let picks = self.bench.as_ref().map_or_default(|b| b.pick_ms.clone());
             if !picks.is_empty() {
                 println!("hover (lookup under the pointer): mean {:.3} ms", picks.iter().sum::<f64>() / num::f64_of(picks.len()));
             }
@@ -1309,6 +1487,7 @@ impl eframe::App for App {
         }
         self.poll_platform();
         self.apply_present_request(ctx);
+        crate::help::begin_frame(self, ctx);
         self.guest_frame(ctx);
         #[cfg(all(target_arch = "wasm32", feature = "web-test"))]
         crate::web_test::frame(self);
@@ -1320,6 +1499,7 @@ impl eframe::App for App {
         crate::presence::follow_frame(self, ctx);
         self.shortcuts(ctx);
         self.dropped_files(ctx);
+        self.minimap.shown = None;
         if self.presenting {
             ui::present_overlay(self, ctx);
         } else {
@@ -1328,6 +1508,10 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| crate::tools::canvas(self, ui));
         ui::empty_hint(self, ctx);
         ui::dialogs(self, ctx);
+        crate::search_ui::show(self, ctx);
+        crate::restore_ui::show(self, ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_pdf(ctx);
         crate::join_ui::show(self, ctx);
         if !self.presenting {
             crate::share_ui::show(self, ctx);
@@ -1338,12 +1522,14 @@ impl eframe::App for App {
             crate::pen_test::panel(r, ctx, self.pen_force);
         }
         ui::toast(self, ctx);
+        crate::help::show(self, ctx);
         let title = self.title();
         if title != self.last_title {
             platform::set_title(ctx, &title);
             self.last_title = title;
         }
         self.autosave();
+        self.restore_tick();
         self.screenshot_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.screenshot.is_none() {
             // what is being typed is validated first, then the autosave keeps the work: we let the window close

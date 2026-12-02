@@ -122,7 +122,29 @@ fn clean(s: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
     let s = BR.replace_all(s, "\n");
     let s = TAG.replace_all(&s, "");
-    s.trim().trim_matches('"').replace("&quot;", "\"").replace("#quot;", "\"")
+    decode_entities(&s.trim().trim_matches('"').replace("&quot;", "\"")).trim().to_owned()
+}
+
+/// Mermaid's entity codes (`#quot;`, `#35;`, `#lt;`...), read after the tags were taken out, so that a text that holds `<b>` keeps it.
+/// One left-to-right pass: what a code produces is not read again.
+fn decode_entities(s: &str) -> String {
+    static ENTITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&#(\d{1,7});|#(\d{1,7}|[A-Za-z]{2,6});").unwrap());
+    ENTITY
+        .replace_all(s, |c: &regex::Captures| {
+            let code = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+            let decoded = match code {
+                "quot" => Some('"'),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "apos" => Some('\''),
+                number => number.parse::<u32>().ok().and_then(char::from_u32),
+            };
+            // a code never brings a control character in, except the line break and the tab
+            let decoded = decoded.filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
+            decoded.map_or_else(|| c[0].to_owned(), String::from)
+        })
+        .into_owned()
 }
 
 struct Tok {
@@ -438,7 +460,7 @@ fn node_size(n: &Node, m: &dyn Measurer) -> (BoxGeom, f64, f64) {
         BoxGeom::Diamond => (tw / 0.5 + 24.0).clamp(w, 340.0),
         _ => (tw + 40.0).clamp(w, 300.0),
     };
-    let mut obj = BoxObj { geom, frame: Frame::new(0.0, 0.0, w, h), label: Label::new(&n.label, FONT, Align::Center), lang: None };
+    let mut obj = BoxObj { geom, frame: Frame::new(0.0, 0.0, w, h), label: Label::new(&n.label, FONT, Align::Center), lang: None, is_frame: false };
     for _ in 0..6 {
         let before = obj.frame.h;
         obj.fit(m);
@@ -1409,5 +1431,23 @@ mod tests {
     fn ordinary_nodes_are_kept_around_a_subgraph() {
         let o = objs("flowchart TD\n subgraph S\n  A --> B\n end\n C --> A");
         assert_eq!(boxes(&o).iter().filter(|x| x.0.style.dash != Dash::Dashed && x.1.geom != BoxGeom::Text).count(), 3);
+    }
+
+    #[test]
+    fn entity_codes_are_read_after_the_tags_and_only_once() {
+        assert_eq!(clean("a #lt;b#gt; #amp; #quot;q#quot; #35;"), "a <b> & \"q\" #");
+        // a code never produces another one, and a tag is still a tag
+        assert_eq!(clean("#35;35#59; <i>x</i>"), "#35; x");
+        assert_eq!(clean("#unknown; #99999999999; ok"), "#unknown; #99999999999; ok");
+    }
+
+    #[test]
+    fn a_numeric_html_entity_is_one_entity_and_control_characters_from_codes_are_refused() {
+        assert_eq!(clean("it&#39;s &#35;1"), "it's #1");
+        assert_eq!(clean("a#39;b"), "a'b");
+        for code in ["#0;", "#7;", "#27;", "#127;", "#133;", "&#13;", "&#0;"] {
+            assert_eq!(clean(&format!("x{code}y")), format!("x{code}y"), "{code} must stay as typed");
+        }
+        assert_eq!(clean("a#10;b#9;c"), "a\nb\tc");
     }
 }

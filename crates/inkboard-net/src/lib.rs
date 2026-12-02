@@ -57,7 +57,7 @@ pub mod web_transport;
 mod wire;
 
 pub use cancel::CancelToken;
-pub use config::{InvalidRelayUrl, NetConfig, RelaySetting, default_relay_urls};
+pub use config::{Identity, InvalidRelayUrl, NetConfig, RelaySetting, default_relay_urls};
 #[cfg(not(target_arch = "wasm32"))]
 pub use diagnose::{Diagnosis, GatewayKind, classify_gateway, diagnose_relay};
 pub use ticket::{addr_to_hints, ticket_to_addr};

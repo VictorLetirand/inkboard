@@ -346,7 +346,7 @@ impl Run {
     /// still receiving (no board yet, or behind the host's last modification): it is late, not wrong. "Diverged" is a guest that
     /// has caught up with the host's last modification (or is on a good link) and holds another board: a bug.
     fn convergence(&self) -> (usize, usize, usize) {
-        let (digest, seq) = self.host.as_ref().map(|h| (h.digest.as_str(), h.seq_final)).unwrap_or_default();
+        let (digest, seq) = self.host.as_ref().map_or_default(|h| (h.digest.as_str(), h.seq_final));
         let (mut ok, mut bad, mut away) = (0, 0, 0);
         for g in self.all() {
             let in_session = g.joins > 0 && !g.digest.is_empty() && g.end != "left" && !g.end.starts_with("closed") && !g.end.starts_with("refused");
@@ -500,9 +500,7 @@ fn cmd_report(dir: &Path) -> Result<(), String> {
     }
     let bad_guests: Vec<String> = run
         .all()
-        .filter(|g| {
-            g.joins > 0 && g.digest != run.host.as_ref().map(|h| h.digest.clone()).unwrap_or_default() && !g.end.starts_with("closed") && g.end != "left"
-        })
+        .filter(|g| g.joins > 0 && g.digest != run.host.as_ref().map_or_default(|h| h.digest.clone()) && !g.end.starts_with("closed") && g.end != "left")
         .map(|g| format!("{} (objects {}, pending {}, seq {}, end {})", g.name, g.objects, g.pending, g.last_seq, g.end))
         .collect();
     if !bad_guests.is_empty() {

@@ -31,6 +31,8 @@
       #error-detail { max-width: 640px; white-space: pre-wrap; word-break: break-word; font: 12px monospace; color: #777; }
     </style>
     <script>
+      // F1 opens the notices of the application: the browser must not open its own help instead
+      window.addEventListener("keydown", function (e) { if (e.key === "F1") e.preventDefault(); }, true);
       // pick the language of the messages of this page (the application chooses its own from the same setting)
       document.documentElement.lang = (navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en";
       // shows the error panel instead of the loading screen: case "webgl" (nothing to draw with), "old" (browser too old), "other" (detail)

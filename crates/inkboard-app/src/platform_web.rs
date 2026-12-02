@@ -352,3 +352,11 @@ pub fn random_seed() -> u64 {
     // no crypto (very old browser): the clock and a random float are better than a constant
     ((js_sys::Date::now() as u64) ^ ((js_sys::Math::random() * 9.0e15) as u64)) | 1
 }
+
+/// Opens an address in a new tab that cannot reach this page (`noopener`) and is not told where it came from (`noreferrer`). Only called
+/// for an address that passed `inkboard_core::weburl::check`, after the person confirmed it.
+pub fn open_url(_ctx: &eframe::egui::Context, url: &str) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
+    }
+}

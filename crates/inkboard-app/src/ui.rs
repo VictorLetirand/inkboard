@@ -107,6 +107,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             let mut confirmed = false;
             let mut cancelled = false;
             modal(t("Unsaved changes")).show(ctx, |ui| {
+                crate::help::mark_area(ui, "dialog.confirm-new");
                 ui.label(t("This board has unsaved changes. Start a new board anyway?"));
                 ui.horizontal(|ui| {
                     confirmed = ui.button(t("New board")).clicked();
@@ -114,18 +115,25 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 });
             });
             if confirmed {
-                app.new_document();
-            } else if !cancelled {
+                app.start_pending_board();
+            } else if cancelled {
+                app.pending_template = None;
+            } else {
                 keep = Some(Dialog::ConfirmNew);
             }
         }
+        Dialog::WebAddress { id, text, error } => keep = web_address_dialog(app, ctx, id, text, error),
+        Dialog::OpenAddress { url } => keep = open_address_dialog(ctx, url),
         Dialog::RenamePage { id, mut name } => {
             let mut open = true;
             let mut accepted = false;
             modal(t("Rename page")).open(&mut open).collapsible(false).show(ctx, |ui| {
+                crate::help::mark_area(ui, "dialog.rename-page");
                 let r = ui.text_edit_singleline(&mut name);
+                // Enter takes the focus away from the field: that is read before the focus is asked for again
+                let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 r.request_focus();
-                if ui.button("OK").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                if ui.button("OK").clicked() || entered {
                     accepted = true;
                 }
             });
@@ -143,11 +151,84 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// The web address of an object, being typed; returns the dialog when it stays open (an address that is refused is said, not kept).
+fn web_address_dialog(app: &mut App, ctx: &egui::Context, id: Id, mut text: String, mut error: Option<String>) -> Option<Dialog> {
+    let (mut accepted, mut cancelled) = (false, false);
+    modal(t("Web address")).collapsible(false).default_width(460.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.web");
+        ui.label(t("Clicking the object will ask before opening this address in your browser. Only http:// and https:// addresses are accepted."));
+        let field =
+            ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY).hint_text("https://").char_limit(inkboard_core::weburl::MAX_URL_LEN));
+        // Enter takes the focus away from the field: that is read before the focus is asked for again
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        if let Some(e) = &error {
+            ui.colored_label(Color32::from_rgb(0xe0, 0x31, 0x31), e);
+        }
+        ui.horizontal(|ui| {
+            accepted = ui.button("OK").clicked() || entered;
+            cancelled = ui.button(t("Cancel")).clicked();
+        });
+    });
+    cancelled |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if accepted {
+        match app.set_web_address(&id, &text) {
+            Ok(()) => None,
+            Err(why) => {
+                error = Some(why);
+                Some(Dialog::WebAddress { id, text, error })
+            }
+        }
+    } else if cancelled {
+        None
+    } else {
+        Some(Dialog::WebAddress { id, text, error })
+    }
+}
+
+/// The question before a web address is opened: the site in large letters, the whole address below, and *Cancel* has the focus. Nothing
+/// is opened without a click on *Open*.
+fn open_address_dialog(ctx: &egui::Context, url: inkboard_core::weburl::WebUrl) -> Option<Dialog> {
+    let (mut confirmed, mut cancelled) = (false, false);
+    modal(t("Open a web address?")).collapsible(false).default_width(480.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.open-address");
+        ui.label(t("This opens your browser on the site below. Check the name of the site: it tells you where you will go."));
+        ui.add_space(4.0);
+        ui.label(ERich::new(&url.host).strong().size(18.0));
+        if let Some(written) = &url.written_host {
+            ui.label(tr!("Written as: {}", written));
+        }
+        ui.add_space(4.0);
+        ui.label(t("The whole address:"));
+        ui.add(egui::Label::new(ERich::new(&url.text).monospace()).wrap().selectable(true));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let cancel = ui.button(t("Cancel"));
+            if ui.memory(|m| m.focused().is_none()) {
+                cancel.request_focus();
+            }
+            cancelled = cancel.clicked();
+            confirmed = ui.button(t("Open")).clicked();
+        });
+    });
+    cancelled |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if confirmed {
+        crate::platform::open_url(ctx, &url.text);
+        None
+    } else if cancelled {
+        None
+    } else {
+        Some(Dialog::OpenAddress { url })
+    }
+}
 /// Mermaid import dialog; returns it when it stays open.
 fn mermaid_dialog(app: &mut App, ctx: &egui::Context, mut text: String, mut new_board: bool, mut error: Option<String>) -> Option<Dialog> {
     let mut open = true;
     let mut generate = false;
     modal(t("Import Mermaid")).open(&mut open).collapsible(false).default_width(520.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.mermaid");
         ui.label(t("flowchart / graph, stateDiagram, sequenceDiagram, classDiagram or erDiagram. The layout is automatic."));
         ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_rows(14).desired_width(f32::INFINITY));
         ui.radio_value(&mut new_board, false, t("Add to this board"));
@@ -188,6 +269,7 @@ fn export_dialog(app: &mut App, ctx: &egui::Context, ext: &'static str, mut page
     let mut go = false;
     let mut cancel = false;
     modal(title).open(&mut open).collapsible(false).default_width(380.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.export");
         if can_select {
             ui.checkbox(&mut selection_only, t("Selection only (current page)"));
         }
@@ -265,6 +347,7 @@ fn formula_dialog(app: &mut App, ctx: &egui::Context, mut src: String, editing: 
     let mut accepted = false;
     let title = if editing.is_some() { t("Edit formula") } else { t("Insert a formula") };
     modal(title).open(&mut open).collapsible(false).default_width(460.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.formula");
         ui.label(t("LaTeX source (math mode): \\frac{a}{b}, x^2, \\sqrt{x}, \\sum, \\int, \\begin{pmatrix}…"));
         ui.add(egui::TextEdit::multiline(&mut src).code_editor().desired_rows(3).desired_width(f32::INFINITY));
         ui.separator();
@@ -298,6 +381,10 @@ fn formula_dialog(app: &mut App, ctx: &egui::Context, mut src: String, editing: 
 /// Shortcut settings window: list by group, adding (records the next key press), removal, reset.
 fn shortcuts_dialog(app: &mut App, ctx: &egui::Context, mut filter: String, mut recording: Option<Action>) -> Option<Dialog> {
     let mut open = true;
+    // Escape closes the window, unless it is what ends the recording of a shortcut
+    if recording.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
     // recording: the next combination pressed is assigned to the action
     if let Some(a) = recording {
         let pressed = ctx.input(|i| {
@@ -324,6 +411,7 @@ fn shortcuts_dialog(app: &mut App, ctx: &egui::Context, mut filter: String, mut 
         }
     }
     modal(t("Keyboard shortcuts")).open(&mut open).collapsible(false).default_width(520.0).default_height(560.0).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.shortcuts");
         ui.horizontal(|ui| {
             ui.label(t("Filter:"));
             ui.text_edit_singleline(&mut filter);

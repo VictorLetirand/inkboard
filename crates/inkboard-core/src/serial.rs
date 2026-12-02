@@ -17,7 +17,9 @@ pub fn is_native_format(format: &str) -> bool {
     format == FORMAT || format == LEGACY_FORMAT
 }
 /// Highest version read. Written only when the board needs it (see [`required_version`]); otherwise 2.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+/// Version written by a board that uses a field of version 3 but no link.
+const V3: u32 = 3;
 /// Version written by a board that uses none of the fields added after it.
 const BASE_VERSION: u32 = 2;
 
@@ -70,7 +72,8 @@ pub fn to_json(doc: &Document, pretty: bool) -> String {
     r.expect("serializing a document cannot fail")
 }
 
-/// Version a document must be written with: 3 when it uses a field added after version 2, otherwise 2 (the file is then identical to before).
+/// Version a document must be written with: 4 when an object has a page link, a web address or is a frame, else 3 when it uses a field added after version 2, otherwise 2
+/// (the file is then identical to before). Version 3 is not reused for links: a build that reads 3 would lose them without saying so.
 ///
 /// Every optional field added to the model must be listed here (same predicate as its `skip_serializing_if`).
 #[must_use]
@@ -95,7 +98,15 @@ pub fn required_version(doc: &Document) -> u32 {
                 Kind::Table(_) => false,
             }
     });
-    if needs_v3 { VERSION } else { BASE_VERSION }
+    let has_v4_field =
+        doc.pages.iter().flat_map(|p| p.objects.iter()).any(|o| o.link.is_some() || o.url.is_some() || matches!(&o.kind, Kind::Box(b) if b.is_frame));
+    if has_v4_field {
+        VERSION
+    } else if needs_v3 {
+        V3
+    } else {
+        BASE_VERSION
+    }
 }
 
 /// Removes a UTF-8 byte order mark (written by Notepad and PowerShell 5): neither JSON nor the text formats accept it.
@@ -139,6 +150,12 @@ pub fn sanitize(doc: &mut Document) {
         for o in &mut page.objects {
             if !layer_ids.contains(&o.layer) {
                 o.layer = main.clone();
+            }
+        }
+        // an address is kept only if it is one that may be opened, and never beside a page link
+        for o in &mut page.objects {
+            if o.url.as_deref().is_some_and(|u| o.link.is_some() || crate::weburl::check(u).is_err()) {
+                o.url = None;
             }
         }
         let ids: HashSet<Id> = page.objects.iter().map(|o| o.id.clone()).collect();
@@ -304,9 +321,91 @@ mod tests {
     }
 
     #[test]
-    fn version_3_is_read_and_version_4_is_too_new() {
+    fn version_4_is_read_and_version_5_is_too_new() {
         assert!(from_json(r#"{"format":"inkboard","version":3,"document":{"name":"x","pages":[]}}"#).is_ok());
-        assert!(matches!(from_json(r#"{"format":"inkboard","version":4,"document":{"name":"x","pages":[]}}"#), Err(LoadError::TooNew(4))));
+        assert!(from_json(r#"{"format":"inkboard","version":4,"document":{"name":"x","pages":[]}}"#).is_ok());
+        assert!(matches!(from_json(r#"{"format":"inkboard","version":5,"document":{"name":"x","pages":[]}}"#), Err(LoadError::TooNew(5))));
+    }
+
+    fn linked_document() -> Document {
+        let mut d = Document::new("links");
+        d.pages.push(crate::model::Page::new("Detail"));
+        let detail = d.pages[1].id.clone();
+        let mut o = Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 10.0, 10.0), Style::default(), Label::default());
+        o.link = Some(detail);
+        d.pages[0].objects.push(o);
+        d
+    }
+
+    #[test]
+    fn a_link_makes_the_file_version_4_and_only_a_link_does() {
+        let linked = linked_document();
+        assert_eq!(version_of(&linked), "4");
+        assert!(to_json(&linked, false).contains(r#""link":"#));
+        // a link wins over the older optional fields, and without it the same board is still written as before
+        let mut shadowed = linked.clone();
+        shadowed.pages[0].objects[0].style.shadow = true;
+        assert_eq!(version_of(&shadowed), "4");
+        shadowed.pages[0].objects[0].link = None;
+        assert_eq!(version_of(&shadowed), "3");
+        let mut plain = linked;
+        plain.pages[0].objects[0].link = None;
+        assert_eq!(version_of(&plain), "2");
+        assert!(!to_json(&plain, false).contains(r#""link":"#), "an unlinked object writes no link field");
+    }
+
+    #[test]
+    fn a_frame_makes_the_file_version_4_and_survives_the_round_trip() {
+        let mut d = Document::new("frames");
+        let mut o = Object::new_box(crate::BoxGeom::Rect, crate::Frame::new(0.0, 0.0, 100.0, 80.0), crate::Style::default(), crate::Label::default());
+        d.pages[0].objects.push(o.clone());
+        assert_eq!(version_of(&d), "2", "a rectangle that is not a frame is written as before");
+        assert!(!to_json(&d, false).contains("is_frame"));
+        if let Kind::Box(b) = &mut o.kind {
+            b.is_frame = true;
+        }
+        d.pages[0].objects[0] = o;
+        assert_eq!(version_of(&d), "4");
+        let text = to_json(&d, false);
+        assert!(text.contains(r#""is_frame":true"#), "{text}");
+        assert_eq!(from_json(&text).unwrap(), d);
+    }
+
+    #[test]
+    fn a_web_address_makes_the_file_version_4_and_a_hostile_one_is_not_kept() {
+        let mut d = Document::new("web");
+        let o = Object::new_box(crate::BoxGeom::Rect, crate::Frame::new(0.0, 0.0, 100.0, 80.0), crate::Style::default(), crate::Label::default());
+        d.pages[0].objects.push(o);
+        assert_eq!(version_of(&d), "2");
+        assert!(!to_json(&d, false).contains(r#""url""#));
+        d.pages[0].objects[0].url = Some("https://example.com/a".to_owned());
+        assert_eq!(version_of(&d), "4");
+        let text = to_json(&d, false);
+        assert!(text.contains(r#""url":"https://example.com/a""#), "{text}");
+        assert_eq!(from_json(&text).unwrap(), d);
+        // a file that carries what must never be opened: the address is dropped, the rest is kept
+        for bad in
+            ["javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com/", "https://exa mple.com", "https://example.com/\n", "https://x.com/{}"]
+        {
+            let hostile = text.replace("https://example.com/a", &bad.replace('\n', "\\n"));
+            let back = from_json(&hostile).unwrap();
+            assert_eq!(back.pages[0].objects.len(), 1, "{bad:?}");
+            assert_eq!(back.pages[0].objects[0].url, None, "{bad:?} must not be kept");
+        }
+        // and an object that has a page link as well keeps the link only
+        let mut both = d.clone();
+        both.pages[0].objects[0].link = Some(Id::from("page"));
+        assert_eq!(from_json(&to_json(&both, false)).unwrap().pages[0].objects[0].url, None);
+    }
+
+    #[test]
+    fn a_link_survives_the_round_trip_and_an_old_file_has_none() {
+        let linked = linked_document();
+        let back = from_json(&to_json(&linked, false)).unwrap();
+        assert_eq!(back, linked);
+        let old = r#"{"format":"inkboard","version":2,"document":{"name":"old","pages":[{"id":"p","name":"P","layers":[{"id":"main","name":"L","visible":true,"locked":false}],"objects":[{"id":"o","kind":{"type":"box","geom":"rect","frame":{"x":0,"y":0,"w":5,"h":5,"angle":0},"label":{"size":16}}}]}]}}"#;
+        let doc = from_json(old).unwrap();
+        assert_eq!(doc.pages[0].objects[0].link, None);
     }
 
     #[test]

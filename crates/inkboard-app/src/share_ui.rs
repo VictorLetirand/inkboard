@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::presence::{Participant, ParticipantKind, PresenceState, RemoteGhost, RemotePerson};
 use crate::session_host::{
-    HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult, load_display_name, save_display_name,
-    world_point,
+    DEFAULT_WEB_PAGE, ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult,
+    host_text, load_display_name, save_display_name, web_link_on, world_point,
 };
 use crate::theme;
 use crate::tools::Drag;
@@ -129,19 +129,10 @@ impl Share {
 
 /* ------------------------------------------------------------------------------------------------------- start / stop */
 
-/// Address of the Inkboard web page a browser guest opens (published on GitHub Pages); `INKBOARD_WEB_URL` replaces it (tests on a local network).
-const DEFAULT_WEB_PAGE: &str = "https://victorletirand.github.io/inkboard/";
-
-/// The link a browser guest opens for the native link `inkboard://join/<ticket>`: `<page>#<ticket>` (the ticket stays after the `#`, which a
-/// browser never sends to the server).
+/// The browser link of a native link, on the published page unless `INKBOARD_WEB_URL` names another one (tests on a local network).
 fn web_link(native: &str) -> Option<String> {
     let page = std::env::var("INKBOARD_WEB_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| DEFAULT_WEB_PAGE.to_owned());
     web_link_on(&page, native)
-}
-
-fn web_link_on(page: &str, native: &str) -> Option<String> {
-    let ticket = native.strip_prefix("inkboard://join/").or_else(|| native.strip_prefix("inkboard://join#"))?;
-    Some(format!("{}#{ticket}", page.trim().trim_end_matches('#')))
 }
 
 /// The address as given to the links: with "relays only", the direct (IP) addresses of this computer are left out.
@@ -212,6 +203,7 @@ fn poll_start(app: &mut App, ctx: &egui::Context) {
 /// The network side is open: the session starts on the current board.
 fn begin_host(app: &mut App, transport: Box<dyn HostTransport>, addr: HostAddress) {
     let cfg = HostConfig {
+        text: host_text,
         host_name: crate::session_host::sanitize_name(&app.share.host_name, &t("Host")),
         max_participants: app.share.max_participants,
         auto_accept_view: app.share.auto_accept_view,
@@ -279,7 +271,7 @@ fn send_host_gesture(app: &mut App, now: u64) {
     let ids: Vec<Id> = match &app.drag {
         Some(Drag::Move { orig, .. } | Drag::Resize { orig, .. } | Drag::Rotate { orig, .. }) => orig.iter().map(|o| o.id.clone()).collect(),
         Some(Drag::Endpoint { orig, .. } | Drag::Via { orig, .. }) => vec![orig.id.clone()],
-        _ => app.prop_edit.as_ref().map(|v| v.iter().map(|o| o.id.clone()).collect()).unwrap_or_default(),
+        _ => app.prop_edit.as_ref().map_or_default(|v| v.iter().map(|o| o.id.clone()).collect()),
     };
     if ids.is_empty() {
         gesture.last_sent.clear();
@@ -406,7 +398,7 @@ fn refresh_remote(app: &mut App, members: &[MemberView]) {
         let Some(m) = members.iter().find(|m| m.id.0 == *id) else { continue };
         p.state.participant.name.clone_from(&m.name);
         p.state.participant.color = Color32::from_rgb(m.color.0, m.color.1, m.color.2);
-        let sel = app.share.remote.get(&ParticipantId(*id)).map(|r| r.selection.as_slice()).unwrap_or_default();
+        let sel = app.share.remote.get(&ParticipantId(*id)).map_or_default(|r| r.selection.as_slice());
         p.state.selection = sel.iter().filter_map(|i| page.get(i)).map(|o| page.bounds(o)).collect();
     }
 }
@@ -417,6 +409,7 @@ fn refresh_remote(app: &mut App, members: &[MemberView]) {
 pub fn title_button(app: &mut App, ui: &mut egui::Ui) {
     let running = app.share.is_running();
     let resp = theme::text_button(ui, &t("Share"));
+    crate::help::mark(ui, resp.rect, "Share");
     if resp.on_hover_text(t("Invite people to this board")).clicked() {
         app.share.open = !app.share.open;
     }
@@ -474,7 +467,7 @@ fn relays_dir(share: &Share) -> std::path::PathBuf {
 
 /// Draws the consent window (when somebody waits) and the Share window (when open). Call after the application frame.
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let pending: Vec<PendingView> = app.share.host.as_ref().map(SessionHost::pending).unwrap_or_default();
+    let pending: Vec<PendingView> = app.share.host.as_ref().map_or_default(SessionHost::pending);
     if !pending.is_empty() || app.share.open {
         let mut acts: Vec<Act> = Vec::new();
         if !pending.is_empty() {
@@ -497,6 +490,7 @@ fn consent_window(ctx: &egui::Context, pending: &[PendingView], acts: &mut Vec<A
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
+            crate::help::mark_area(ui, "area.share");
             for p in pending {
                 ui.label(RichText::new(tr!("{} wants to join", p.name)).strong());
                 let kind = if p.key_role == Role::Edit { t("Edit link") } else { t("Read-only link") };
@@ -521,7 +515,7 @@ fn consent_window(ctx: &egui::Context, pending: &[PendingView], acts: &mut Vec<A
 fn share_window(app: &mut App, ctx: &egui::Context, acts: &mut Vec<Act>) {
     let mut open = true;
     let running = app.share.is_running();
-    let members: Vec<MemberView> = app.share.host.as_ref().map(SessionHost::members).unwrap_or_default();
+    let members: Vec<MemberView> = app.share.host.as_ref().map_or_default(SessionHost::members);
     let published = app.share.addr.as_ref().map(|a| published_address(a, app.share.relays_only));
     // "relays only" with no relay known yet: a link would reach nobody, so none is offered
     let waiting_for_relay = app.share.relays_only && published.as_ref().is_some_and(|a| a.relays.is_empty());
@@ -545,7 +539,7 @@ fn share_window(app: &mut App, ctx: &egui::Context, acts: &mut Vec<Act>) {
         .resizable(false)
         .open(&mut open)
         .default_width(380.0)
-        .show(ctx, |ui| {
+        .show(ctx, |ui| { crate::help::mark_area(ui, "area.share");
             if share.net.is_none() && !running {
                 ui.label(t("Sharing is not available in this build."));
                 return;
@@ -680,7 +674,7 @@ fn participant_row(ui: &mut egui::Ui, share: &mut Share, following: Option<u32>,
             }
         } else {
             let away = if m.connected { String::new() } else { format!(" {}", t("(away)")) };
-            let editing = if m.editing.is_some() { format!(" ✎ {}", t("editing")) } else { String::new() };
+            let editing = if m.editing.is_some() { format!(" · {}", t("editing")) } else { String::new() };
             ui.label(format!("{}{away}{editing}", m.name));
             if ui.small_button(t("Rename")).clicked() {
                 share.renaming = Some((m.id, m.name.clone()));

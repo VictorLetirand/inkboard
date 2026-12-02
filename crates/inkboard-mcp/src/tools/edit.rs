@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// Tools exposed by this module (`delete_object` is an existing tool whose `ids` form is handled here).
-pub(super) const NAMES: &[&str] = &["find_objects", "move_objects", "arrange_objects", "manage_pages", "duplicate_objects"];
+pub(super) const NAMES: &[&str] = &["find_objects", "move_objects", "arrange_objects", "manage_pages", "duplicate_objects", "point_to_page"];
 /// Those that do not modify the board.
 pub(super) const READ_ONLY: &[&str] = &["find_objects"];
 
@@ -335,7 +335,7 @@ pub(super) fn full(doc: &Document, z: usize, o: &Object) -> Value {
 fn searchable(o: &Object) -> String {
     match &o.kind {
         Kind::Box(b) => b.label.text.to_plain(),
-        Kind::Connector(c) => c.label.as_ref().map(|l| l.text.to_plain()).unwrap_or_default(),
+        Kind::Connector(c) => c.label.as_ref().map_or_default(|l| l.text.to_plain()),
         Kind::Table(t) => t.cells.iter().map(RichText::to_plain).collect::<Vec<_>>().join("\n"),
         Kind::Image(i) => i.latex.clone().unwrap_or_default(),
         Kind::Pen(_) => String::new(),
@@ -900,14 +900,35 @@ fn grid(ed: &mut Editor, a: &Value, ids: &[Id], out: &mut Value) -> Res<()> {
     Ok(())
 }
 
+/// The pages of a board as `{number, name, objects}`; a page that objects lead to (see `point_to_page`) adds `linked_from`:
+/// `[{page, id}]`, the page number and the id of each such object.
+pub(super) fn pages_listing(doc: &inkboard_core::Document) -> Vec<Value> {
+    doc.pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut v = json!({"number": i + 1, "name": p.name, "objects": p.objects.len()});
+            let from: Vec<Value> = doc
+                .pages
+                .iter()
+                .enumerate()
+                .flat_map(|(n, q)| q.objects.iter().filter(|o| o.link.as_ref() == Some(&p.id)).map(move |o| json!({"page": n + 1, "id": o.id.0})))
+                .collect();
+            if !from.is_empty() {
+                v["linked_from"] = json!(from);
+            }
+            v
+        })
+        .collect()
+}
+
 fn manage_pages(ed: &mut Editor, a: &Value) -> Res<Value> {
     let action = s(a, "action")?;
     if !["rename", "delete", "list"].contains(&action) {
         return Err(format!("unknown action \"{action}\" (rename, delete, list)"));
     }
     if action == "list" {
-        let pages: Vec<Value> = ed.doc.pages.iter().enumerate().map(|(i, p)| json!({"number": i + 1, "name": p.name, "objects": p.objects.len()})).collect();
-        return Ok(json!({"pages": pages}));
+        return Ok(json!({"pages": pages_listing(&ed.doc)}));
     }
     // `apply` already resolved `page` into the current page; refuse to guess which page is meant
     if a.get("page").is_none() {
@@ -933,6 +954,43 @@ fn manage_pages(ed: &mut Editor, a: &Value) -> Res<Value> {
         richtext::add_warnings(&mut out, vec![format!("another page is already named \"{name}\": refer to pages by number")]);
     }
     Ok(out)
+}
+
+/// The page a tool argument designates (a number from 1, or a name; a number written as text counts as the number).
+fn page_named<'a>(ed: &'a Editor, spec: &Value) -> Res<&'a inkboard_core::Page> {
+    let pages = &ed.doc.pages;
+    let found = match spec {
+        Value::Number(n) => n.as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1)).and_then(|i| pages.get(i)),
+        Value::String(name) => {
+            pages.iter().find(|p| &p.name == name).or_else(|| name.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| pages.get(i)))
+        }
+        _ => None,
+    };
+    found.ok_or_else(|| format!("page not found ({spec}); the board has {} page(s)", pages.len()))
+}
+
+fn point_to_page(ed: &mut Editor, a: &Value) -> Res<Value> {
+    let id = find(ed, s(a, "id")?)?.id.clone();
+    let remove = a.get("remove").and_then(Value::as_bool).unwrap_or(false);
+    let to = a.get("to").filter(|v| !v.is_null());
+    let target = match (to, remove) {
+        (Some(_), true) => return Err("give `to` or `remove`, not both".into()),
+        (None, false) => return Err("give `to` or `remove`: the target page, or true to remove the link".into()),
+        (Some(spec), false) => Some(page_named(ed, spec)?.id.clone()),
+        (None, true) => None,
+    };
+    if target.as_ref() == Some(&ed.current) {
+        return Err("an object cannot lead to its own page: pick another page than the object's (same page)".into());
+    }
+    let page = ed.page();
+    if page.get(&id).is_some_and(|o| page.is_locked(o)) {
+        return Err("the object is locked: unlock it first (update_object with locked false)".into());
+    }
+    if !ed.set_link(&id, target.clone()) {
+        return Err("the link was refused (the board is read-only)".into());
+    }
+    let linked = target.and_then(|t| ed.doc.pages.iter().position(|p| p.id == t).map(|i| json!({"number": i + 1, "name": ed.doc.pages[i].name})));
+    Ok(json!({"id": id.0, "linked_to": linked.unwrap_or(Value::Null)}))
 }
 
 fn duplicate_objects(ed: &mut Editor, a: &Value) -> Res<Value> {
@@ -985,9 +1043,14 @@ pub(super) fn specs() -> Vec<Value> {
                 "cell": {"type": "string", "enum": ["max", "fit"], "description": "grid only: max (default) or fit."},
                 "align": {"type": "string", "enum": ["center", "start"], "description": "grid only: placement inside the cell (default center)."}}), &["ids", "action"])}),
         json!({"name": "manage_pages",
-            "description": "Lists, renames or deletes pages (add_page creates them). `list` returns number, name and object count. `rename` and `delete` need `page` (number from 1, or name); rename also needs `name`. The last page of a board cannot be deleted; deleting a page deletes its objects.",
+            "description": "Lists, renames or deletes pages (add_page creates them). `list` returns number, name and object count, and `linked_from` (the page number and id of each object that leads to the page, see point_to_page) for a page that is linked. `rename` and `delete` need `page` (number from 1, or name); rename also needs `name`. The last page of a board cannot be deleted; deleting a page deletes its objects.",
             "inputSchema": obj(json!({"path": path_prop(), "page": page_prop(), "action": {"type": "string", "enum": ["rename", "delete", "list"]},
                 "name": {"type": "string", "description": "New name (rename), 120 characters at most."}}), &["action"])}),
+        json!({"name": "point_to_page",
+            "description": "Makes an object lead to another page of the board, or removes that link. In the application a small arrow on the object opens the page, and with the option *Zoom into links* zooming in on a large linked object shows that page inside it, then opens it without a jump: use it for an overview whose blocks each have their detail page.             `id` is the object (on `page`, default the first); `to` is the target page (number from 1, or name); `remove` true removes the link instead. A link replaces the web address of the object, if it had one. The target must be another page than the object's own; a locked object keeps its state (unlock it first).             Returns `linked_to` {number, name}, or null after a removal. `describe_board` with detail \"full\" gives `link` for a linked object ({page, name}; {page: null, broken: true} if the page was deleted).",
+            "inputSchema": obj(json!({"path": path_prop(), "page": page_prop(), "id": {"type": "string", "description": "The object to link."},
+                "to": {"type": ["integer", "string"], "description": "Target page: number from 1, or name."},
+                "remove": {"type": "boolean", "description": "true: remove the link (not with `to`)."}}), &["id"])}),
         json!({"name": "duplicate_objects",
             "description": "Copies objects, each copy shifted by (dx, dy) from the previous one (default 40, 40; `count` copies, default 1, 50 at most). Connectors between copied objects are copied and linked to the copies; a connector linked to an object that is not copied becomes free in the copy. Groups are copied as new groups. Returns `sources` (copied ids in page order) and `ids` (new ids: copy 1 in the order of `sources`, then copy 2...).",
             "inputSchema": obj(json!({"path": path_prop(), "page": page_prop(), "ids": ids("to copy"),
@@ -1004,6 +1067,7 @@ pub(super) fn apply(ed: &mut Editor, name: &str, a: &Value) -> Option<Res<Value>
         "arrange_objects" => arrange_objects(ed, a),
         "manage_pages" => manage_pages(ed, a),
         "duplicate_objects" => duplicate_objects(ed, a),
+        "point_to_page" => point_to_page(ed, a),
         // intercepts the existing tool to accept `ids` (the historical arm in `tools.rs` is no longer reached)
         "delete_object" => delete_objects(ed, a),
         _ => return None,

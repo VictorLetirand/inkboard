@@ -200,7 +200,7 @@ fn printable(s: &str) -> String {
 
 fn summarize(d: &Diagnosis, port: u16) -> String {
     let status = d.http_status.map_or_else(|| "no HTTP status".to_owned(), |s| format!("HTTP {s}"));
-    let server = d.server_header.as_deref().map(|s| format!(" (Server: {s})")).unwrap_or_default();
+    let server = d.server_header.as_deref().map_or_default(|s| format!(" (Server: {s})"));
     let tls = match d.tls_trusted {
         Some(true) => ", certificate trusted",
         Some(false) => ", certificate NOT trusted by public roots",

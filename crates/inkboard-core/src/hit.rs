@@ -21,7 +21,7 @@ impl Page {
             Kind::Connector(c) => self
                 .connector_path_with(c, get)
                 .and_then(Rect::from_points)
-                .unwrap_or_else(|| c.via.first().map(|p| Rect::new(p.x, p.y, 0.0, 0.0)).unwrap_or_default())
+                .unwrap_or_else(|| c.via.first().map_or_default(|p| Rect::new(p.x, p.y, 0.0, 0.0)))
                 .expand(m + 6.0),
         }
     }

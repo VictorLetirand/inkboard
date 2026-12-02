@@ -390,6 +390,8 @@ pub struct Renderer<'a> {
     pub ids: Option<&'a HashMap<Id, usize>>,
     /// Up-to-date spatial index (absent during gestures that move objects).
     pub index: Option<&'a inkboard_core::spatial::SpatialIndex>,
+    /// Deep zoom: the context for the previews of linked objects; `None` draws a page as it always was.
+    pub deep: Option<crate::deep_zoom::Deep<'a>>,
 }
 
 impl Renderer<'_> {
@@ -474,7 +476,13 @@ impl Renderer<'_> {
                 continue;
             }
             let faded = ghost.contains(&o.id);
-            self.object(o, skip_text == Some(&o.id), if faded { 0.3 } else { 1.0 }, &get);
+            // deep zoom: once the preview is opaque the object keeps its outline but not its own text, which would show through
+            let preview = if o.link.is_some() && self.deep.is_some() { self.preview_alpha(o) } else { None };
+            let own_text_hidden = preview.is_some_and(|alpha| alpha >= 1.0);
+            self.object(o, skip_text == Some(&o.id) || own_text_hidden, if faded { 0.3 } else { 1.0 }, &get);
+            if let Some(alpha) = preview {
+                self.preview(o, alpha);
+            }
             if faded && let Some(m) = moving.iter().find(|m| m.id == o.id) {
                 self.object(m, false, 1.0, &get);
                 shown.push(&m.id);
@@ -483,6 +491,55 @@ impl Renderer<'_> {
         for m in moving.iter().filter(|m| !shown.contains(&&m.id)) {
             self.object(m, false, 1.0, &get);
         }
+    }
+
+    /// Deep zoom: a linked object that is large on the screen shows the page it leads to inside itself, fitted in its rectangle and clipped
+    /// to it, over what the object itself draws (which stays under, faded). Painting only: nothing is selectable, nothing is exported. At
+    /// most `MAX_DEPTH` pages deep, and a page that is being drawn is never drawn inside itself.
+    fn preview_alpha(&self, o: &Object) -> Option<f32> {
+        use crate::deep_zoom::{MAX_DEPTH, is_upright};
+        let (deep, target, frame) = (self.deep.as_ref()?, o.link.as_ref()?, o.frame()?);
+        let page: &Page = self.page;
+        if deep.stack.len() >= MAX_DEPTH || *target == page.id || deep.stack.contains(target) || page.is_locked(o) || !is_upright(&frame) {
+            return None;
+        }
+        self.doc.page(target)?;
+        let rect = self.cam.rect_s(frame.rect());
+        deep.state.borrow_mut().decide(&o.id, rect, deep.window, deep.now, !deep.stack.is_empty())
+    }
+
+    /// Paints the preview decided by `preview_alpha`, `alpha` opaque.
+    fn preview(&mut self, o: &Object, alpha: f32) {
+        use crate::deep_zoom::{Deep, Link};
+        let (Some(deep), Some(target), Some(frame)) = (self.deep.as_ref(), o.link.as_ref(), o.frame()) else { return };
+        let page: &Page = self.page;
+        let Some(inner) = self.doc.page(target) else { return };
+        let rect = self.cam.rect_s(frame.rect());
+        let view = inkboard_core::View { x: f64::from(self.cam.origin.x), y: f64::from(self.cam.origin.y), zoom: f64::from(self.cam.zoom) };
+        let cache = deep.state.borrow_mut().page_cache(inner, deep.revision);
+        let Some(view) = Link::new(frame, cache.content).view_inside(view) else { return };
+        let clip = rect.intersect(self.painter.clip_rect());
+        let mut painter = self.painter.with_clip_rect(clip);
+        painter.multiply_opacity(alpha);
+        painter.rect_filled(rect, 0.0, self.bg);
+        let mut stack = deep.stack.clone();
+        stack.push(page.id.clone());
+        let child_deep = Deep { window: deep.window, now: deep.now, state: deep.state, revision: deep.revision, stack };
+        let mut child = Renderer {
+            painter: &painter,
+            cam: Cam { origin: pos2(num::f32(view.x), num::f32(view.y)), zoom: num::f32(view.zoom) },
+            dark: self.dark,
+            doc: self.doc,
+            page: inner,
+            measurer: self.measurer,
+            textures: &mut *self.textures,
+            bg: self.bg,
+            ids: Some(&cache.ids),
+            index: cache.index.as_ref(),
+            deep: Some(child_deep),
+        };
+        child.page(clip, None, &[], &[]);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, col(Color::Ink, self.dark, 0.35)), egui::StrokeKind::Inside);
     }
 
     /// Level of detail: an object smaller than 3 px is reduced to a colored dot.
@@ -640,7 +697,8 @@ impl Renderer<'_> {
         let st = &o.style;
         let f = b.frame;
         let screen = |pts: &[Pt]| -> Vec<Pos2> { pts.iter().map(|p| self.cam.s(f.to_world(*p))).collect() };
-        let mut label_color = col(st.stroke, self.dark, op);
+        // a text box draws no filling: its text stays on the board
+        let mut label_color = col(if b.geom == BoxGeom::Text { st.stroke } else { st.text_color(self.dark) }, self.dark, op);
         match b.geom {
             BoxGeom::Text => {}
             BoxGeom::Sticky => {

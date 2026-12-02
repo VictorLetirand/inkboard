@@ -22,7 +22,7 @@ const opt = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 
 const dist = resolve(opt('dist', join(here, '../dist-e2e')));
 const out = resolve(opt('out', join(here, 'demo-frames')));
 const probe = argv.includes('--probe');
-const toolchain = process.env.RUST_TOOLCHAIN ?? '1.99.1';
+const toolchain = process.env.RUST_TOOLCHAIN ?? '1.100.1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const repo = resolve(here, '../../../..');
 const drv = await createDriver(opt('browser', 'chrome'), { headed: false, downloads: mkdtempSync(join(tmpdir(), 'inkboard-demo-')), out });

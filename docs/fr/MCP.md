@@ -90,6 +90,19 @@ L'application ouvre un serveur local sur `127.0.0.1` (port éphémère, jamais e
 d'interface. Une demande sans jeton valide est refusée sans rien exécuter. Les chemins (`path`, `output`) sont résolus et confinés à `--root` par `inkboard-mcp`
 avant la transmission. Options : `--no-live` désactive le mode direct ; `--live-file` change le fichier de découverte.
 
+### Un tableau servi par `inkboard-server`
+
+`inkboard-server serve <tableau ou dossier> --agent` publie son propre fichier de découverte : donnez-le avec `--live-file` (et le dossier
+avec `--root`). Les outils et le protocole sont les mêmes ; voir [SERVER.md](SERVER.md#un-agent-sur-le-serveur---agent) pour ce que le
+serveur refuse et signale comme non fiable.
+
+En mode fichier, `inkboard-mcp` n'écrit jamais un tableau tenu par un serveur, ni rien dans un dossier tenu par un serveur, sauf un nouveau
+tableau `.inkboard` créé par `create_board` (sans `overwrite`) : l'erreur indique d'utiliser `--live-file`. Un tableau lu depuis son
+fichier pendant qu'un serveur le tient porte `untrusted_text`. Les noms des fichiers du serveur sont refusés en lecture comme en écriture,
+même sans serveur en marche : `.inkboard-server*` (dont le dossier `.inkboard-server/`), `*.serve`, `*.links`, `*.lock`, `*.live.json`.
+
+Avec un dossier servi, `inkboard://live` ne sert qu'aux notifications : sa lecture demande un `path`, elle répond donc par une erreur.
+
 ## Outils
 
 | Outil | Rôle |
@@ -117,6 +130,7 @@ avant la transmission. Options : `--no-live` désactive le mode direct ; `--live
 | `arrange_objects` | Aligne, répartit, dispose en grille (`grid`), empile (premier plan / arrière-plan), groupe, dégroupe, verrouille, déverrouille. |
 | `add_frame` | **Cadre de regroupement** autour d'objets existants en un appel : un seul `rect` ajusté à l'union des `ids` plus `padding`, avec son propre titre en haut à gauche, placé derrière eux ; `frame` le réajuste plus tard. Voir [`add_frame`](#add_frame). |
 | `duplicate_objects` | Copie des objets (une ou plusieurs copies, avec un décalage) ; les connecteurs entre objets copiés sont conservés. |
+| `point_to_page` | Fait mener un objet vers une autre page, ou retire ce lien (ce que fait *Lier à une page…* dans l'application). |
 | `format_text` | Gras, italique, souligné, barré, couleur, surlignage sur du texte **déjà présent sur le tableau** : une partie du texte d'une forme, l'étiquette d'un connecteur ou une cellule de tableau. |
 | `auto_layout` | Réorganise un graphe de formes, images et tableaux reliés (TB, LR, BT, RL) ; `gap_x` / `gap_y`, `ids` ; une icône et son libellé forment un seul nœud et un cadre est disposé autour de son contenu. Voir [`auto_layout`](#auto_layout). |
 | `add_page` | Nouvelle page. |
@@ -180,7 +194,7 @@ Liste les défauts mesurables d'une page, avec les ids des objets concernés, po
 Paramètres : `path`, `page` ; `ids` (ne garde que les problèmes qui touchent ces objets) ; `export_width` (largeur d'export prévue en pixels, 100 à 20000, 1600 par défaut). Résultat : `{"ok", "issues": [{kind, severity, ids, message, ...}], "metrics": {...}}`.
 
 - **Erreurs** : `overlap` (deux boîtes qui se recouvrent de plus de 2 unités, hors contenant/contenu et hors même groupe), `text_overflow` (texte plus haut que sa zone), `word_split` (mot plus large que la zone de texte), `connector_through_object` (le trajet d'une flèche traverse un objet qui n'est ni sa source, ni sa cible, ni un cadre contenant l'une d'elles), `unbound_connector` (extrémité non attachée), `duplicate_connector` (plusieurs flèches entre les deux mêmes objets).
-- **Avertissements** : `text_outside_frame` (texte à cheval sur la bordure d'un cadre), `connector_crossing` (deux flèches se croisent, hors extrémité commune), `shared_segment` (deux flèches sur la même ligne sur plus de 20 unités, sauf même cible ou premier segment commun de flèches parties du même point ; les flèches coudées qui se recouvriraient sont d'abord séparées par le routage), `label_collision` (étiquette de flèche, à sa position `label_pos`, sur un objet, une autre étiquette ou une bordure de cadre), `small_text` (texte sous 10 px une fois la page exportée à `export_width` : taille x `export_width` / largeur du contenu), `unbalanced` (rapport largeur/hauteur hors de 0,6 à 2,2, ou au moins 3 cellules vides sur une grille 3 x 3 du contenu quand il y a 6 objets ou plus ; `staircase` : deux cadres de premier niveau côte à côte dont les hauts diffèrent de plus de 60 unités, avec leurs ids  ; pas de raison `coverage` : des icônes reliées par de longues flèches sont légitimement clairsemées), `sparse_frame` (cadre dont le contenu couvre moins de 30 % de sa surface, ou qui laisse une bande vide de plus de 200 unités d'un côté ; `ids` : `[cadre]`, le message propose de rappeler `add_frame` avec `frame=<id>`). Métriques supplémentaires : `coverage` et `frame_top_offset`.
+- **Avertissements** : `text_outside_frame` (texte à cheval sur la bordure d'un cadre), `connector_crossing` (deux flèches se croisent, hors extrémité commune), `shared_segment` (deux flèches sur la même ligne sur plus de 20 unités, sauf même cible ou premier segment commun de flèches parties du même point ; les flèches coudées qui se recouvriraient sont d'abord séparées par le routage), `label_collision` (étiquette de flèche, à sa position `label_pos`, sur un objet, une autre étiquette ou une bordure de cadre), `small_text` (texte sous 10 px une fois la page exportée à `export_width` : taille x `export_width` / largeur du contenu), `unbalanced` (rapport largeur/hauteur hors de 0,6 à 2,2, ou au moins 3 cellules vides sur une grille 3 x 3 du contenu quand il y a 6 objets ou plus ; `staircase` : deux cadres de premier niveau côte à côte dont les hauts diffèrent de plus de 60 unités, avec leurs ids  ; pas de raison `coverage` : des icônes reliées par de longues flèches sont légitimement clairsemées), `sparse_frame` (cadre dont le contenu couvre moins de 30 % de sa surface, ou qui laisse une bande vide de plus de 200 unités d'un côté ; `ids` : `[cadre]`, le message propose de rappeler `add_frame` avec `frame=<id>`). Métriques supplémentaires : `coverage` et `frame_top_offset`. Liens de page : `broken_link` (un objet mène à une page supprimée) et `link_loop` (la page liée revient à cette page par d'autres liens : zoomer tournerait en rond).
 - `metrics` : `objects`, `connectors`, `content_box`, `aspect`, `min_text_px`, `empty_cells`, `export_width`.
 
 ## Lire les styles
@@ -294,11 +308,21 @@ Résultat : `{layout, objects, nodes, frames}` (`nodes` compte un groupe une foi
 
 | `action` | Signification |
 |---|---|
-| `list` | `{"pages": [{"number", "name", "objects"}]}`. |
+| `list` | `{"pages": [{"number", "name", "objects", "linked_from"}]}` ; `linked_from` (`[{"page", "id"}]`, le numéro de page et l'id de chaque objet qui mène à cette page, voir [`point_to_page`](#point_to_page)) n'est présent que pour une page liée. `describe_board` liste les pages de la même façon. |
 | `rename` | `page` (numéro à partir de 1 ou nom) et `name` (non vide, 120 caractères au plus, espaces de bord retirés). `warnings` signale si une autre page porte le même nom. |
 | `delete` | `page` ; supprime aussi ses objets (`objects_removed`). La dernière page d'un tableau ne peut pas être supprimée. |
 
 `rename` et `delete` exigent `page` (la première page n'est jamais supposée). `add_page` crée des pages.
+
+## `point_to_page`
+
+Fait mener un objet vers une autre page du tableau : `{"id": "…", "to": 2}` (`to` est un numéro de page à partir de 1, ou un nom), ou `{"id": "…", "remove": true}`. `page` dit où est l'objet (la première page par défaut). C'est le lien de l'application : une petite flèche sur l'objet ouvre la page, et avec *Vue > Zoomer sur les liens* un zoom avant sur un grand objet lié montre cette page à l'intérieur, puis l'ouvre sans saut. Usage typique : une page d'ensemble dont chaque bloc a sa page de détail.
+
+- Renvoie `linked_to` (`{"number", "name"}`, ou `null` après un retrait). Une seule étape d'annulation en mode direct.
+- Refusé, sans rien changer : une page inconnue, la page de l'objet lui-même, un objet verrouillé (le déverrouiller d'abord), un tableau en lecture seule, `to` et `remove` ensemble ou aucun des deux.
+- Un lien remplace l'adresse web de l'objet, s'il en avait une.
+- `describe_board` avec `detail` `"full"` donne `link` sur un objet lié : `{"page": 2, "name": "Detail"}`, ou `{"page": null, "broken": true}` si la page a été supprimée. Un objet sans lien n'a pas de clé `link`.
+- Le lien ne survit pas à un export vers un autre format (draw.io, Excalidraw, JSON Canvas, SVG, PNG, PDF) ; seul le fichier Inkboard le garde.
 
 ## `delete_object`
 

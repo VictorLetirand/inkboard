@@ -1346,7 +1346,7 @@ impl GuestSession {
                 self.changes.doc = true;
             }
             Message::SnapshotPart(p) if p.seq >= self.manifest_seq && p.head.is_some() => {
-                self.manifest = p.head.as_ref().map(|h| h.assets.clone()).unwrap_or_default();
+                self.manifest = p.head.as_ref().map_or_default(|h| h.assets.clone());
                 self.manifest_seq = p.seq;
                 self.changes.doc = true;
             }
@@ -1634,6 +1634,8 @@ impl App {
     /// Starts a session as a guest. The board on screen is replaced by the host's once it accepts.
     pub fn start_guest(&mut self, session: GuestSession) {
         self.leave_guest();
+        // the pages of a PDF must not land in the board of somebody else
+        self.cancel_pdf();
         self.guest = Some(Box::new(session));
     }
 
@@ -1801,7 +1803,7 @@ impl App {
                 let Some(id) = p.participant.filter(|id| Some(*id) != me) else { return };
                 let (name, color) = Self::person_name(g, id);
                 let page = g.doc().page(&p.page);
-                let frames = page.map(|pg| p.selection.iter().filter_map(|i| pg.get(i).map(|o| pg.bounds(o))).collect::<Vec<_>>()).unwrap_or_default();
+                let frames = page.map_or_default(|pg| p.selection.iter().filter_map(|i| pg.get(i).map(|o| pg.bounds(o))).collect::<Vec<_>>());
                 let person = self.agent.remote.people.entry(id.0).or_insert_with(|| {
                     RemotePerson::new(
                         p.page.clone(),
@@ -1897,7 +1899,7 @@ impl App {
         let ids: Vec<Id> = match &self.drag {
             Some(Drag::Move { orig, .. } | Drag::Resize { orig, .. } | Drag::Rotate { orig, .. }) => orig.iter().map(|o| o.id.clone()).collect(),
             Some(Drag::Endpoint { orig, .. } | Drag::Via { orig, .. }) => vec![orig.id.clone()],
-            _ => self.prop_edit.as_ref().map(|v| v.iter().map(|o| o.id.clone()).collect()).unwrap_or_default(),
+            _ => self.prop_edit.as_ref().map_or_default(|v| v.iter().map(|o| o.id.clone()).collect()),
         };
         if ids.is_empty() {
             self.mirror.last_sent.clear();

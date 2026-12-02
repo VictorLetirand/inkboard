@@ -75,8 +75,9 @@ pub fn copy_image(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), Stri
 /// Asks for a board file to open.
 pub fn pick_board() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml"])
+        .add_filter(t("All boards"), &["inkboard", "json", "drawio", "excalidraw", "canvas", "mmd", "mermaid", "xml", "pdf"])
         .add_filter("Inkboard", &["inkboard", "json"])
+        .add_filter("PDF", &["pdf"])
         .pick_file()
 }
 
@@ -111,3 +112,38 @@ pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
 
 /// Relay addresses of an invitation link: what the network crate decides on the desktop.
 pub use inkboard_net::config::{check_relay_url, is_known_relay};
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread asked the system to open, for the tests: the interface of the harness does not carry the system's side.
+    pub static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Opens an address in the browser of the system, in a new window or tab. Only called for an address that passed `inkboard_core::weburl::check`,
+/// after the person confirmed it.
+pub fn open_url(ctx: &eframe::egui::Context, url: &str) {
+    #[cfg(test)]
+    OPENED.with(|o| o.borrow_mut().push(url.to_owned()));
+    // Not egui's way on Windows: it reads the command of the default browser in the registry and puts the address where it says "%1".
+    // A packaged browser (Arc) has none there, and opens empty.
+    #[cfg(all(windows, not(test)))]
+    if windows_opener(url).spawn().is_ok() {
+        return;
+    }
+    ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+}
+
+/// The command that has Windows open an address with whatever handles it, as the Run box does: the program by its full path, the address
+/// as one argument, no command interpreter.
+#[cfg(windows)]
+pub fn windows_opener(url: &str) -> std::process::Command {
+    let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let mut command = std::process::Command::new(windows.join("System32").join("rundll32.exe"));
+    command.args(["url.dll,FileProtocolHandler", url]);
+    command
+}
+
+/// A PDF to import and annotate.
+pub fn pick_pdf() -> Option<PathBuf> {
+    rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file()
+}

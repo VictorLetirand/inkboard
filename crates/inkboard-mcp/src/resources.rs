@@ -56,6 +56,10 @@ fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             return;
         }
         let p = e.path();
+        // what a server keeps for itself (restore points, removed boards) is not a board to offer
+        if e.file_name() == ".inkboard-server" {
+            continue;
+        }
         if p.is_dir() && depth < MAX_DEPTH {
             collect(&p, depth + 1, out);
         } else if p.file_name().and_then(|n| n.to_str()).is_some_and(inkboard_core::serial::is_native_name) {

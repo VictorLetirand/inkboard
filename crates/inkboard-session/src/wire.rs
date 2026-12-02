@@ -181,7 +181,7 @@ impl<'a> OpEncoder<'a> {
 
     fn order(&mut self, page: &Id) -> &mut Vec<Id> {
         let doc = self.doc;
-        self.orders.entry(page.clone()).or_insert_with(|| doc.page(page).map(|p| p.objects.iter().map(|o| o.id.clone()).collect()).unwrap_or_default())
+        self.orders.entry(page.clone()).or_insert_with(|| doc.page(page).map_or_default(|p| p.objects.iter().map(|o| o.id.clone()).collect()))
     }
 
     pub fn encode(&mut self, op: &Op) -> Vec<WireOp> {

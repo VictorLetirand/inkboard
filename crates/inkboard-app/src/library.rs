@@ -190,6 +190,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Ok(Some(l)) => l,
         Ok(None) => {
             theme::floating(ctx, "icon-palette", Align2::RIGHT_TOP, vec2(-12.0, 64.0), 10, |ui| {
+                crate::help::mark_area(ui, "area.library");
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(t("Loading the icon library…"));
@@ -199,6 +200,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
         Err(e) => {
             theme::floating(ctx, "icon-palette", Align2::RIGHT_TOP, vec2(-12.0, 64.0), 10, |ui| {
+                crate::help::mark_area(ui, "area.library");
                 ui.label(tr!("Icon library unavailable: {}", e));
             });
             return;
@@ -209,6 +211,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let mut insert: Option<IconRef> = None;
     let mut close = false;
     theme::floating(ctx, "icon-palette", Align2::RIGHT_TOP, vec2(-12.0, 64.0), 10, |ui| {
+        crate::help::mark_area(ui, "area.library");
         ui.set_width(WIDTH - 20.0);
         ui.set_height(height - 20.0);
         ui.horizontal(|ui| {

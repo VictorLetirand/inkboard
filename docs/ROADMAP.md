@@ -18,7 +18,7 @@ Research done in October 2026 (G2/Capterra/GetApp reviews, Excalidraw GitHub iss
 | Export readable in other tools | Whiteboard, Miro | ✔ draw.io, Excalidraw, JSON Canvas, SVG, PNG |
 | Offline, no account, no limit on boards | Miro | ✔ by construction |
 | Color / highlight words in a paragraph | Excalidraw | ✔ word selection, bold/italic/underline/strikethrough, color, highlight (milestone 2) |
-| Customizable shortcuts | Excalidraw | ✔ 41 commands, several shortcuts, JSON file, conflicts handled (milestone 2) |
+| Customizable shortcuts | Excalidraw | ✔ 42 commands, several shortcuts, JSON file, conflicts handled (milestone 2) |
 | Pen: pressure | Excalidraw | ◐ variable width; **not validated on real hardware** (`--pen-test` mode) |
 | Pen: eraser (end) | Excalidraw | ◐ implemented through the Windows Pointer API; **not validated on real hardware** (`--pen-test` mode to validate it: docs/STYLET.md) |
 | Code blocks | Excalidraw | ✔ minimal syntax coloring (comments, strings, numbers, keywords) with a language picker (13 languages + auto) |

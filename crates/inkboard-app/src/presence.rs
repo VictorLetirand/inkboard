@@ -12,6 +12,7 @@ use eframe::egui::epaint::Mesh;
 use eframe::egui::{self, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, vec2};
 use inkboard_core::geom::{Pt, Rect};
 use inkboard_core::{Id, Page};
+pub use inkboard_host::agent::{Target, is_look_tool};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -37,8 +38,6 @@ const STROKE_IDLE: Duration = Duration::from_secs(3);
 const MAX_STROKE_POINTS: usize = 20_000;
 /// The "is typing" badge disappears when no presence message renews it (a message comes at least every 2 s).
 const EDITING_IDLE: Duration = Duration::from_secs(6);
-/// Tools that only read the board: shown as a look, never as a move.
-const LOOK_TOOLS: [&str; 8] = ["describe_board", "board_changes", "render", "export", "find_objects", "check_layout", "search_icons", "list_icon_groups"];
 
 // Human participants and the identity fields below are used by the session lots (remote cursors, forwarded agent events).
 #[allow(dead_code)]
@@ -62,13 +61,6 @@ impl Participant {
     pub fn agent(name: &str) -> Self {
         Self { id: "agent".into(), name: name.into(), color: Color32::from_rgb(0xd9, 0x77, 0x57), kind: ParticipantKind::Agent }
     }
-}
-
-/// An object touched by an agent call, with its frame (world units) after the call.
-#[derive(Clone, Debug)]
-pub struct Target {
-    pub id: Id,
-    pub frame: Rect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,59 +425,10 @@ pub fn save_animate(on: bool) {
 
 /* ------------------------------------------------------------------ events from tool calls */
 
-/// Is `tool` one that only reads the board (shown as a look)?
-pub fn is_look_tool(tool: &str) -> bool {
-    LOOK_TOOLS.contains(&tool)
-}
-
-fn push_ids(v: &Value, out: &mut Vec<String>) {
-    for key in ["id", "ids", "from", "to"] {
-        match v.get(key) {
-            Some(Value::String(s)) => out.push(s.clone()),
-            Some(Value::Array(a)) => out.extend(a.iter().filter_map(|i| i.as_str().map(str::to_owned))),
-            _ => {}
-        }
-    }
-}
-
-/// Objects named by a call (its arguments) or created by it (its result) that still exist on `page`.
-fn targets_of(args: &Value, result: &Value, page: &Page) -> Vec<Target> {
-    let mut names = Vec::new();
-    push_ids(args, &mut names);
-    push_ids(result, &mut names);
-    let mut out: Vec<Target> = Vec::new();
-    for n in names {
-        let id = Id(n);
-        if out.iter().all(|t| t.id != id)
-            && let Some(o) = page.get(&id)
-        {
-            out.push(Target { id, frame: page.bounds(o) });
-        }
-    }
-    out
-}
-
 /// Builds the presence event of a successful tool call. `page` is the board after the call; ids that no longer exist are ignored.
 pub fn agent_event(name: &str, tool: &str, args: &Value, result: &Value, page: &Page, at: Instant) -> AgentEvent {
-    let mut ev = AgentEvent { name: name.into(), tool: tool.into(), action: Action::Act, steps: Vec::new(), at };
-    if LOOK_TOOLS.contains(&tool) {
-        ev.action = Action::Look;
-    } else if tool == "batch" {
-        let ops = args.get("operations").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-        let results = result.get("results").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-        for (op, res) in ops.iter().zip(results) {
-            let t = targets_of(op.get("args").unwrap_or(&Value::Null), res, page);
-            if !t.is_empty() {
-                ev.steps.push(t);
-            }
-        }
-    } else {
-        let t = targets_of(args, result, page);
-        if !t.is_empty() {
-            ev.steps.push(t);
-        }
-    }
-    ev
+    let action = if is_look_tool(tool) { Action::Look } else { Action::Act };
+    AgentEvent { name: name.into(), tool: tool.into(), action, steps: inkboard_host::agent::steps(tool, args, result, page), at }
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -626,7 +569,7 @@ pub fn follow_frame(app: &mut App, ctx: &egui::Context) {
 pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
     let mut set: Option<Option<u32>> = None;
     if app.guest_active() {
-        let people: Vec<(u32, String, Color32)> = app.guest.as_ref().map(|g| g.others()).unwrap_or_default();
+        let people: Vec<(u32, String, Color32)> = app.guest.as_ref().map_or_default(|g| g.others());
         if let Some(f) = app.agent.remote.following
             && !people.iter().any(|p| p.0 == f)
         {
@@ -634,10 +577,11 @@ pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
         }
         if !people.is_empty() {
             // below the row of tools when it sits under the title (narrow window, phone)
-            let top = if ctx.content_rect().width() < 1180.0 { 116.0 } else { 52.0 };
+            let top = (if ctx.content_rect().width() < 1180.0 { 116.0 } else { 52.0 }) + crate::join_ui::session_bar_extra(ctx);
             // on a phone the session bar sits under the tools (join_ui::banners)
             let top = if ctx.content_rect().width() < 560.0 { top + crate::join_ui::PHONE_BAR_SHIFT } else { top };
             egui::Area::new(egui::Id::new("guest-people")).anchor(egui::Align2::RIGHT_TOP, vec2(-12.0, top)).order(egui::Order::Foreground).show(ctx, |ui| {
+                crate::help::mark_area(ui, "area.share");
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     for (id, name, color) in &people {
                         ui.horizontal(|ui| {
@@ -660,6 +604,7 @@ pub fn follow_ui(app: &mut App, ctx: &egui::Context) {
     if let Some(id) = app.agent.remote.following {
         let name = app.agent.remote.people.get(&id).map_or_else(|| tr!("Participant {}", id), |p| p.state.participant.name.clone());
         egui::Area::new(egui::Id::new("follow-bar")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -16.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            crate::help::mark_area(ui, "area.share");
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr!("Following {}", name));

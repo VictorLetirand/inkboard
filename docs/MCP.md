@@ -91,6 +91,19 @@ The application opens a local server on `127.0.0.1` (ephemeral port, never expos
 thread. A request without a valid token is refused without running anything. Paths (`path`, `output`) are resolved and confined to `--root` by `inkboard-mcp`
 before forwarding. Options: `--no-live` disables live mode; `--live-file` changes the discovery file.
 
+### A board served by `inkboard-server`
+
+`inkboard-server serve <board or folder> --agent` publishes its own discovery file; give it with `--live-file` (and the folder with
+`--root`). Tools and protocol are the same; see [SERVER.md](SERVER.md#an-agent-on-the-server---agent) for what the server refuses and
+marks untrusted.
+
+In file mode, `inkboard-mcp` never writes a board a server holds, nor anything in a folder a server holds, except a new `.inkboard`
+board made by `create_board` (no `overwrite`): the error says to use `--live-file`. A board read from its file while a server holds it
+carries `untrusted_text`. The names of a server's own files are refused for reading and writing, even when no server runs:
+`.inkboard-server*` (including the `.inkboard-server/` folder), `*.serve`, `*.links`, `*.lock`, `*.live.json`.
+
+With a served folder, `inkboard://live` only serves for notifications: reading it needs a `path`, so it answers with an error.
+
 ## Tools
 
 | Tool | Purpose |
@@ -118,6 +131,7 @@ before forwarding. Options: `--no-live` disables live mode; `--live-file` change
 | `arrange_objects` | Aligns, distributes, lays out in a grid (`grid`), stacks (front/back), groups, ungroups, locks, unlocks. |
 | `add_frame` | **Grouping frame** around existing objects in one call: one `rect` sized to the union of `ids` plus `padding`, its own title at the top left, placed behind them; `frame` re-fits it later. See [`add_frame`](#add_frame). |
 | `duplicate_objects` | Copies objects (one or several copies, with an offset); connectors between copied objects are kept. |
+| `point_to_page` | Makes an object lead to another page, or removes that link (what the application's *Link to page…* does). |
 | `format_text` | Bold, italic, underline, strike, color, highlight on text **already on the board**: a part of a shape's text, a connector's label or a table cell. |
 | `auto_layout` | Rearranges a graph of connected shapes, images and tables (TB, LR, BT, RL); `gap_x` / `gap_y`, `ids`; an icon and its label are one node and a frame is laid out around its content. See [`auto_layout`](#auto_layout). |
 | `add_page` | New page. |
@@ -200,6 +214,8 @@ The result is `{"ok": bool, "issues": [...], "metrics": {...}}`; `ok` is true wh
 | `label_collision` | warning | The label of a connector (its text laid out at its `label_pos` along the path, the middle by default, plus `label_offset`, as `export` draws it) intersects a shape, image, text, table or another connector's label by more than 2 units, or crosses the border of a frame. `ids`: `[connector, other]`. |
 | `small_text` | warning | Text that is under 10 pixels once the page is exported at `export_width`. Exporting scales the content box (width `content_w`) by `export_width / content_w` pixels per unit, so a font of `size` units is `size x export_width / content_w` pixels. One issue lists every such object (shapes, tables, connector labels) with `min_px`, `smallest` and `min_font_size` (the size that would reach 10 px). |
 | `sparse_frame` | warning | A frame whose content (the bounding box of the objects inside it) covers less than 30% of its area, or leaves an empty band wider than 200 units on one side. `ids`: `[frame]`; details `coverage`, `band_side`, `band`; the message suggests `add_frame` with `frame=<id>` to re-fit it. |
+| `broken_link` | warning | An object of the page leads to a page that was deleted (see [`point_to_page`](#point_to_page)). `ids`: `[object]`. |
+| `link_loop` | warning | The page an object leads to leads back to this page through other links: zooming in would go round in circles. `ids`: `[object]`. |
 | `unbalanced` | warning | Page-level (`ids` is empty, except `staircase`), with a `reason`. `aspect`: width / height of the content box outside 0.6 to 2.2. `empty_region`: with at least 6 objects (connectors excluded), the content box is cut into a 3 x 3 grid and the cells touched by no object (frames and connectors do not count) are listed in `empty_cells` as `{col, row}`; 3 or more empty cells are reported. `staircase`: two top-level frames (not inside another frame) side by side (disjoint x ranges, overlapping y ranges) whose tops differ by more than 60 units; `ids` are those frames. There is no coverage reason: icons joined by long arrows are legitimately sparse (`coverage` stays a metric only). A cheap heuristic: an L-shaped diagram legitimately leaves a corner empty. |
 
 `metrics`: `objects` (visible, connectors excluded), `connectors`, `content_box` `{x, y, w, h}`, `aspect` (width / height), `min_text_px` (smallest text at `export_width`), `empty_cells` (count; 0 under 6 objects), `coverage` (metric only, never an issue; share of the bounding box of the top-level objects that they cover), `frame_top_offset` (largest difference between the tops of two top-level frames side by side) and `export_width`.
@@ -324,11 +340,21 @@ Result: `{layout, objects, nodes, frames}` (`nodes` counts a group once).
 
 | `action` | Meaning |
 |---|---|
-| `list` | `{"pages": [{"number", "name", "objects"}]}`. |
+| `list` | `{"pages": [{"number", "name", "objects", "linked_from"}]}`; `linked_from` (`[{"page", "id"}]`, the page number and the id of each object that leads to this page, see [`point_to_page`](#point_to_page)) is only there for a page that is linked. `describe_board` lists the pages the same way. |
 | `rename` | `page` (number from 1, also written as text such as `"2"`, or name) and `name` (not empty, 120 characters at most, trimmed). `warnings` says if another page has the same name. |
 | `delete` | `page`; also deletes its objects (`objects_removed`). The last page of a board cannot be deleted. |
 
 `rename` and `delete` require `page` (the first page is never assumed). `add_page` creates pages.
+
+## `point_to_page`
+
+Makes an object lead to another page of the board: `{"id": "…", "to": 2}` (`to` is a page number from 1, or a name), or `{"id": "…", "remove": true}`. `page` says where the object is (the first page by default). It is the link of the application: a small arrow on the object opens the page, and with *View > Zoom into links* zooming in on a large linked object shows that page inside it and then opens it without a jump. Typical use: an overview page whose blocks each have a detail page.
+
+- Returns `linked_to` (`{"number", "name"}`, or `null` after a removal). One undo step in live mode.
+- Refused, and nothing changes: an unknown page, the object's own page, a locked object (unlock it first), a read-only board, `to` and `remove` together or neither.
+- A link replaces the web address of the object, if it had one.
+- `describe_board` with `detail` `"full"` gives `link` on a linked object: `{"page": 2, "name": "Detail"}`, or `{"page": null, "broken": true}` if the page was deleted. An object without link has no `link` key.
+- The link does not survive an export to another format (draw.io, Excalidraw, JSON Canvas, SVG, PNG, PDF); only the Inkboard file keeps it.
 
 ## `delete_object`
 

@@ -130,7 +130,7 @@ If you use Inkboard with an AI agent through MCP (see [MCP.md](MCP.md)), the age
 
 ## Versions
 
-Host and guests do not need the exact same version. A guest whose version is close to the host's (protocol v7 or later on both sides) joins **read-only**, whatever link it used, with a message saying so: updating Inkboard (or reloading the web page) lets it edit again. A version older than that is refused.
+Host and guests do not need the exact same version. A guest whose version is close to the host's (protocol v7 or later on both sides) joins **read-only**, whatever link it used, with a message saying so: updating Inkboard (or reloading the web page) lets it edit again. A version older than that is refused. Protocol v8 added the optional link of an object to a page ([PAGE_LINKS.md](PAGE_LINKS.md)): a v7 guest still joins, read-only.
 
 For developers, when the protocol changes:
 

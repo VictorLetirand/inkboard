@@ -231,13 +231,13 @@ fn count_crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &[usize]) ->
             let mut not_after = 0;
             while at > 0 {
                 not_after += tree[at];
-                at -= at & at.wrapping_neg();
+                at -= at.isolate_lowest_one();
             }
             total += seen - not_after;
             at = lower + 1;
             while at < tree.len() {
                 tree[at] += 1;
-                at += at & at.wrapping_neg();
+                at += at.isolate_lowest_one();
             }
         }
     }

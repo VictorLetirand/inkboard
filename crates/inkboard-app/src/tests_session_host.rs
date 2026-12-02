@@ -2,7 +2,9 @@
 //! run is deterministic and no test measures a duration (virtual clock, loops bounded by a number of rounds).
 
 use crate::presence::{Action, AgentEvent, Target};
-use crate::session_host::{HostAddress, HostConfig, HostEvent, HostTransport, SessionHost, SessionNet, diff_documents, sanitize_name, unique_name};
+use crate::session_host::{
+    ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, SessionHost, SessionNet, diff_documents, sanitize_name, unique_name,
+};
 use crate::tests::T;
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;

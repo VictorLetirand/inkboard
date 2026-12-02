@@ -1,0 +1,21 @@
+[package]
+name = "inkboard-host"
+description = "Host side of a shared Inkboard session, without any user interface."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Counters and waits read by the tests of the application; never enabled in a published build.
+test-hooks = []
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+inkboard-core = { path = "../inkboard-core" }
+inkboard-formats = { path = "../inkboard-formats" }
+inkboard-session = { path = "../inkboard-session" }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

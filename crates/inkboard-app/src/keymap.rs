@@ -15,6 +15,7 @@ pub enum Action {
     Undo,
     Redo,
     SelectAll,
+    Find,
     Duplicate,
     Delete,
     Group,
@@ -49,10 +50,11 @@ pub enum Action {
     ToolTable,
     ToolLaser,
     Present,
+    Help,
 }
 
 impl Action {
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 43] = [
         Action::New,
         Action::Open,
         Action::Save,
@@ -60,6 +62,7 @@ impl Action {
         Action::Undo,
         Action::Redo,
         Action::SelectAll,
+        Action::Find,
         Action::Duplicate,
         Action::Delete,
         Action::Group,
@@ -94,6 +97,7 @@ impl Action {
         Action::ToolTable,
         Action::ToolLaser,
         Action::Present,
+        Action::Help,
     ];
 
     /// Stable identifier used in the settings file.
@@ -106,6 +110,7 @@ impl Action {
             Action::Undo => "edit.undo",
             Action::Redo => "edit.redo",
             Action::SelectAll => "edit.select_all",
+            Action::Find => "edit.find",
             Action::Duplicate => "edit.duplicate",
             Action::Delete => "edit.delete",
             Action::Group => "edit.group",
@@ -140,6 +145,7 @@ impl Action {
             Action::ToolTable => "tool.table",
             Action::ToolLaser => "tool.laser",
             Action::Present => "view.present",
+            Action::Help => "view.help",
         }
     }
 
@@ -156,6 +162,7 @@ impl Action {
             Action::Undo => "Undo",
             Action::Redo => "Redo",
             Action::SelectAll => "Select all",
+            Action::Find => "Find in board",
             Action::Duplicate => "Duplicate",
             Action::Delete => "Delete",
             Action::Group => "Group",
@@ -190,15 +197,24 @@ impl Action {
             Action::ToolTable => "Tool: table",
             Action::ToolLaser => "Tool: laser pointer",
             Action::Present => "Present full screen",
+            Action::Help => "Help on what is under the pointer",
         }
     }
 
     pub fn group(self) -> &'static str {
         match self {
             Action::New | Action::Open | Action::Save | Action::SaveAs => "File",
-            Action::Undo | Action::Redo | Action::SelectAll | Action::Duplicate | Action::Delete | Action::Group | Action::Ungroup | Action::EditText => "Edit",
+            Action::Undo
+            | Action::Redo
+            | Action::SelectAll
+            | Action::Find
+            | Action::Duplicate
+            | Action::Delete
+            | Action::Group
+            | Action::Ungroup
+            | Action::EditText => "Edit",
             Action::Front | Action::Forward | Action::Backward | Action::Back => "Order",
-            Action::Zoom100 | Action::ZoomFit | Action::ZoomIn | Action::ZoomOut | Action::Present => "View",
+            Action::Zoom100 | Action::ZoomFit | Action::ZoomIn | Action::ZoomOut | Action::Present | Action::Help => "View",
             Action::Bold | Action::Italic | Action::Underline | Action::Strike => "Text",
             _ => "Tools",
         }
@@ -328,14 +344,22 @@ pub fn is_reserved(sc: Shortcut) -> bool {
         || (sc.ctrl && !sc.shift && !sc.alt && matches!(sc.key, Key::C | Key::X | Key::V))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Keymap {
     map: BTreeMap<Action, Vec<Shortcut>>,
+    /// Default shortcuts dropped when the file was read because the file gave them to another command (not part of the comparison).
+    abandoned: Vec<(Action, Shortcut)>,
+}
+
+impl PartialEq for Keymap {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
+    }
 }
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self { map: Action::ALL.into_iter().map(|a| (a, Keymap::default_for(a))).collect() }
+        Self { map: Action::ALL.into_iter().map(|a| (a, Keymap::default_for(a))).collect(), abandoned: Vec::new() }
     }
 }
 
@@ -351,6 +375,7 @@ impl Keymap {
             Action::Undo => vec![S::ctrl(Key::Z)],
             Action::Redo => vec![S::ctrl(Key::Y), S::ctrl_shift(Key::Z)],
             Action::SelectAll => vec![S::ctrl(Key::A)],
+            Action::Find => vec![S::ctrl(Key::F)],
             Action::Duplicate => vec![S::ctrl(Key::D)],
             Action::Delete => vec![S::key(Key::Delete), S::key(Key::Backspace)],
             Action::Group => vec![S::ctrl(Key::G)],
@@ -385,7 +410,31 @@ impl Keymap {
             Action::ToolTable => vec![S::key(Key::B)],
             Action::ToolLaser => vec![S::key(Key::F)],
             Action::Present => vec![S::key(Key::F5)],
+            Action::Help => vec![S::key(Key::F1)],
         }
+    }
+
+    /// Default shortcuts given up when the file was read (the file already gave them to another command).
+    pub fn abandoned(&self) -> &[(Action, Shortcut)] {
+        &self.abandoned
+    }
+
+    /// What to tell the user about [`Keymap::abandoned`], once, when the file is read.
+    pub fn abandoned_notice(&self) -> Option<String> {
+        let sentences: Vec<String> = self
+            .abandoned()
+            .iter()
+            .map(|(a, sc)| {
+                let name = crate::i18n::t(a.label());
+                let left: Vec<String> = self.bindings(*a).iter().map(|s| s.label()).collect();
+                if left.is_empty() {
+                    crate::i18n::tr!("{} is already used by another command: \"{}\" has no shortcut.", sc.label(), name)
+                } else {
+                    crate::i18n::tr!("{} is already used by another command: \"{}\" keeps {}.", sc.label(), name, left.join(", "))
+                }
+            })
+            .collect();
+        (!sentences.is_empty()).then(|| sentences.join(" "))
     }
 
     pub fn bindings(&self, a: Action) -> &[Shortcut] {
@@ -399,7 +448,7 @@ impl Keymap {
 
     /// First shortcut of an action, ready to display (empty when there is none).
     pub fn label(&self, a: Action) -> String {
-        self.bindings(a).first().copied().map(Shortcut::label).unwrap_or_default()
+        self.bindings(a).first().copied().map_or_default(Shortcut::label)
     }
 
     /// Binds a shortcut to an action. If it was already used by another action it is removed from it,
@@ -493,6 +542,7 @@ impl Keymap {
         let b = v.get("bindings").and_then(|b| b.as_object()).ok_or("settings without \"bindings\"")?;
         let mut km = Keymap::default();
         let mut ignored = 0;
+        let mut given = Vec::new();
         for (id, list) in b {
             let Some(a) = Action::from_id(id) else {
                 ignored += 1;
@@ -512,7 +562,17 @@ impl Keymap {
             if scs.is_empty() && !list.is_empty() {
                 continue; // every entry unreadable: the default shortcut stays (an explicit `[]` removes it)
             }
+            given.push(a);
             km.map.insert(a, scs);
+        }
+        // a command the file does not mention keeps its default shortcut, unless the file gave that shortcut to another command (a file
+        // written before a command existed, like the search, must not lose the shortcut its owner chose)
+        let claimed: Vec<Shortcut> = given.iter().flat_map(|a| km.bindings(*a).to_vec()).collect();
+        for a in Action::ALL.into_iter().filter(|a| !given.contains(a)) {
+            if let Some(list) = km.map.get_mut(&a) {
+                km.abandoned.extend(list.iter().filter(|s| claimed.contains(s)).map(|s| (a, *s)));
+                list.retain(|s| !claimed.contains(s));
+            }
         }
         Ok((km, ignored))
     }
@@ -529,7 +589,7 @@ mod tests {
             assert!(!km.bindings(a).is_empty(), "{a:?} has no default shortcut");
         }
         assert!(km.conflicts().is_empty(), "{:?}", km.conflicts());
-        assert_eq!(Action::ALL.len(), 41);
+        assert_eq!(Action::ALL.len(), 43);
     }
 
     #[test]
@@ -655,5 +715,59 @@ mod tests {
                 assert_eq!(Action::for_tool(t), Some(a));
             }
         }
+    }
+
+    #[test]
+    fn a_file_that_already_gives_ctrl_f_to_another_command_keeps_that_assignment() {
+        // a settings file written before the search existed has no "edit.find": its owner chose Ctrl+F for something else
+        let (km, ignored) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert_eq!(ignored, 0);
+        assert_eq!(km.action_for(Key::F, Modifiers::COMMAND), Some(Action::ToolRect), "the search took over the user's shortcut");
+        assert!(km.bindings(Action::Find).is_empty(), "the search must stay without a shortcut: {:?}", km.bindings(Action::Find));
+        assert!(km.conflicts().is_empty(), "{:?}", km.conflicts());
+        // the user can still give it a shortcut of their own later, and the other commands keep theirs
+        assert_eq!(km.action_for(Key::A, Modifiers::COMMAND), Some(Action::SelectAll));
+    }
+
+    #[test]
+    fn without_a_clash_the_search_gets_ctrl_f_and_an_explicit_choice_for_it_is_kept() {
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["K"]}}"#).unwrap();
+        assert_eq!(km.action_for(Key::F, Modifiers::COMMAND), Some(Action::Find));
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"edit.find":["Ctrl+G"]}}"#).unwrap();
+        assert_eq!(km.bindings(Action::Find), [Shortcut::ctrl(Key::G)]);
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"edit.find":[]}}"#).unwrap();
+        assert!(km.bindings(Action::Find).is_empty(), "an explicit empty list removes the shortcut");
+    }
+
+    #[test]
+    fn an_abandoned_default_shortcut_is_reported_once_with_its_command() {
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert_eq!(km.abandoned(), [(Action::Find, Shortcut::ctrl(Key::F))]);
+        let notice = km.abandoned_notice().expect("the user must be told");
+        assert!(notice.contains("Ctrl+F") && notice.contains("Find in board"), "{notice}");
+        // nothing to say without a clash, for a default file, or when the file itself chose the search's shortcut
+        assert_eq!(Keymap::default().abandoned_notice(), None);
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["K"]}}"#).unwrap();
+        assert_eq!(km.abandoned_notice(), None);
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"edit.find":[],"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert_eq!(km.abandoned_notice(), None, "the search is in the file: nothing was abandoned behind the user's back");
+        // several at once give one message
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F","Ctrl+A"]}}"#).unwrap();
+        assert_eq!(km.abandoned().len(), 2);
+        let notice = km.abandoned_notice().unwrap();
+        assert!(notice.contains("Ctrl+F") && notice.contains("Ctrl+A"), "{notice}");
+    }
+
+    #[test]
+    fn the_notice_does_not_claim_a_command_has_no_shortcut_when_another_one_stays() {
+        // Redo has two default shortcuts: giving one of them to another command leaves the other active
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+Y"]}}"#).unwrap();
+        assert_eq!(km.bindings(Action::Redo), [Shortcut::ctrl_shift(Key::Z)]);
+        let notice = km.abandoned_notice().expect("a notice");
+        assert!(!notice.contains("has no shortcut"), "{notice}");
+        assert!(notice.contains("Ctrl+Y") && notice.contains("Redo") && notice.contains("Ctrl+Shift+Z"), "{notice}");
+        // when nothing stays, it says so
+        let (km, _) = Keymap::from_json(r#"{"version":1,"bindings":{"tool.rect":["Ctrl+F"]}}"#).unwrap();
+        assert!(km.abandoned_notice().unwrap().contains("has no shortcut"));
     }
 }

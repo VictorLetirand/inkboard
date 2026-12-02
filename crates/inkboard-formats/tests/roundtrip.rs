@@ -90,11 +90,7 @@ fn items(page: &Page) -> Vec<Item> {
             Kind::Table(t) => {
                 for r in 0..t.rows() {
                     for c in 0..t.cols() {
-                        out.push(Item {
-                            kind: "rect",
-                            text: t.cell(r, c).map(RichText::to_plain).unwrap_or_default(),
-                            frame: Frame::from_rect(t.cell_rect(r, c)),
-                        });
+                        out.push(Item { kind: "rect", text: t.cell(r, c).map_or_default(RichText::to_plain), frame: Frame::from_rect(t.cell_rect(r, c)) });
                     }
                 }
             }
@@ -131,7 +127,7 @@ fn links(page: &Page) -> Vec<(String, String, String)> {
         .objects
         .iter()
         .filter_map(|o| if let Kind::Connector(c) = &o.kind { Some(c) } else { None })
-        .map(|c| (text_of(&c.start), text_of(&c.end), c.label.as_ref().map(|l| l.text.to_plain()).unwrap_or_default()))
+        .map(|c| (text_of(&c.start), text_of(&c.end), c.label.as_ref().map_or_default(|l| l.text.to_plain())))
         .collect();
     out.sort();
     out

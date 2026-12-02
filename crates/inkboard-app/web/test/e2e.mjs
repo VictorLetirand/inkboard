@@ -12,7 +12,7 @@
 //
 // Needs Internet (the public relay), a browser (see drivers.mjs: CHROME / EDGE / FIREFOX / PLAYWRIGHT_DIR + PLAYWRIGHT_BROWSERS_PATH),
 // puppeteer-core (PUPPETEER_DIR), trunk, and for `ring` a clang with the wasm32 target (CC_wasm32_unknown_unknown /
-// AR_wasm32_unknown_unknown). RUST_TOOLCHAIN (default 1.99.1) selects the Rust toolchain. No check asserts a duration (waits are on
+// AR_wasm32_unknown_unknown). RUST_TOOLCHAIN (default 1.100.1) selects the Rust toolchain. No check asserts a duration (waits are on
 // conditions, with generous time-outs). Exit code 1 when a check fails; a check an engine cannot make is a SKIP, with its reason.
 import http from 'node:http';
 import https from 'node:https';
@@ -33,7 +33,7 @@ const dist = resolve(opt('dist', join(here, '../dist-e2e')));
 const out = resolve(opt('out', join(here, 'results-e2e')));
 const headed = argv.includes('--headed');
 const only = opt('only', '');
-const toolchain = process.env.RUST_TOOLCHAIN ?? '1.99.1';
+const toolchain = process.env.RUST_TOOLCHAIN ?? '1.100.1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const repo = resolve(here, '../../../..');
 const downloads = mkdtempSync(join(tmpdir(), 'inkboard-e2e-'));

@@ -55,7 +55,7 @@ impl RichText {
     }
     /// Replaces the whole text keeping the style of the first fragment.
     pub fn set_plain(&mut self, s: &str) {
-        let style = self.0.first().map(|x| x.style).unwrap_or_default();
+        let style = self.0.first().map_or_default(|x| x.style);
         self.0 = if s.is_empty() { Vec::new() } else { vec![Span { text: s.to_owned(), style }] };
     }
     /// Applies `f` to the style of characters `[from, to)` (character indices).
@@ -115,7 +115,7 @@ impl RichText {
         } else if from > 0 {
             v[from - 1].1
         } else {
-            v.get(to).map(|c| c.1).unwrap_or_default()
+            v.get(to).map_or_default(|c| c.1)
         };
         v.splice(from..to, text.chars().map(|c| (c, style)));
         *self = Self::from_chars(v);

@@ -7,6 +7,15 @@ use crate::model::{Background, Document, Id, Kind, Layer, Object, Page};
 use crate::num;
 use std::collections::HashMap;
 
+/// Why [`Editor::set_url`] changed nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetUrlError {
+    ReadOnly,
+    Locked,
+    Missing,
+    Invalid(crate::weburl::UrlError),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignMode {
     Left,
@@ -101,7 +110,7 @@ impl Editor {
                 if let Some(log) = e.op_log.as_mut() {
                     log.truncate(logged);
                 }
-                for op in e.open.as_mut().map(|v| v.split_off(start)).unwrap_or_default().iter().rev() {
+                for op in e.open.as_mut().map_or_default(|v| v.split_off(start)).iter().rev() {
                     e.doc.apply(&op.inverse());
                 }
                 e.rev = rev;
@@ -325,6 +334,56 @@ impl Editor {
     pub fn set_locked(&mut self, ids: &[Id], locked: bool) {
         self.update_many(ids, |o| o.locked = locked);
     }
+
+    /// Links an object to another page, or removes its link (`None`). One undo step. Returns whether it was applied: a locked object, a read-only
+    /// editor, an unknown object, and a target that is not a page of the document or is the page of the object are refused.
+    pub fn set_link(&mut self, id: &Id, link: Option<Id>) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let page = self.page();
+        let Some(object) = page.get(id) else { return false };
+        if page.is_locked(object) {
+            return false;
+        }
+        if let Some(target) = &link
+            && (*target == page.id || self.doc.page(target).is_none())
+        {
+            return false;
+        }
+        self.update(id, |o| {
+            // a page link replaces a web address
+            if link.is_some() {
+                o.url = None;
+            }
+            o.link = link;
+        });
+        true
+    }
+
+    /// Sets or removes the web address of an object, in the form it is opened (see [`crate::weburl::check`]). A page link is replaced:
+    /// both in one undo step.
+    ///
+    /// # Errors
+    /// Why nothing changed.
+    pub fn set_url(&mut self, id: &Id, url: Option<&str>) -> Result<(), SetUrlError> {
+        if self.read_only {
+            return Err(SetUrlError::ReadOnly);
+        }
+        let page = self.page();
+        let object = page.get(id).ok_or(SetUrlError::Missing)?;
+        if page.is_locked(object) {
+            return Err(SetUrlError::Locked);
+        }
+        let url = url.map(|u| crate::weburl::check(u).map(|w| w.text)).transpose().map_err(SetUrlError::Invalid)?;
+        self.update(id, |o| {
+            if url.is_some() {
+                o.link = None;
+            }
+            o.url = url;
+        });
+        Ok(())
+    }
     pub fn translate(&mut self, ids: &[Id], d: Pt) {
         self.update_many(ids, |o| o.translate(d));
     }
@@ -439,7 +498,7 @@ impl Editor {
     /// Operations applied since the last call, in order (empty when not recording). Undo and redo are not recorded: a guest never
     /// undoes locally.
     pub fn take_recorded_ops(&mut self) -> Vec<Op> {
-        self.op_log.as_mut().map(std::mem::take).unwrap_or_default()
+        self.op_log.as_mut().map_or_default(std::mem::take)
     }
 
     /// A read-only editor ignores every modification (no change, no revision, no history, nothing recorded).
@@ -503,6 +562,104 @@ mod tests {
 
     fn shape(x: f64, y: f64) -> Object {
         Object::new_box(BoxGeom::Rect, Frame::new(x, y, 100.0, 50.0), Style::default(), Label::default())
+    }
+
+    #[test]
+    fn a_web_address_is_checked_undoable_and_never_together_with_a_page_link() {
+        use crate::weburl::UrlError;
+        let mut ed = Editor::new(Document::default());
+        let a = ed.insert(Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 100.0, 60.0), Style::default(), Label::default()));
+        let detail = ed.add_page("Detail");
+        ed.current = ed.doc.pages[0].id.clone();
+        assert_eq!(ed.set_url(&a, Some("javascript:alert(1)")), Err(SetUrlError::Invalid(UrlError::Scheme)));
+        assert_eq!(ed.page().get(&a).unwrap().url, None, "a refused address changes nothing");
+        assert_eq!(ed.set_url(&a, Some("HTTPS://Example.com/x")), Ok(()));
+        assert_eq!(ed.page().get(&a).unwrap().url.as_deref(), Some("https://example.com/x"), "kept in the form that is opened");
+        // a page link replaces the address, in the same step, and the other way round
+        assert!(ed.set_link(&a, Some(detail.clone())));
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (Some(&detail), None));
+        assert_eq!(ed.set_url(&a, Some("https://example.com/y")), Ok(()));
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (None, Some("https://example.com/y")));
+        assert!(ed.undo());
+        let o = ed.page().get(&a).unwrap();
+        assert_eq!((o.link.as_ref(), o.url.as_deref()), (Some(&detail), None), "one undo gives the page link back and drops the address");
+        // each of the three changes was one step: the address, the link, and the address again (the undo above took the last)
+        assert!(ed.undo() && ed.page().get(&a).unwrap().url.as_deref() == Some("https://example.com/x"), "the first address is back");
+        assert!(ed.undo() && ed.page().get(&a).unwrap().url.is_none(), "and before it, none");
+        // removing
+        ed.set_url(&a, Some("https://example.com/")).unwrap();
+        assert_eq!(ed.set_url(&a, None), Ok(()));
+        assert_eq!(ed.page().get(&a).unwrap().url, None);
+        // locked and read-only
+        ed.update(&a, |o| o.locked = true);
+        assert_eq!(ed.set_url(&a, Some("https://example.com/")), Err(SetUrlError::Locked));
+        ed.update(&a, |o| o.locked = false);
+        assert_eq!(ed.set_url(&Id::from("missing"), Some("https://example.com/")), Err(SetUrlError::Missing));
+        ed.read_only = true;
+        assert_eq!(ed.set_url(&a, Some("https://example.com/")), Err(SetUrlError::ReadOnly));
+    }
+
+    #[test]
+    fn a_copy_keeps_its_address() {
+        let mut ed = Editor::new(Document::default());
+        let a = ed.insert(Object::new_box(BoxGeom::Rect, Frame::new(0.0, 0.0, 100.0, 60.0), Style::default(), Label::default()));
+        ed.set_url(&a, Some("https://example.com/")).unwrap();
+        let copies = ed.duplicate(std::slice::from_ref(&a), Pt::new(10.0, 10.0));
+        assert_eq!(ed.page().get(&copies[0]).unwrap().url.as_deref(), Some("https://example.com/"));
+    }
+
+    #[test]
+    fn set_link_is_undoable_and_refused_for_locked_objects_missing_pages_and_read_only() {
+        let mut e = Editor::new(Document::default());
+        let first = e.current.clone();
+        let a = e.insert(shape(0.0, 0.0));
+        let detail = e.add_page("Detail");
+        e.current = first.clone();
+        let rev = e.revision();
+        assert!(e.set_link(&a, Some(detail.clone())));
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        assert!(e.undo());
+        assert_eq!(e.page().get(&a).unwrap().link, None);
+        assert!(e.redo());
+        assert!(e.set_link(&a, None), "a link is removed the same way");
+        assert_eq!(e.page().get(&a).unwrap().link, None);
+        assert!(e.undo(), "removing the link is one undo step");
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        assert_ne!(e.revision(), rev);
+
+        let before = e.revision();
+        assert!(!e.set_link(&a, Some(Id::from("no such page"))), "a page that does not exist");
+        assert!(!e.set_link(&a, Some(first.clone())), "the page the object is on");
+        assert!(!e.set_link(&Id::from("no such object"), Some(detail.clone())));
+        assert_eq!(e.revision(), before, "refused links change nothing");
+
+        e.set_locked(std::slice::from_ref(&a), true);
+        assert!(!e.set_link(&a, None), "a locked object keeps its link");
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()));
+        e.set_locked(std::slice::from_ref(&a), false);
+
+        e.set_read_only(true);
+        assert!(!e.set_link(&a, None));
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail));
+    }
+
+    #[test]
+    fn a_link_follows_copies_and_a_removed_page_keeps_it_for_undo() {
+        let mut e = Editor::new(Document::default());
+        let first = e.current.clone();
+        let a = e.insert(shape(0.0, 0.0));
+        let detail = e.add_page("Detail");
+        e.current = first;
+        assert!(e.set_link(&a, Some(detail.clone())));
+        let copies = e.duplicate(std::slice::from_ref(&a), Pt::new(30.0, 0.0));
+        assert_eq!(e.page().get(&copies[0]).unwrap().link, Some(detail.clone()), "a duplicate keeps the link");
+        e.remove_page(&detail);
+        assert_eq!(e.page().get(&a).unwrap().link, Some(detail.clone()), "the link of a deleted page is kept (broken)");
+        assert!(e.doc.page(&detail).is_none());
+        assert!(e.undo());
+        assert!(e.doc.page(&detail).is_some(), "undo brings the page back and the link works again");
     }
 
     #[test]

@@ -8,8 +8,8 @@ use inkboard_core::{Document, Kind, Object, connector::End, serial};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// The 29 tools of `docs/MCP.md`.
-const TOOLS: [&str; 29] = [
+/// The 30 tools of `docs/MCP.md`.
+const TOOLS: [&str; 30] = [
     "create_board",
     "save_board",
     "board_changes",
@@ -37,6 +37,7 @@ const TOOLS: [&str; 29] = [
     "add_frame",
     "manage_pages",
     "duplicate_objects",
+    "point_to_page",
     "format_text",
     "batch",
 ];
@@ -80,7 +81,7 @@ fn invalid(c: &mut Client, board: &Path, tool: &str, args: Value) {
 }
 
 #[test]
-fn tools_list_returns_the_28_documented_tools() {
+fn tools_list_returns_the_30_documented_tools() {
     let dir = temp_dir("tl");
     let mut c = Client::start(&dir);
     let list = c.request("tools/list", json!({}));

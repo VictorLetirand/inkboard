@@ -70,6 +70,9 @@ pub struct JoinUi {
     pub name_dir: Option<std::path::PathBuf>,
     /// Relays the user configured (host names or URLs): with the public relays of n0, the only ones a link may name without asking.
     pub trusted_relays: Vec<String>,
+    /// Tests: show the session bar of a live guest (with this host name) without a real session.
+    #[cfg(test)]
+    pub force_banner: Option<String>,
 }
 
 impl std::fmt::Debug for JoinUi {
@@ -274,6 +277,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if mirror && let Some(state) = state {
         banners(app, ctx, &state);
     }
+    #[cfg(test)]
+    if app.join.force_banner.is_some() {
+        banners(app, ctx, &GuestState::Live);
+    }
 }
 
 /// "This link uses an unknown relay": Cancel / Continue, before anything connects.
@@ -281,6 +288,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 fn unknown_relay_window(app: &mut App, ctx: &egui::Context, mut w: JoinWindow, domain: String) {
     let (mut go, mut cancel) = (false, false);
     modal(t("Unknown relay")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_max_width(fit(ctx, 440.0));
         ui.label(RichText::new(tr!("This link uses an unknown relay: {}. Continue only if you trust the sender.", domain)).strong().color(AMBER));
@@ -311,6 +320,7 @@ fn form_window(app: &mut App, ctx: &egui::Context) {
     let (mut join, mut cancel) = (false, false);
     let width = fit(ctx, 420.0);
     modal(t("Join a session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_min_width(width);
         if width < 420.0 {
@@ -373,10 +383,11 @@ fn form_window(app: &mut App, ctx: &egui::Context) {
 }
 
 fn joining_window(app: &mut App, ctx: &egui::Context) {
-    let host = app.guest.as_ref().map(|g| g.host_name().to_owned()).unwrap_or_default();
+    let host = app.guest.as_ref().map_or_default(|g| g.host_name().to_owned());
     let mut cancel = false;
     let width = fit(ctx, 380.0);
     modal(t("Join a session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_min_width(width);
         if !host.is_empty() {
@@ -401,6 +412,7 @@ fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
     let diagnosing = app.guest.as_ref().is_some_and(|g| g.is_diagnosing());
     let (mut copy, mut retry, mut close) = (false, false, false);
     modal(t("Cannot join the session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         issue_ui(ui, &issue, diagnosing);
         ui.add_space(8.0);
@@ -428,6 +440,7 @@ fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
 fn ended_window(app: &mut App, ctx: &egui::Context, reason: EndReason) {
     let mut close = false;
     modal(t("Cannot join the session")).show(ctx, |ui| {
+        crate::help::mark_area(ui, "dialog.join");
         touch_sizes(ui);
         ui.set_max_width(fit(ctx, 420.0));
         ui.label(end_message(&reason));
@@ -469,11 +482,32 @@ fn bar(ctx: &egui::Context, id: &str, anchor: Align2, offset: egui::Vec2, fill: 
     });
 }
 
+/// How far down the session bar (top right) goes so that it crosses neither the title card nor the tool bar it faces on its row: nothing
+/// when it fits beside them, else it sits under both. The other bars and the list of guests are placed under it by as much. (A phone has its
+/// own place for it, under the tools.)
+pub(crate) fn session_bar_extra(ctx: &egui::Context) -> f32 {
+    let width = ctx.content_rect().width();
+    if width < 560.0 {
+        return 0.0;
+    }
+    let rect = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)));
+    let bar_left = width - 12.0 - rect("guest-bar").map_or(420.0, |r| r.width());
+    // on the first row the bar faces the tool bar in a wide window, the title card in a narrow one (the tool bar is then on the second row)
+    let faces = rect(if width >= crate::chrome::NARROW { "tools" } else { "title" }).map_or(0.0, |r| r.right());
+    if faces + 12.0 <= bar_left {
+        return 0.0;
+    }
+    let below = rect("title").map_or(56.0, |r| r.bottom()).max(rect("tools").map_or(56.0, |r| r.bottom())) + 8.0;
+    below - 12.0
+}
+
 /// Height taken by the session bar once it sits under the tools (phone): what is placed below it moves down by as much.
 pub const PHONE_BAR_SHIFT: f32 = 60.0;
 
 fn banners(app: &mut App, ctx: &egui::Context, state: &GuestState) {
-    let host = app.guest.as_ref().map(|g| g.host_name().to_owned()).unwrap_or_default();
+    let host = app.guest.as_ref().map_or_default(|g| g.host_name().to_owned());
+    #[cfg(test)]
+    let host = app.join.force_banner.clone().unwrap_or(host);
     let view = app.view_only();
     let pending = app.guest.as_ref().map_or(0, |g| g.pending_len());
     let sending = app.guest.as_ref().and_then(|g| g.upload_progress());
@@ -483,8 +517,9 @@ fn banners(app: &mut App, ctx: &egui::Context, state: &GuestState) {
     let top = if ctx.content_rect().width() < 1180.0 { 124.0 } else { 72.0 };
     // on a phone the session bar would cover the title of the board (top left): it goes under the tools, the other bars under it
     let phone = ctx.content_rect().width() < 560.0;
-    let (bar_anchor, bar_offset) = if phone { (Align2::CENTER_TOP, vec2(0.0, top - 8.0)) } else { (Align2::RIGHT_TOP, vec2(-12.0, 12.0)) };
-    let top = if phone { top + PHONE_BAR_SHIFT } else { top };
+    let extra = session_bar_extra(ctx);
+    let (bar_anchor, bar_offset) = if phone { (Align2::CENTER_TOP, vec2(0.0, top - 8.0)) } else { (Align2::RIGHT_TOP, vec2(-12.0, 12.0 + extra)) };
+    let top = if phone { top + PHONE_BAR_SHIFT } else { top + extra };
     let (mut leave, mut save, mut retry) = (false, false, false);
     bar(ctx, "guest-bar", bar_anchor, bar_offset, Color32::from_rgb(0x2b, 0x4c, 0xb8), |ui| {
         ui.label(white(title).strong());
