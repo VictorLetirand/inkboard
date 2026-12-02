@@ -220,6 +220,7 @@ impl App {
     }
 
     /// `restore`: reloads the last autosave (disabled in tests).
+    #[allow(clippy::too_many_lines, reason = "one flat list of field initialisers")]
     pub fn build(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, screenshot: Option<PathBuf>, restore: bool) -> Self {
         // like the language, the font setting is read only for the real application (tests use the system set)
         let fonts_pref = restore && fonts::load_embedded_pref();
