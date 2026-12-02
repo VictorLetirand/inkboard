@@ -751,7 +751,10 @@ fn only_ordinary_files_with_safe_names_are_served() {
     {
         assert_eq!(run.said("symbolic links are not served"), 2, "{:?}", run.log);
         assert_eq!(run.said("[planted] not served"), 1, "{:?}", run.log);
-        assert_eq!(run.said("only by case"), 1, "{:?}", run.log);
+        // a disk that does not tell "Mon schema" from "mon SCHEMA" (the default on macOS) holds one file, not two
+        if !dir.0.join("MON SCH\u{c9}MA.INKBOARD").exists() {
+            assert_eq!(run.said("only by case"), 1, "{:?}", run.log);
+        }
         assert_eq!(run.said("reserved by Windows"), 1, "{:?}", run.log);
         assert!(!outside.0.join("elsewhere").exists(), "the planted link was not followed");
         assert!(!beside(&outside.board("target"), ".serve").exists());

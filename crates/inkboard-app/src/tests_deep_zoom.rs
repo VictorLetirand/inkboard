@@ -57,6 +57,20 @@ fn linked(t: &mut T, i: usize) -> Id {
     t.app().ed.doc.pages[i].objects.iter().find(|o| o.link.is_some()).map(|o| o.id.clone()).expect("a linked object")
 }
 
+/// Whether this machine can draw the frames of a test into pixels: a machine with no graphics adapter (a plain CI runner) cannot, and the
+/// tests that read pixels are skipped there (the visual workflow and the other systems run them).
+fn can_render() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        let mut t = harness();
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.h.render().is_ok())).unwrap_or(false);
+        if !ok {
+            eprintln!("SKIPPED the tests that read pixels: no graphics adapter");
+        }
+        ok
+    })
+}
+
 fn open(doc: Document, view: View) -> T {
     let mut t = harness();
     t.app().ed.reset(doc);
@@ -106,6 +120,9 @@ fn the_window_share_and_width_decide_and_the_decision_has_a_margin() {
 
 #[test]
 fn a_large_linked_object_shows_its_page_and_a_small_one_does_not() {
+    if !can_render() {
+        return;
+    }
     let doc = document(&[Some(1), None], BIG);
     let mut t = open(doc, View { x: 100.0, y: 100.0, zoom: 1.0 });
     let id = linked(&mut t, 0);
@@ -134,6 +151,9 @@ fn the_preview_does_not_flicker_around_the_threshold() {
 
 #[test]
 fn the_option_off_changes_nothing_on_the_screen() {
+    if !can_render() {
+        return;
+    }
     let doc = document(&[Some(1), None], BIG);
     let mut t = open(doc, View { x: 100.0, y: 100.0, zoom: 1.0 });
     t.app().links.zoom_into = false;
@@ -320,6 +340,9 @@ fn labelled(text: &str) -> Document {
 
 #[test]
 fn the_label_of_the_object_does_not_show_through_a_shown_preview() {
+    if !can_render() {
+        return;
+    }
     let view = View { x: 100.0, y: 100.0, zoom: 1.0 };
     let mut with = open(labelled("Level one: zoom here"), view);
     assert_eq!(with.app().links.shown_previews().len(), 1);
@@ -331,6 +354,9 @@ fn the_label_of_the_object_does_not_show_through_a_shown_preview() {
 
 #[test]
 fn an_object_without_a_preview_is_drawn_as_before_and_the_label_fades_with_the_appearance() {
+    if !can_render() {
+        return;
+    }
     // option off: the label is there
     let view = View { x: 100.0, y: 100.0, zoom: 1.0 };
     let mut off = open(labelled("Level one: zoom here"), view);
