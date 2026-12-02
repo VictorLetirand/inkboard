@@ -166,6 +166,34 @@ fn a_page_of_the_trail_is_reached_in_one_step_and_the_pages_after_it_leave_the_t
 }
 
 #[test]
+fn a_click_on_a_tab_shortens_the_trail_to_that_page_or_empties_it() {
+    let mut b = board();
+    let (first, detail) = (b.first.clone(), b.detail.clone());
+    b.t.app().ed.current = detail.clone();
+    let hop = b.t.add_rect(300.0, 300.0, 100.0, 60.0);
+    let third = b.t.app().ed.add_page("Third");
+    b.t.app().ed.current = detail.clone();
+    assert!(b.t.app().ed.set_link(&hop, Some(third.clone())));
+    b.t.app().ed.current = first.clone();
+    b.t.app().follow_link(&b.source.clone());
+    b.t.app().follow_link(&hop);
+    assert_eq!(b.t.app().links.back, vec![first.clone(), detail.clone()]);
+    // the tab of a page of the trail: the trail ends before it
+    crate::chrome::goto_page_for_test(b.t.app(), &detail);
+    assert_eq!(b.t.app().ed.current, detail);
+    assert_eq!(b.t.app().links.back, vec![first.clone()], "the pages after it left the trail");
+    // the tab of the page we came from: nothing to go back to
+    crate::chrome::goto_page_for_test(b.t.app(), &first);
+    assert!(b.t.app().links.back.is_empty());
+    assert!(!b.t.app().can_go_back(), "no Back button for a trail that is empty");
+    // another page, not in the trail: the trail is forgotten
+    b.t.app().follow_link(&b.source.clone());
+    assert_eq!(b.t.app().links.back, vec![first]);
+    crate::chrome::goto_page_for_test(b.t.app(), &third);
+    assert!(b.t.app().links.back.is_empty(), "a page that was not on the way empties the trail");
+}
+
+#[test]
 fn back_skips_pages_that_no_longer_exist() {
     let mut b = board();
     b.t.app().follow_link(&b.source.clone());

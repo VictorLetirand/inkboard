@@ -76,6 +76,16 @@ struct ZoomJump {
 }
 
 impl Links {
+    /// A page was reached by a tab (or the page keys), not by a link: the trail of the pages followed by links ends before that page, or
+    /// is forgotten when it was not on the way, and the jumps made by zooming are forgotten.
+    pub fn went_to(&mut self, page: &Id) {
+        match self.back.iter().position(|p| p == page) {
+            Some(i) => self.back.truncate(i),
+            None => self.back.clear(),
+        }
+        self.arrival.clear();
+    }
+
     /// Forgets the pages to go back to: the board they belonged to was replaced.
     pub fn clear(&mut self) {
         self.back.clear();

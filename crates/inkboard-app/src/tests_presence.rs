@@ -590,6 +590,14 @@ fn a_guest_zooming_into_a_link_changes_nothing_for_the_host_nor_the_board() {
     }
     assert!(opened, "the guest went into the linked page");
     r.pump(10);
+    // the trail of pages does not sit under the list of the other participants
+    let (back, people) = {
+        let ctx = r.guests[a].h.ctx.clone();
+        let area = |name: &str| ctx.memory(|m| m.area_rect(eframe::egui::Id::new(name)));
+        (area("back"), area("guest-people"))
+    };
+    assert!(back.is_some() && people.is_some(), "both cards are shown: {back:?} {people:?}");
+    assert!(!back.unwrap().intersects(people.unwrap()), "the trail {back:?} covers the participants {people:?}");
     assert_eq!(r.host.app().ed.current, first, "the host stayed on its page");
     assert_eq!(r.host.app().ed.page().view, host_view, "and its view did not move");
     assert_eq!(r.host.app().ed.doc.pages, host_pages, "the host's board is untouched");

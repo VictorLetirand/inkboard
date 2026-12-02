@@ -72,6 +72,10 @@ fn back_card(app: &mut App, ctx: &Context) {
     if app.search.is_some() {
         top = bottom("find_bar").max(top + 48.0) + 8.0;
     }
+    // under the list of the other participants of a session, which has the same corner
+    if app.guest_active() && app.guest.as_ref().is_some_and(|g| !g.others().is_empty()) {
+        top = top.max(bottom("guest-people") + 8.0);
+    }
     // the way in: the pages left by links, then the page shown; a click on one of the first goes back to it
     let trail: Vec<(usize, String)> = app.links.back.iter().enumerate().filter_map(|(i, id)| app.ed.doc.page(id).map(|p| (i, short_name(&p.name)))).collect();
     let here = app.ed.doc.page(&app.ed.current).map_or_else(String::new, |p| short_name(&p.name));
@@ -461,6 +465,7 @@ pub(crate) fn goto_page_for_test(app: &mut App, id: &Id) {
 
 fn goto_page(app: &mut App, id: &Id) {
     app.commit_editing();
+    app.links.went_to(id);
     app.ed.current = id.clone();
     app.sel.clear();
 }

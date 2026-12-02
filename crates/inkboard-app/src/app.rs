@@ -1008,6 +1008,7 @@ impl App {
         let i = self.ed.doc.pages.iter().position(|p| p.id == self.ed.current).unwrap_or(0).checked_add_signed(d);
         if let Some(next) = i.and_then(|i| self.ed.doc.pages.get(i)).map(|p| p.id.clone()) {
             self.commit_editing();
+            self.links.went_to(&next);
             self.ed.current = next;
             self.sel.clear();
             self.fit_pending = true;
