@@ -118,7 +118,7 @@ pub const ENTRIES: &[Entry] = &[
         body: "A small overview at the bottom right. Click or drag in it to move around." },
     Entry { id: "language", keys: &["Automatic (system language)", "English", "Français"], title: "Language", action: None, see: &[],
         body: "The language of the interface. Your boards are not translated." },
-    Entry { id: "clear", keys: &["Clear the whole board"], title: "Clear the board", action: None, see: &["undo"],
+    Entry { id: "clear", keys: &["Clear this page"], title: "Clear this page", action: None, see: &["undo"],
         body: "Removes every object of the page shown, locked ones included. The other pages are not touched. Undo brings them back." },
     Entry { id: "quit", keys: &["Quit"], title: "Quit", action: None, see: &[],
         body: "Closes Inkboard." },

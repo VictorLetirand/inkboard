@@ -381,6 +381,10 @@ fn formula_dialog(app: &mut App, ctx: &egui::Context, mut src: String, editing: 
 /// Shortcut settings window: list by group, adding (records the next key press), removal, reset.
 fn shortcuts_dialog(app: &mut App, ctx: &egui::Context, mut filter: String, mut recording: Option<Action>) -> Option<Dialog> {
     let mut open = true;
+    // Escape closes the window, unless it is what ends the recording of a shortcut
+    if recording.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
     // recording: the next combination pressed is assigned to the action
     if let Some(a) = recording {
         let pressed = ctx.input(|i| {

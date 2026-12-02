@@ -861,7 +861,7 @@ fn main_menu(app: &mut App, ui: &mut Ui, fresh: bool) {
         if mi(ui, "keyboard", "Keyboard shortcuts…", "") {
             app.dialog = Some(Dialog::Shortcuts { filter: String::new(), recording: None });
         }
-        if mi_if(ui, "trashAll", "Clear the whole board", "", !guest) {
+        if mi_if(ui, "trashAll", "Clear this page", "", !guest) {
             let ids: Vec<Id> = app.ed.page().objects.iter().map(|o| o.id.clone()).collect();
             app.ed.remove(&ids);
             app.sel.clear();

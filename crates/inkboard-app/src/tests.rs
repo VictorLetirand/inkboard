@@ -737,6 +737,17 @@ fn shortcut_recording_assigns_the_next_key_and_escape_cancels() {
 }
 
 #[test]
+fn escape_closes_the_shortcuts_window_but_only_ends_a_recording_when_there_is_one() {
+    let mut t = T::new();
+    t.app().dialog = Some(Dialog::Shortcuts { filter: String::new(), recording: Some(Action::ToolHand) });
+    t.h.step();
+    t.key(Key::Escape);
+    assert!(matches!(t.app().dialog, Some(Dialog::Shortcuts { recording: None, .. })), "the first Escape only ends the recording");
+    t.key(Key::Escape);
+    assert!(t.app().dialog.is_none(), "the next Escape closes the window");
+}
+
+#[test]
 fn keymap_persists_to_disk_and_reloads() {
     let mut t = T::new();
     let dir = std::env::temp_dir().join(format!("wb-keymap-{}", Id::new()));

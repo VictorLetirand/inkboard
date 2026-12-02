@@ -122,7 +122,7 @@ pub const FR: &[(&str, &str)] = &[
     ("Changes made while you were disconnected could not be kept.", "Les modifications faites pendant la déconnexion n'ont pas pu être conservées."),
     ("Checking the connection…", "Vérification de la connexion…"),
     ("Clear", "Effacer"),
-    ("Clear the whole board", "Effacer tout le tableau"),
+    ("Clear this page", "Effacer cette page"),
     (
         "Click \"+\" then press the combination you want (Escape to cancel). Click a shortcut to remove it.",
         "Cliquez sur « + » puis appuyez sur la combinaison voulue (Échap pour annuler). Cliquer sur un raccourci le retire.",
@@ -606,7 +606,6 @@ pub const FR: &[(&str, &str)] = &[
         "Une vue d'ensemble en bas à droite. Cliquez ou faites glisser dedans pour vous déplacer.",
     ),
     ("The language of the interface. Your boards are not translated.", "La langue de l'interface. Vos tableaux ne sont pas traduits."),
-    ("Clear the board", "Effacer le tableau"),
     (
         "Removes every object of the page shown, locked ones included. The other pages are not touched. Undo brings them back.",
         "Supprime tous les objets de la page affichée, verrouillés compris. Les autres pages ne sont pas touchées. Annuler les fait revenir.",
