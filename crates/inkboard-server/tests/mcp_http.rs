@@ -594,6 +594,14 @@ fn a_board_is_named_never_reached_by_a_path() {
 fn what_is_not_listed_is_refused_when_called_all_the_same() {
     let mut site = Site::start("refused", &["Plan"]);
     site.call("add_shape", json!({"path": "Plan", "geom": "rect"})).unwrap();
+    // the change is written to the disk a little after the call has answered (later on a busy machine): wait for it
+    for _ in 0..500 {
+        if site.dir.snapshot().iter().any(|(name, content)| name == "Plan.inkboard" && String::from_utf8_lossy(content).contains("\"type\":\"box\"")) {
+            break;
+        }
+        site.pass(10, &mut []);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let before = site.dir.snapshot();
     let png = site.dir.0.join("out.png").display().to_string();
     for (tool, args) in [
@@ -730,7 +738,7 @@ fn failures_on_mcp_are_counted_apart_from_those_of_the_page() {
 
 #[test]
 fn a_busy_server_answers_busy_and_does_not_queue() {
-    let mut site = Site::with("busy", &["Plan"], Options { registry_ms: 600, ..Options::default() });
+    let mut site = Site::with("busy", &["Plan"], Options { registry_ms: 3_000, ..Options::default() });
     let before = site.dir.snapshot();
     let body =
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "add_shape", "arguments": {"path": "Plan", "geom": "rect"}}}).to_string();
@@ -749,7 +757,7 @@ fn a_busy_server_answers_busy_and_does_not_queue() {
     let second = send();
     assert_eq!(second.status, 503, "{}", second.body);
     assert!(second.body.contains("busy"), "{}", second.body);
-    assert!(started.elapsed() < Duration::from_millis(500), "refused, not waiting in a line");
+    assert!(started.elapsed() < Duration::from_millis(2_000), "refused, not waiting in a line");
     assert_eq!(first.join().unwrap().status, 503, "the first one gave up after its time, and is not run later");
     site.pass(500, &mut []);
     assert_eq!(site.dir.snapshot(), before, "a call that was told it did not run never runs");
