@@ -8,7 +8,7 @@ use inkboard_core::{Document, Kind, Object, connector::End, serial};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// The 29 tools of `docs/MCP.md`.
+/// The 30 tools of `docs/MCP.md`.
 const TOOLS: [&str; 30] = [
     "create_board",
     "save_board",

@@ -37,6 +37,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 - **Live sharing protocol v8:** update every app that hosts or joins a session. From this version on, a neighbouring version joins read-only instead of being refused, with a message telling the guest to update Inkboard (or reload the page) to edit.
 - **File format version 3:** a board that uses shadow, SVG recoloring, arrowhead size, stroke arrows, connector attachment side, label position or vertical text alignment is now saved as version 3, so versions before 0.2.0 refuse it cleanly instead of silently dropping those settings. A board that uses none of them is saved exactly as before (version 2).
 - **Empty board help:** an empty board now shows a discreet hint (pick a tool, double-click to type, and the shortcut to open a draw.io, Excalidraw or Mermaid file). It disappears with the first object and is never part of a screenshot or export.
+- **Main menu:** *Clear the whole board* is now *Clear this page* (it only ever cleared the page shown), and *Export…* is drawn like the other entries (icon, same text column).
 - **Main menu:** the export entries are grouped in one "Export…" sub-menu (PNG, SVG, PDF, draw.io, Excalidraw, JSON Canvas), so the menu fits a small window. Copying the image to the clipboard stays at the first level.
 - **Small touches:** the font buttons show a word in their font (Sans, Hand, Serif, Mono) instead of "Aa"; "Join" is the highlighted button of the Join window, and both buttons are taller in a narrow window; unsaved changes are marked by an accent dot and normal-colored text in the title card.
 
@@ -46,6 +47,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 - A fitted view (templates, *Fit all*, opening a file) no longer slides under the floating cards; a long board name is shown; a new board is named in the language of the interface; on a dark board the text of a lightly filled shape stays readable; in a narrow window the page bar no longer sits on the other cards.
 - **Live mode (MCP), shared boards:** an `add_image` written `inkboard_add_image` inside a `batch` is now refused like `add_image` while guests can edit.
 - **Automatic backup:** a failed backup (full disk, unreadable folder) is now reported by a message, once, instead of being ignored silently.
+- **Keyboard shortcuts window:** Escape closes it (it only ended the recording of a shortcut before). A click on a page tab shortens or empties the trail of the pages followed by links, and the trail sits under the list of the other participants in a shared session.
 - **Board restored after a restart:** a board that was never saved and is restored from the safety copy now stays "Unsaved", so *New board* or a template asks before replacing it instead of silently deleting the copy.
 - **Live mode (MCP):** the token that protects the local server now comes from the operating system's random source, and on Linux and macOS the file that holds it is readable by its owner only.
 
