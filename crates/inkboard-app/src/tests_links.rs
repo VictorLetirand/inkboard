@@ -1086,6 +1086,47 @@ fn the_wheel_does_it_end_to_end() {
     assert_eq!(b.t.app().ed.current, b.detail);
 }
 
+#[test]
+fn a_pinch_and_ctrl_wheel_do_it_end_to_end_both_ways() {
+    for ctrl_wheel in [false, true] {
+        let (mut b, _) = zoom_board();
+        let at = centre(&mut b.t);
+        b.t.mv(at);
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let step = |b: &mut Board, grow: bool| {
+            if ctrl_wheel {
+                b.t.h.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, if grow { 120.0 } else { -120.0 }),
+                    modifiers: ctrl,
+                });
+            } else {
+                b.t.h.event(egui::Event::Zoom(if grow { 1.15 } else { 1.0 / 1.15 }));
+            }
+            b.t.h.step();
+        };
+        for _ in 0..40 {
+            step(&mut b, true);
+            if b.t.app().ed.current == b.detail {
+                break;
+            }
+        }
+        assert_eq!(b.t.app().ed.current, b.detail, "zooming in (ctrl wheel: {ctrl_wheel}) opened the page");
+        assert_eq!(b.t.app().links.back, vec![b.first.clone()]);
+        // a pause, then a new gesture the other way
+        for _ in 0..60 {
+            b.t.h.step();
+        }
+        for _ in 0..60 {
+            step(&mut b, false);
+            if b.t.app().ed.current == b.first {
+                break;
+            }
+        }
+        assert_eq!(b.t.app().ed.current, b.first, "zooming out (ctrl wheel: {ctrl_wheel}) came back");
+    }
+}
+
 /// The entries that ask for an address end with an ellipsis, as the other entries that open a box do (the context menu cannot be
 /// opened by the test harness, so the sources are read: the key used by the menu, and the French text that answers it).
 #[test]
