@@ -715,8 +715,9 @@ fn slow_large_and_numerous_requests_are_closed_while_the_boards_go_on() {
     let mut held: Vec<TcpStream> = (0..100)
         .map(|_| {
             let mut stream = TcpStream::connect(addr).unwrap();
+            // before writing: macOS refuses to set it on a connection the server has already closed
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
             let _ = stream.write_all(b"GET / HT");
-            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             stream
         })
         .collect();
