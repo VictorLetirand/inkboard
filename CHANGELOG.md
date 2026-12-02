@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 ### Added
 
 - **MCP `point_to_page`:** an agent can make an object lead to another page (or remove the link), and `describe_board` with detail "full" reports `link` ([details](docs/MCP.md)).
+- **MCP `check_layout`:** reports page links that lead to a deleted page (`broken_link`) or round in a circle (`link_loop`).
 - **Deep zoom (with *View > Zoom into links*):** a linked object that covers a quarter of the window shows the page it leads to inside itself (two levels deep, painting only: not selectable, not exported), and zooming in goes into that page, and out again, without the picture jumping or fading ([details](docs/ZOOM_INTO_LINK.md)).
 - **Notices (F1):** put the pointer on a button or a menu entry and press F1 to read what it does and its shortcut; elsewhere, F1 lists every notice; on a touch screen, hold a finger still on a button for about a second. In English and French, offline, with a key that can be changed ([details](docs/HELP.md)).
 - **Real frames:** a rectangle can be turned into a frame (context menu, or `add_frame`); moving it carries what is entirely inside it, locked objects excepted, as one undo step, with Ctrl to move it alone; duplicating, copying or cutting it takes its content (a cut leaves locked content in place) ([details](docs/FRAMES.md)). The optional field `is_frame` is part of file version 4 and of the sharing protocol.

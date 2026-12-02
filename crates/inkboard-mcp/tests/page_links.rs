@@ -120,3 +120,42 @@ fn the_tool_is_listed_and_documented() {
     let text = tool["description"].as_str().unwrap_or_default();
     assert!(text.contains("zoom"), "the description says what a link is for: {text}");
 }
+
+fn link_issues(c: &mut Client, board: &Path, page: u32) -> Vec<(String, String)> {
+    let r = ok(c, board, "check_layout", json!({"page": page}));
+    r["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|i| matches!(i["kind"].as_str(), Some("broken_link" | "link_loop")))
+        .map(|i| (i["kind"].as_str().unwrap_or_default().to_owned(), i["ids"][0].as_str().unwrap_or_default().to_owned()))
+        .collect()
+}
+
+#[test]
+fn check_layout_reports_a_broken_link_and_a_loop_of_links() {
+    let (mut c, board) = setup("link-check");
+    let id = three_pages(&mut c, &board);
+    assert_eq!(link_issues(&mut c, &board, 1).len(), 0, "no link, nothing to report");
+
+    ok(&mut c, &board, "point_to_page", json!({"page": 1, "id": id, "to": 2}));
+    assert_eq!(link_issues(&mut c, &board, 1).len(), 0, "a link that leads forward is fine");
+
+    // page 2 leads back to page 1: both objects are in a loop
+    let back = ok(&mut c, &board, "add_shape", json!({"page": 2, "geom": "rect", "text": "Back", "x": 0, "y": 0, "w": 200, "h": 100}));
+    let back = back["id"].as_str().expect("id").to_owned();
+    ok(&mut c, &board, "point_to_page", json!({"page": 2, "id": back, "to": 1}));
+    assert_eq!(link_issues(&mut c, &board, 1), vec![("link_loop".to_owned(), id.clone())]);
+    assert_eq!(link_issues(&mut c, &board, 2), vec![("link_loop".to_owned(), back.clone())]);
+    assert!(!ok(&mut c, &board, "check_layout", json!({"page": 1}))["ok"].as_bool().unwrap_or(true), "a loop is a warning, so not ok");
+    // `ids` keeps only the issues of those objects
+    let only = ok(&mut c, &board, "check_layout", json!({"page": 1, "ids": [id.clone()]}));
+    assert_eq!(only["issues"].as_array().map(Vec::len), Some(1));
+
+    // page 3 is a dead end: the loop is gone for a link to it, then the page is deleted and the link is broken
+    ok(&mut c, &board, "point_to_page", json!({"page": 2, "id": back, "remove": true}));
+    assert_eq!(link_issues(&mut c, &board, 1).len(), 0);
+    ok(&mut c, &board, "point_to_page", json!({"page": 1, "id": id, "to": 3}));
+    ok(&mut c, &board, "manage_pages", json!({"action": "delete", "page": 3}));
+    assert_eq!(link_issues(&mut c, &board, 1), vec![("broken_link".to_owned(), id)]);
+}
