@@ -516,7 +516,7 @@ fn pages_card(app: &mut App, ctx: &Context) {
                     ui.painter().galley(r.center() - g.size() / 2.0, g, p.tx);
                     let linked = targets.contains(id);
                     if linked {
-                        ui.painter().circle_filled(egui::pos2(r.left() + 7.0, r.center().y), 2.0, p.ac);
+                        ui.painter().circle_filled(egui::pos2(r.right() - 6.0, r.top() + 7.0), 2.0, p.ac);
                     }
                     if resp.clicked() {
                         goto_page(app, id);
@@ -636,11 +636,7 @@ fn template_items(app: &mut App, ui: &mut Ui, enabled: bool) {
 fn export_items(app: &mut App, ui: &mut Ui) {
     theme::menu_sep(ui);
     let sel = !app.sel.is_empty();
-    // as wide as the menu, so that the sub-menu opens on the menu's right edge
-    let button = egui::Button::new(egui::RichText::new(t("Export…")).size(13.0))
-        .right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW)
-        .min_size(vec2(ui.available_width(), 32.0));
-    let (opener, _) = egui::containers::menu::SubMenuButton::from_button(button).ui(ui, |ui| {
+    theme::submenu(ui, "download", "Export…", |ui| {
         theme::menu_style(ui);
         ui.set_width(230.0);
         if mi(ui, "download", if sel { "Export selection as PNG" } else { "Export as PNG" }, "") {
@@ -666,7 +662,6 @@ fn export_items(app: &mut App, ui: &mut Ui) {
             app.export("mmd");
         }
     });
-    crate::help::mark(ui, opener.rect, "Export…");
     if mi(ui, "copy", "Copy image to clipboard", "") {
         app.copy_as_image();
     }
