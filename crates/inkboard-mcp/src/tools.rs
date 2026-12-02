@@ -860,7 +860,7 @@ fn describe(ed: &mut Editor, a: &Value) -> Res<Value> {
         "full" => page.objects.iter().enumerate().map(|(z, o)| edit::full(&ed.doc, z, o)).collect(),
         d => return Err(format!("unknown detail \"{d}\" (brief, full)")),
     };
-    let pages: Vec<Value> = ed.doc.pages.iter().enumerate().map(|(i, p)| json!({"number": i + 1, "name": p.name, "objects": p.objects.len()})).collect();
+    let pages = edit::pages_listing(&ed.doc);
     Ok(json!({"name": ed.doc.name, "pages": pages, "page": {"name": page.name, "objects": objects}}))
 }
 

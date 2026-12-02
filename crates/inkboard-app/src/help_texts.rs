@@ -113,7 +113,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { id: "present", keys: &["Present full screen"], title: "Present", action: Some(Action::Present), see: &["laser", "timer"],
         body: "Shows the board full screen, one page at a time. Arrows or Space change page, F switches the laser pointer, Escape leaves." },
     Entry { id: "zoom-links", keys: &["Zoom into links"], title: "Zoom into links", action: None, see: &["link-page"],
-        body: "When on, zooming far into an object linked to a page takes you to that page." },
+        body: "When on, a large object linked to a page shows that page inside itself. Keep zooming and you step into it without a jump; zoom out to come back." },
     Entry { id: "minimap", keys: &["Mini-map", "area.minimap"], title: "Mini-map", action: None, see: &["fit"],
         body: "A small overview at the bottom right. Click or drag in it to move around." },
     Entry { id: "language", keys: &["Automatic (system language)", "English", "Français"], title: "Language", action: None, see: &[],

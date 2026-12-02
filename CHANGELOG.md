@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 ### Added
 
 - **MCP `point_to_page`:** an agent can make an object lead to another page (or remove the link), and `describe_board` with detail "full" reports `link` ([details](docs/MCP.md)).
+- **Page links:** a trail of the pages followed ("Overview › Detail") next to *Back*, a dot on the tab of a page that an object leads to, and `linked_from` in `manage_pages` (list) and `describe_board`; the notice of *Zoom into links* describes the deep zoom.
 - **MCP `check_layout`:** reports page links that lead to a deleted page (`broken_link`) or round in a circle (`link_loop`).
 - **Deep zoom (with *View > Zoom into links*):** a linked object that covers a quarter of the window shows the page it leads to inside itself (two levels deep, painting only: not selectable, not exported), and zooming in goes into that page, and out again, without the picture jumping or fading ([details](docs/ZOOM_INTO_LINK.md)).
 - **Notices (F1):** put the pointer on a button or a menu entry and press F1 to read what it does and its shortcut; elsewhere, F1 lists every notice; on a touch screen, hold a finger still on a button for about a second. In English and French, offline, with a key that can be changed ([details](docs/HELP.md)).

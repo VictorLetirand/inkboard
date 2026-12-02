@@ -72,11 +72,34 @@ fn back_card(app: &mut App, ctx: &Context) {
     if app.search.is_some() {
         top = bottom("find_bar").max(top + 48.0) + 8.0;
     }
+    // the way in: the pages left by links, then the page shown; a click on one of the first goes back to it
+    let trail: Vec<(usize, String)> = app.links.back.iter().enumerate().filter_map(|(i, id)| app.ed.doc.page(id).map(|p| (i, short_name(&p.name)))).collect();
+    let here = app.ed.doc.page(&app.ed.current).map_or_else(String::new, |p| short_name(&p.name));
     theme::floating(ctx, "back", Align2::RIGHT_TOP, vec2(-12.0, top), 4, |ui| {
-        if marked(ui.button(t("Back")), ui, "Link to page…").clicked() {
-            app.link_back();
-        }
+        ui.horizontal(|ui| {
+            for (i, name) in &trail {
+                if ui.add(egui::Button::new(name).frame(false)).clicked() {
+                    app.link_back_to(*i);
+                }
+                ui.label("\u{203a}");
+            }
+            ui.label(egui::RichText::new(here).strong());
+            if marked(ui.button(t("Back")), ui, "Link to page…").clicked() {
+                app.link_back();
+            }
+        });
     });
+}
+
+/// A page name short enough for the trail of pages.
+fn short_name(name: &str) -> String {
+    const MAX: usize = 18;
+    if name.chars().count() <= MAX {
+        return name.to_owned();
+    }
+    let mut out: String = name.chars().take(MAX - 1).collect();
+    out.push('\u{2026}');
+    out
 }
 
 /* ---------------------------------------------------------------- titre */
@@ -468,6 +491,8 @@ fn pages_card(app: &mut App, ctx: &Context) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = TAB_GAP;
             let pages: Vec<(Id, String)> = app.ed.doc.pages.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            // the pages an object leads to carry a dot on their tab
+            let targets: std::collections::HashSet<Id> = app.ed.doc.pages.iter().flat_map(|p| p.objects.iter()).filter_map(|o| o.link.clone()).collect();
             let font = FontId::proportional(13.0);
             let natural: Vec<f32> =
                 pages.iter().map(|(_, n)| (ui.painter().layout_no_wrap(n.clone(), font.clone(), Color32::WHITE).size().x + 20.0).max(48.0)).collect();
@@ -489,10 +514,15 @@ fn pages_card(app: &mut App, ctx: &Context) {
                         ui.painter().rect_filled(r, 8.0, p.ui2);
                     }
                     ui.painter().galley(r.center() - g.size() / 2.0, g, p.tx);
+                    let linked = targets.contains(id);
+                    if linked {
+                        ui.painter().circle_filled(egui::pos2(r.left() + 7.0, r.center().y), 2.0, p.ac);
+                    }
                     if resp.clicked() {
                         goto_page(app, id);
                     }
                     let resp = if w < *nat { resp.on_hover_text(name) } else { resp };
+                    let resp = if linked { resp.on_hover_text(t("An object leads to this page")) } else { resp };
                     resp.context_menu(|ui| page_menu(app, ui, id, name, pages.len()));
                 }
             }

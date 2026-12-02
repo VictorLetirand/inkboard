@@ -900,14 +900,35 @@ fn grid(ed: &mut Editor, a: &Value, ids: &[Id], out: &mut Value) -> Res<()> {
     Ok(())
 }
 
+/// The pages of a board as `{number, name, objects}`; a page that objects lead to (see `point_to_page`) adds `linked_from`:
+/// `[{page, id}]`, the page number and the id of each such object.
+pub(super) fn pages_listing(doc: &inkboard_core::Document) -> Vec<Value> {
+    doc.pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut v = json!({"number": i + 1, "name": p.name, "objects": p.objects.len()});
+            let from: Vec<Value> = doc
+                .pages
+                .iter()
+                .enumerate()
+                .flat_map(|(n, q)| q.objects.iter().filter(|o| o.link.as_ref() == Some(&p.id)).map(move |o| json!({"page": n + 1, "id": o.id.0})))
+                .collect();
+            if !from.is_empty() {
+                v["linked_from"] = json!(from);
+            }
+            v
+        })
+        .collect()
+}
+
 fn manage_pages(ed: &mut Editor, a: &Value) -> Res<Value> {
     let action = s(a, "action")?;
     if !["rename", "delete", "list"].contains(&action) {
         return Err(format!("unknown action \"{action}\" (rename, delete, list)"));
     }
     if action == "list" {
-        let pages: Vec<Value> = ed.doc.pages.iter().enumerate().map(|(i, p)| json!({"number": i + 1, "name": p.name, "objects": p.objects.len()})).collect();
-        return Ok(json!({"pages": pages}));
+        return Ok(json!({"pages": pages_listing(&ed.doc)}));
     }
     // `apply` already resolved `page` into the current page; refuse to guess which page is meant
     if a.get("page").is_none() {
@@ -1022,7 +1043,7 @@ pub(super) fn specs() -> Vec<Value> {
                 "cell": {"type": "string", "enum": ["max", "fit"], "description": "grid only: max (default) or fit."},
                 "align": {"type": "string", "enum": ["center", "start"], "description": "grid only: placement inside the cell (default center)."}}), &["ids", "action"])}),
         json!({"name": "manage_pages",
-            "description": "Lists, renames or deletes pages (add_page creates them). `list` returns number, name and object count. `rename` and `delete` need `page` (number from 1, or name); rename also needs `name`. The last page of a board cannot be deleted; deleting a page deletes its objects.",
+            "description": "Lists, renames or deletes pages (add_page creates them). `list` returns number, name and object count, and `linked_from` (the page number and id of each object that leads to the page, see point_to_page) for a page that is linked. `rename` and `delete` need `page` (number from 1, or name); rename also needs `name`. The last page of a board cannot be deleted; deleting a page deletes its objects.",
             "inputSchema": obj(json!({"path": path_prop(), "page": page_prop(), "action": {"type": "string", "enum": ["rename", "delete", "list"]},
                 "name": {"type": "string", "description": "New name (rename), 120 characters at most."}}), &["action"])}),
         json!({"name": "point_to_page",

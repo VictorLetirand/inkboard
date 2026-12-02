@@ -241,6 +241,18 @@ impl App {
         }
     }
 
+    /// Returns to the page `depth` of the trail (an index of `links.back`), dropping it and the pages after it from the trail.
+    pub fn link_back_to(&mut self, depth: usize) {
+        let Some(page) = self.links.back.get(depth).cloned() else { return };
+        self.links.back.truncate(depth);
+        self.links.arrival.clear();
+        if self.ed.doc.page(&page).is_some() {
+            self.commit_editing();
+            crate::presence::follow(self, None);
+            self.show_page(page);
+        }
+    }
+
     /// "Back" is offered while a page to return to still exists.
     pub fn can_go_back(&self) -> bool {
         !self.presenting && self.links.back.iter().any(|p| self.ed.doc.page(p).is_some())

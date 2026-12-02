@@ -141,6 +141,31 @@ fn several_levels_go_back_one_at_a_time() {
 }
 
 #[test]
+fn a_page_of_the_trail_is_reached_in_one_step_and_the_pages_after_it_leave_the_trail() {
+    let mut b = board();
+    let (first, detail) = (b.first.clone(), b.detail.clone());
+    b.t.app().ed.current = detail.clone();
+    let hop = b.t.add_rect(300.0, 300.0, 100.0, 60.0);
+    let third = b.t.app().ed.add_page("Third");
+    b.t.app().ed.current = detail.clone();
+    assert!(b.t.app().ed.set_link(&hop, Some(third.clone())));
+    b.t.app().ed.current = first.clone();
+    b.t.app().follow_link(&b.source.clone());
+    b.t.app().follow_link(&hop);
+    assert_eq!(b.t.app().links.back, vec![first.clone(), detail.clone()]);
+    b.t.app().link_back_to(0);
+    assert_eq!(b.t.app().ed.current, first, "the first page of the trail");
+    assert!(b.t.app().links.back.is_empty(), "nothing is left to go back to");
+    b.t.app().follow_link(&b.source.clone());
+    b.t.app().follow_link(&hop);
+    b.t.app().link_back_to(1);
+    assert_eq!(b.t.app().ed.current, detail, "the second page of the trail");
+    assert_eq!(b.t.app().links.back, vec![first], "the page we left stays in the trail");
+    b.t.app().link_back_to(7);
+    assert_eq!(b.t.app().ed.current, detail, "an index out of the trail does nothing");
+}
+
+#[test]
 fn back_skips_pages_that_no_longer_exist() {
     let mut b = board();
     b.t.app().follow_link(&b.source.clone());

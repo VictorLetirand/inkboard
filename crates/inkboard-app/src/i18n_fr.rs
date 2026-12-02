@@ -412,6 +412,7 @@ pub const FR: &[(&str, &str)] = &[
     ("{} arrow(s) not linked to two shapes", "{} flèche(s) non liée(s) à deux formes"),
     ("{} object(s) on hidden layers", "{} objet(s) sur des calques masqués"),
     ("Zoom into links", "Zoomer dans les liens"),
+    ("An object leads to this page", "Un objet mène à cette page"),
     ("Untitled", "Sans titre"),
     ("Shortcut: {}", "Raccourci : {}"),
     ("See also:", "Voir aussi :"),
@@ -597,8 +598,8 @@ pub const FR: &[(&str, &str)] = &[
         "Affiche le tableau en plein écran, une page à la fois. Les flèches ou Espace changent de page, F active le pointeur laser, Échap quitte.",
     ),
     (
-        "When on, zooming far into an object linked to a page takes you to that page.",
-        "Activé, zoomer fortement sur un objet lié à une page vous emmène sur cette page.",
+        "When on, a large object linked to a page shows that page inside itself. Keep zooming and you step into it without a jump; zoom out to come back.",
+        "Activé, un grand objet lié à une page montre cette page à l'intérieur de lui. Continuez à zoomer : vous y entrez sans saut ; dézoomez pour revenir.",
     ),
     (
         "A small overview at the bottom right. Click or drag in it to move around.",

@@ -340,7 +340,7 @@ Result: `{layout, objects, nodes, frames}` (`nodes` counts a group once).
 
 | `action` | Meaning |
 |---|---|
-| `list` | `{"pages": [{"number", "name", "objects"}]}`. |
+| `list` | `{"pages": [{"number", "name", "objects", "linked_from"}]}`; `linked_from` (`[{"page", "id"}]`, the page number and the id of each object that leads to this page, see [`point_to_page`](#point_to_page)) is only there for a page that is linked. `describe_board` lists the pages the same way. |
 | `rename` | `page` (number from 1, also written as text such as `"2"`, or name) and `name` (not empty, 120 characters at most, trimmed). `warnings` says if another page has the same name. |
 | `delete` | `page`; also deletes its objects (`objects_removed`). The last page of a board cannot be deleted. |
 

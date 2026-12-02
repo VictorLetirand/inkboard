@@ -308,7 +308,7 @@ Résultat : `{layout, objects, nodes, frames}` (`nodes` compte un groupe une foi
 
 | `action` | Signification |
 |---|---|
-| `list` | `{"pages": [{"number", "name", "objects"}]}`. |
+| `list` | `{"pages": [{"number", "name", "objects", "linked_from"}]}` ; `linked_from` (`[{"page", "id"}]`, le numéro de page et l'id de chaque objet qui mène à cette page, voir [`point_to_page`](#point_to_page)) n'est présent que pour une page liée. `describe_board` liste les pages de la même façon. |
 | `rename` | `page` (numéro à partir de 1 ou nom) et `name` (non vide, 120 caractères au plus, espaces de bord retirés). `warnings` signale si une autre page porte le même nom. |
 | `delete` | `page` ; supprime aussi ses objets (`objects_removed`). La dernière page d'un tableau ne peut pas être supprimée. |
 

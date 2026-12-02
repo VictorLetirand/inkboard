@@ -159,3 +159,22 @@ fn check_layout_reports_a_broken_link_and_a_loop_of_links() {
     ok(&mut c, &board, "manage_pages", json!({"action": "delete", "page": 3}));
     assert_eq!(link_issues(&mut c, &board, 1), vec![("broken_link".to_owned(), id)]);
 }
+
+#[test]
+fn the_list_of_pages_says_which_pages_are_linked_and_from_where() {
+    let (mut c, board) = setup("link-listing");
+    let id = three_pages(&mut c, &board);
+    let listed = |c: &mut Client| ok(c, &board, "manage_pages", json!({"action": "list"}))["pages"].clone();
+    assert!(listed(&mut c).as_array().expect("pages").iter().all(|p| p.get("linked_from").is_none()), "no link yet");
+
+    ok(&mut c, &board, "point_to_page", json!({"page": 1, "id": id, "to": 2}));
+    let pages = listed(&mut c);
+    assert_eq!(pages[1]["linked_from"], json!([{"page": 1, "id": id}]), "{pages}");
+    assert!(pages[0].get("linked_from").is_none() && pages[2].get("linked_from").is_none());
+    // describe_board lists the pages the same way
+    let d = ok(&mut c, &board, "describe_board", json!({"page": 1}));
+    assert_eq!(d["pages"][1]["linked_from"], json!([{"page": 1, "id": id}]), "{d}");
+
+    ok(&mut c, &board, "point_to_page", json!({"page": 1, "id": id, "remove": true}));
+    assert!(listed(&mut c)[1].get("linked_from").is_none());
+}
