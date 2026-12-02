@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+## [0.2.0-rc.6] - 2026-12-02
+
+**Release candidate.** A board server without a screen (with its web client and home page), links between pages with a deep zoom, an agent interface (MCP) that can draw, link and check, and, in the application, find in board, real frames, templates, web-address links and PDF import. **File format 4 and live-sharing protocol 8:** every app that hosts or joins a session must be updated, and a board that uses links, frames or web addresses is refused cleanly by older versions.
+
 ### Added
 
 - **MCP `point_to_page`:** an agent can make an object lead to another page (or remove the link), and `describe_board` with detail "full" reports `link` ([details](docs/MCP.md)).
@@ -211,7 +215,8 @@ has been tried by hand on a few devices and networks, but not widely. See the kn
   private address (S-06), and a single frame over 1 MiB from the host (S-04, recovered by a snapshot).
 - Linux and macOS builds pass CI but have not been used by hand yet.
 
-[Unreleased]: https://github.com/VictorLetirand/inkboard/compare/v0.2.0-rc.5...HEAD
+[Unreleased]: https://github.com/VictorLetirand/inkboard/compare/v0.2.0-rc.6...HEAD
+[0.2.0-rc.6]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.6
 [0.2.0-rc.5]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.5
 [0.2.0-rc.4]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.4
 [0.2.0-rc.3]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.3
