@@ -38,6 +38,19 @@ fn create_private(path: &Path) -> std::io::Result<fs::File> {
     options.open(path)
 }
 
+/// Puts the finished temporary file in its place. When the object must not exist yet, a hard link makes it atomic even against another
+/// process: it fails if the name is taken. Where links cannot be made, the plain replacement is used (the caller checked).
+fn publish(tmp: &Path, path: &Path, must_be_new: bool) -> std::io::Result<()> {
+    if must_be_new {
+        match fs::hard_link(tmp, path) {
+            Ok(()) => return fs::remove_file(tmp),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {}
+        }
+    }
+    fs::rename(tmp, path)
+}
+
 /// A temporary file of a write in progress is not an object.
 fn is_tmp(file_name: &str) -> bool {
     file_name.starts_with('.') && Path::new(file_name).extension().is_some_and(|e| e.eq_ignore_ascii_case("tmp"))
@@ -149,10 +162,12 @@ impl Storage for LocalFolder {
         fs::create_dir_all(dir).map_err(|e| io_error(name, &e))?;
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("object");
         let tmp = dir.join(format!(".{file_name}.{}-{}.tmp", std::process::id(), TMP_COUNT.fetch_add(1, Ordering::Relaxed)));
-        let written = create_private(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&tmp, &path));
+        let written = create_private(&tmp)
+            .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+            .and_then(|()| publish(&tmp, &path, matches!(cond, Condition::IfAbsent)));
         if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
-            return Err(io_error(name, &e));
+            return Err(if e.kind() == ErrorKind::AlreadyExists { StorageError::Conflict(name.to_owned()) } else { io_error(name, &e) });
         }
         Self::current(&path, name)?.ok_or_else(|| StorageError::Corrupt(name.to_owned()))
     }

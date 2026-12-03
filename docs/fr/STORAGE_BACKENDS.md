@@ -59,6 +59,7 @@ Le serveur sert un **dossier**. Tout passe par `std::fs` : liste, vérifications
 2. Backend `S3` avec faux serveur et tests de conformité ; `--storage` avec un seul serveur et le journal local ; `ink storage check` et `copy`.
 3. Concurrence optimiste et rechargement sur conflit ; interrogation des changements des autres serveurs.
 4. Bail d'hébergement et redirections (plusieurs serveurs).
+   - Fait sous une forme plus simple : **un bail pour tout le serveur** (`leases/server`, même mécanisme d'écritures conditionnelles) ; plusieurs serveurs peuvent donc être lancés sur une copie, un travaille et les autres attendent, et un serveur de secours reprend (même identité, donc les liens continuent de marcher). Non fait : des serveurs qui travaillent **en même temps sur des tableaux différents**. Constaté en construisant le premier : un lien désigne un serveur (adresse, identité), donc des détenteurs par tableau demandent des liens qui suivent le détenteur (une redirection ou une façade qui route par tableau) ; c'est une décision à part, à prendre avec les gens qui utilisent les liens.
 5. Ressources stockées à part (changement de format).
 6. Essai sur un vrai R2 avec un jeton limité, tests de charge et de pannes.
 

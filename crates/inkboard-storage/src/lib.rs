@@ -6,12 +6,14 @@
 //! The design is in `docs/STORAGE_BACKENDS.md`.
 
 pub mod conformance;
+mod lease;
 mod local;
 mod memory;
 mod mirror;
 #[cfg(feature = "s3")]
 mod s3;
 
+pub use lease::{Held, Lease};
 pub use local::LocalFolder;
 pub use memory::Memory;
 pub use mirror::{Mirror, Report};
