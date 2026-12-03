@@ -381,8 +381,10 @@ whose disk is thrown away (a container, a VM) and start again somewhere else wit
   the copy (a disk that was not restored must not empty it).
 - One server per copy. If someone else changes a board of the copy meanwhile, the server notices (the version changed), says so, and
   leaves that board alone on both sides.
-- **The copy holds the keys of the links** (as the folder does): give it the same protection. Files made in a folder mirror are readable by their owner only on Linux and macOS.
-- The mirror is a folder for now. A bucket (S3, Cloudflare R2) is the next step; the design is in `STORAGE_BACKENDS.md`.
+- **The copy holds the keys of the links** (as the folder does): keep the bucket private. Files made in a folder mirror are readable by their owner only on Linux and macOS.
+- **A bucket** (S3-compatible: Cloudflare R2, AWS S3, MinIO): `--mirror s3://bucket/prefix --s3-endpoint https://<account>.r2.cloudflarestorage.com`, with the keys of a token limited to that bucket in the environment (`INKBOARD_S3_ACCESS_KEY_ID`, `INKBOARD_S3_SECRET_ACCESS_KEY`; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are read too). The keys are never taken from the command line and never printed. The region is `auto` (R2); `--s3-region` changes it. An `http://` address is accepted for a service on the same machine only.
+- **Checked and not checked.** The requests are signed as in the AWS documentation (the published examples give the same signatures) and the whole is tested against a fake server of the calls it uses. It has **not** been run against a real R2 or S3 bucket yet: try it on an empty bucket first. A conditional delete is a check of the version then a delete (not atomic).
+- The design, and what comes next (several servers on one bucket), is in [STORAGE_BACKENDS.md](STORAGE_BACKENDS.md).
 - Nothing is changed for the MCP agent: it works on the served folder.
 
 ## Network

@@ -9,10 +9,14 @@ pub mod conformance;
 mod local;
 mod memory;
 mod mirror;
+#[cfg(feature = "s3")]
+mod s3;
 
 pub use local::LocalFolder;
 pub use memory::Memory;
 pub use mirror::{Mirror, Report};
+#[cfg(feature = "s3")]
+pub use s3::{S3, Settings as S3Settings};
 use std::fmt;
 
 /// Longest name accepted, in bytes.

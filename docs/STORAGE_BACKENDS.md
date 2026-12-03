@@ -54,6 +54,8 @@ The server serves a **folder**. Everything goes through `std::fs`: listing, `sym
 ## Delivery order (each step is releasable)
 
 1. Trait, `LocalFolder` and `Memory`; `folder.rs` and `serial` use the trait; no visible change; all existing tests green.
+   - Done on the way (not in the order above): crate `inkboard-storage` with the trait, `LocalFolder`, `Memory`, a shared conformance suite; a `Mirror` (a local folder kept in step with a storage, one writer); an `S3` backend (hand-written SigV4, tested against a fake server and the AWS signature examples, **not yet against a real bucket**); `inkboard-server --mirror <folder or s3://...>`. This gives "no durable disk, one server" without touching `folder.rs`.
+   - Still to do for this step: `folder.rs` and `inkboard-mcp` work with `Path`s (OS file locks, owner-only files, file identity for the agent, a link policy). Moving them onto the trait needs the trait to grow (locks, private files) or part of them to stay local. Steps 3 and 4 (several servers) need that.
 2. `S3` backend plus fake server and conformance tests; `--storage` with a single server and the local journal; `ink storage check` and `copy`.
 3. Optimistic concurrency and reload on conflict; polling of other servers' changes.
 4. Home lease and redirects (several servers).

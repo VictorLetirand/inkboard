@@ -79,6 +79,38 @@ fn refused(args: &[&std::ffi::OsStr]) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// [`refused`], with the settings of a bucket taken out of the environment.
+fn refused_without_s3(args: &[&str]) -> String {
+    let dir = with_boards("mirror-refused", &["plan"]);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_inkboard-server"))
+        .arg("serve")
+        .arg(&dir.0)
+        .args(args)
+        .args(["--relay", "not-a-url"])
+        .env_remove("INKBOARD_S3_ENDPOINT")
+        .env_remove("INKBOARD_S3_ACCESS_KEY_ID")
+        .env_remove("INKBOARD_S3_SECRET_ACCESS_KEY")
+        .env_remove("AWS_ACCESS_KEY_ID")
+        .env_remove("AWS_SECRET_ACCESS_KEY")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{args:?}");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_mirror_that_cannot_be_used_stops_the_start_and_says_why() {
+    let _turn = one_at_a_time();
+    assert!(refused_without_s3(&["--mirror", "s3://"]).contains("bucket is missing"));
+    assert!(refused_without_s3(&["--mirror", "s3://bucket/boards"]).contains("--s3-endpoint"));
+    let plain = refused_without_s3(&["--mirror", "s3://bucket/boards", "--s3-endpoint", "http://example.org"]);
+    assert!(plain.contains("https://"), "{plain}");
+    let keys = refused_without_s3(&["--mirror", "s3://bucket/boards", "--s3-endpoint", "https://example.org"]);
+    assert!(keys.contains("access key is missing"), "{keys}");
+    assert!(refused_without_s3(&["--mirror", "ftp://somewhere"]).contains("folder or an s3://"));
+    assert!(refused_without_s3(&["--mirror", "no-such-folder-here"]).contains("cannot open the mirror"));
+}
+
 macro_rules! refused {
     ($($arg:expr),*) => {
         refused(&[$(AsRef::<std::ffi::OsStr>::as_ref(&$arg)),*])
