@@ -137,8 +137,13 @@ jobs:
           Copy-Item target/release/inkboard.exe, target/release/ink.exe, target/release/inkboard-mcp.exe -Destination $payload
           Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY_LICENSES.md -Destination $payload
           $out = "dist/inkboard_${v}_x64-setup.exe"
-          docker run --rm -v "${PWD}:C:\work" ghcr.io/tooltip-focus/installway:latest --to-version $v --out $out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # pulling from ghcr.io fails now and then on the runners ("unexpected EOF"): tried up to 3 times
+          foreach ($try in 1..3) {
+            docker run --rm -v "${PWD}:C:\work" ghcr.io/tooltip-focus/installway:latest --to-version $v --out $out
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 3) { exit $LASTEXITCODE }
+            Start-Sleep -Seconds (15 * $try)
+          }
           # GUI-subsystem exe: `&` would not wait for it
           $p = Start-Process -FilePath $out -ArgumentList '--verify' -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { Write-Host "::error::$out --verify exited with code $($p.ExitCode)"; exit 1 }
