@@ -1,0 +1,21 @@
+[package]
+name = "inkboard-storage"
+description = "Where boards and their companion files live: a folder, memory, later an S3-compatible bucket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# An S3-compatible bucket (Cloudflare R2, AWS S3, MinIO...). Off by default: it brings an HTTPS client.
+s3 = ["dep:reqwest", "dep:sha2", "dep:hmac", "dep:rustls"]
+
+[dependencies]
+hmac = { version = "0.13.0", optional = true }
+# The HTTPS client already in the build through the network layer (iroh); the crypto provider is installed by `S3::new`.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"], optional = true }
+sha2 = { version = "0.11.1", optional = true }
+
+[lints]
+workspace = true

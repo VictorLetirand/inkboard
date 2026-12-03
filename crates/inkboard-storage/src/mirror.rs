@@ -1,0 +1,297 @@
+//! A local folder kept in step with a [`Storage`] (a bucket, later): the server goes on working on its folder, nothing in it
+//! changes, and what it writes is copied to the storage. At the next start on an empty disk, the folder is filled from the storage.
+//!
+//! One writer: the copy is trusted at the start, then only this mirror writes to it. Another writer is not merged with: it is
+//! noticed (a version that changed) and reported, and the board concerned is left alone on both sides.
+
+use crate::{Condition, LocalFolder, Storage, StorageError, Version};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+/// What one pass did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub uploaded: Vec<String>,
+    pub downloaded: Vec<String>,
+    pub deleted: Vec<String>,
+    /// Changed on both sides (or by someone else): left as they are, said once, and not copied until the start after.
+    pub conflicts: Vec<String>,
+    /// Will be tried again by the next pass.
+    pub failed: Vec<(String, String)>,
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    /// Whether the pass found anything to say.
+    #[must_use]
+    pub fn is_quiet(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The versions seen the last time an object was in step on both sides.
+#[derive(Debug, Clone)]
+struct Known {
+    local: Version,
+    remote: Version,
+}
+
+/// Local lock and probe files are the business of the folder, not of the storage.
+fn mirrored(name: &str) -> bool {
+    let local_only = |ext: &str| std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+    !(local_only("lock") || local_only("probe"))
+}
+
+#[derive(Debug)]
+pub struct Mirror {
+    local: LocalFolder,
+    remote: Box<dyn Storage>,
+    known: BTreeMap<String, Known>,
+    diverged: BTreeSet<String>,
+}
+
+impl Mirror {
+    /// # Errors
+    /// When `dir` is not a folder.
+    pub fn new(dir: impl Into<PathBuf>, remote: Box<dyn Storage>) -> Result<Self, StorageError> {
+        Ok(Self { local: LocalFolder::new(dir)?, remote, known: BTreeMap::new(), diverged: BTreeSet::new() })
+    }
+
+    /// Brings to the folder what the storage holds and the folder does not. Nothing local is ever replaced or removed: what differs is
+    /// a conflict. Call it once, before the folder is served.
+    ///
+    /// # Errors
+    /// When the storage cannot be listed (nothing is then known of it: do not start serving a folder that is meant to come from it).
+    pub fn pull(&mut self) -> Result<Report, StorageError> {
+        let mut report = Report::default();
+        for entry in self.remote.list("")?.into_iter().filter(|e| mirrored(&e.name)) {
+            let name = entry.name;
+            let step = (|| -> Result<(), StorageError> {
+                let remote = self.remote.get(&name)?;
+                match self.local.get(&name) {
+                    Err(StorageError::NotFound(_)) => {
+                        let local = self.local.put(&name, &remote.bytes, &Condition::IfAbsent)?;
+                        self.known.insert(name.clone(), Known { local, remote: remote.version });
+                        report.downloaded.push(name.clone());
+                    }
+                    Ok(here) if here.bytes == remote.bytes => {
+                        self.known.insert(name.clone(), Known { local: here.version, remote: remote.version });
+                    }
+                    Ok(_) => {
+                        self.diverged.insert(name.clone());
+                        report.conflicts.push(name.clone());
+                    }
+                    Err(e) => return Err(e),
+                }
+                Ok(())
+            })();
+            if let Err(e) = step {
+                report.failed.push((name, e.to_string()));
+            }
+        }
+        Ok(report)
+    }
+
+    /// Copies to the storage what changed in the folder since the last pass, and removes from it what was removed.
+    ///
+    /// # Errors
+    /// When the folder cannot be listed. A failure on one object is in the report and the object is tried again next time.
+    pub fn push(&mut self) -> Result<Report, StorageError> {
+        let mut report = Report::default();
+        let here: BTreeMap<String, Version> = self.local.list("")?.into_iter().filter(|e| mirrored(&e.name)).map(|e| (e.name, e.version)).collect();
+        for (name, version) in &here {
+            if self.diverged.contains(name) || self.known.get(name).is_some_and(|k| k.local == *version) {
+                continue;
+            }
+            let got = match self.local.get(name) {
+                Ok(got) => got,
+                Err(StorageError::NotFound(_)) => continue,
+                Err(e) => {
+                    report.failed.push((name.clone(), e.to_string()));
+                    continue;
+                }
+            };
+            let cond = self.known.get(name).map_or(Condition::IfAbsent, |k| Condition::IfVersion(k.remote.clone()));
+            match self.remote.put(name, &got.bytes, &cond) {
+                Ok(remote) => {
+                    self.known.insert(name.clone(), Known { local: got.version, remote });
+                    report.uploaded.push(name.clone());
+                }
+                Err(StorageError::Conflict(_)) => {
+                    self.diverged.insert(name.clone());
+                    report.conflicts.push(name.clone());
+                }
+                Err(e) => report.failed.push((name.clone(), e.to_string())),
+            }
+        }
+        let gone: Vec<String> = self.known.keys().filter(|n| !here.contains_key(*n)).cloned().collect();
+        if here.is_empty() && !gone.is_empty() {
+            // a folder that lost everything (a disk that was not restored) must not empty the storage
+            report.notes.push("the folder is empty: nothing was removed from the storage".to_owned());
+            return Ok(report);
+        }
+        for name in gone {
+            let at = self.known.get(&name).map(|k| k.remote.clone());
+            match self.remote.delete(&name, at.as_ref()) {
+                Ok(()) | Err(StorageError::NotFound(_)) => {
+                    self.known.remove(&name);
+                    report.deleted.push(name);
+                }
+                Err(StorageError::Conflict(_)) => {
+                    self.known.remove(&name);
+                    report.conflicts.push(name);
+                }
+                Err(e) => report.failed.push((name, e.to_string())),
+            }
+        }
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Memory;
+    use std::fs;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("inkboard-mirror-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn write(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        fn read(&self, name: &str) -> Option<String> {
+            fs::read_to_string(self.0.join(name)).ok()
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn setup() -> (Dir, Arc<Memory>, Mirror) {
+        let (dir, remote) = (Dir::new(), Arc::new(Memory::new()));
+        let mirror = Mirror::new(&dir.0, Box::new(remote.clone())).unwrap();
+        (dir, remote, mirror)
+    }
+
+    fn remote_text(remote: &Memory, name: &str) -> Option<String> {
+        remote.get(name).ok().map(|s| String::from_utf8(s.bytes).unwrap())
+    }
+
+    #[test]
+    fn an_empty_folder_is_filled_from_the_storage_and_then_nothing_is_sent_back() {
+        let (dir, remote, mut mirror) = setup();
+        remote.put("Plan.inkboard", b"plan", &Condition::Any).unwrap();
+        remote.put(".inkboard-server.json", b"{}", &Condition::Any).unwrap();
+        remote.put("Plan.inkboard.serve", b"keys", &Condition::Any).unwrap();
+        let report = mirror.pull().unwrap();
+        assert_eq!(report.downloaded.len(), 3, "{report:?}");
+        assert_eq!(dir.read("Plan.inkboard").as_deref(), Some("plan"));
+        assert_eq!(dir.read("Plan.inkboard.serve").as_deref(), Some("keys"));
+        assert!(mirror.push().unwrap().is_quiet(), "what was just downloaded is in step");
+    }
+
+    #[test]
+    fn what_the_server_writes_is_copied_and_what_it_removes_is_removed() {
+        let (dir, remote, mut mirror) = setup();
+        dir.write("A.inkboard", "one");
+        dir.write(".inkboard-server/removed/x.json", "kept");
+        let report = mirror.push().unwrap();
+        assert_eq!(report.uploaded.len(), 2, "{report:?}");
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("one"));
+        assert_eq!(remote_text(&remote, ".inkboard-server/removed/x.json").as_deref(), Some("kept"));
+
+        dir.write("A.inkboard", "three");
+        dir.write("B.inkboard", "b");
+        let report = mirror.push().unwrap();
+        assert_eq!(report.uploaded, ["A.inkboard", "B.inkboard"]);
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("three"));
+        assert!(mirror.push().unwrap().is_quiet(), "nothing changed: nothing is sent");
+
+        fs::remove_file(dir.0.join("B.inkboard")).unwrap();
+        let report = mirror.push().unwrap();
+        assert_eq!(report.deleted, ["B.inkboard"]);
+        assert_eq!(remote_text(&remote, "B.inkboard"), None);
+    }
+
+    #[test]
+    fn lock_and_probe_files_stay_local() {
+        let (dir, remote, mut mirror) = setup();
+        dir.write(".inkboard-server.lock", "");
+        dir.write(".inkboard-server.1-2.probe", "");
+        dir.write("A.inkboard.lock", "");
+        dir.write("A.inkboard", "a");
+        mirror.push().unwrap();
+        let names: Vec<_> = remote.list("").unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["A.inkboard"]);
+    }
+
+    #[test]
+    fn a_board_changed_by_someone_else_is_reported_and_left_alone_on_both_sides() {
+        let (dir, remote, mut mirror) = setup();
+        remote.put("A.inkboard", b"v1", &Condition::Any).unwrap();
+        mirror.pull().unwrap();
+        remote.put("A.inkboard", b"other writer", &Condition::Any).unwrap();
+        dir.write("A.inkboard", "ours");
+        let report = mirror.push().unwrap();
+        assert_eq!(report.conflicts, ["A.inkboard"], "{report:?}");
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("other writer"), "the other writer's version is not overwritten");
+        assert_eq!(dir.read("A.inkboard").as_deref(), Some("ours"));
+        assert!(mirror.push().unwrap().is_quiet(), "said once, then left alone");
+    }
+
+    #[test]
+    fn a_folder_that_differs_from_the_storage_at_the_start_is_not_overwritten() {
+        let (dir, remote, mut mirror) = setup();
+        remote.put("A.inkboard", b"remote", &Condition::Any).unwrap();
+        dir.write("A.inkboard", "local");
+        let report = mirror.pull().unwrap();
+        assert_eq!(report.conflicts, ["A.inkboard"]);
+        assert_eq!(dir.read("A.inkboard").as_deref(), Some("local"));
+        assert!(mirror.push().unwrap().is_quiet());
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("remote"));
+    }
+
+    #[test]
+    fn an_empty_folder_never_empties_the_storage() {
+        let (dir, remote, mut mirror) = setup();
+        dir.write("A.inkboard", "a");
+        mirror.push().unwrap();
+        fs::remove_file(dir.0.join("A.inkboard")).unwrap();
+        let report = mirror.push().unwrap();
+        assert_eq!(report.deleted.len(), 0, "{report:?}");
+        assert_eq!(report.notes.len(), 1);
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_failed_copy_is_tried_again_by_the_next_pass() {
+        let (dir, remote, mut mirror) = setup();
+        dir.write("A.inkboard", "a");
+        remote.fail_next(StorageError::Unavailable("down".into()));
+        let report = mirror.push().unwrap();
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert_eq!(remote_text(&remote, "A.inkboard"), None);
+        assert_eq!(mirror.push().unwrap().uploaded, ["A.inkboard"]);
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_storage_that_cannot_be_listed_is_an_error_not_an_empty_one() {
+        let (_dir, remote, mut mirror) = setup();
+        remote.fail_next(StorageError::Unavailable("down".into()));
+        assert!(mirror.pull().is_err());
+    }
+}

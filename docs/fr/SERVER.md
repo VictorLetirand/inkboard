@@ -173,6 +173,7 @@ renommage d'un dossier ou d'un tableau, ses anciens points restent sur le disque
 | `--name <nom>` | nom affiché dans la liste des participants (`Server` par défaut) |
 | `--max-guests <n>` | invités présents en même temps sur un tableau (10 par défaut) |
 | `--max-boards <n>` | dossier seulement : tableaux servis en même temps (50 par défaut) |
+| `--mirror <dossier>` | dossier seulement : garde une copie du dossier dans un autre dossier (disque ou bucket monté), voir « Une copie ailleurs » |
 | `--relay <url>` | relais à utiliser, retenu pour les démarrages suivants |
 | `--hide-addresses` | ne met pas les adresses IP du serveur dans les liens |
 | `--new-links` | nouvelles clés : les liens déjà donnés ne marchent plus. Pour un dossier : `--new-links <nom>` ou `--new-links --all` |
@@ -379,6 +380,21 @@ invités.
 
 Si un autre programme modifie le fichier pendant qu'il est servi, le serveur le laisse tel quel et enregistre désormais dans
 `<tableau>.conflict-<numéro>.inkboard`.
+
+## Une copie ailleurs (`--mirror`)
+
+`inkboard-server serve tableaux --mirror /mnt/copie` garde le dossier servi et un second dossier en phase, pour que le serveur puisse
+tourner sur une machine dont le disque est jeté (conteneur, VM) et repartir ailleurs sans rien perdre ni changer ses liens.
+
+- Au démarrage, avant de servir, les fichiers que la copie contient et que le dossier servi n'a pas sont rapatriés : tableaux, clés des
+  liens, et identité du serveur (les liens donnés avant marchent donc encore). Un fichier présent des deux côtés avec un contenu différent n'est **pas** remplacé : il est signalé et laissé tel quel des deux côtés.
+- Toutes les dix secondes, et une dernière fois à l'arrêt, ce qui a changé dans le dossier servi est copié vers le miroir, et ce qui a été supprimé y est supprimé. Les fichiers de verrou restent locaux. Si le dossier servi est vide alors que la copie ne l'est pas, rien n'est supprimé de la copie (un disque non restauré ne doit pas la vider).
+- Un serveur par copie. Si quelqu'un modifie entre-temps un tableau de la copie, le serveur le remarque (la version a changé), le dit, et laisse ce tableau tel quel des deux côtés.
+- **La copie contient les clés des liens** (comme le dossier) : donnez-lui la même protection. Sous Linux et macOS, les fichiers créés dans un miroir ne sont lisibles que par leur propriétaire.
+- **Un bucket** (compatible S3 : Cloudflare R2, AWS S3, MinIO) : `--mirror s3://bucket/prefixe --s3-endpoint https://<compte>.r2.cloudflarestorage.com`, avec les clés d'un jeton limité à ce bucket dans l'environnement (`INKBOARD_S3_ACCESS_KEY_ID`, `INKBOARD_S3_SECRET_ACCESS_KEY` ; `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY` sont lues aussi). Les clés ne sont jamais prises sur la ligne de commande ni affichées. La région est `auto` (R2) ; `--s3-region` la change. Une adresse `http://` n'est acceptée que pour un service sur la même machine.
+- **Vérifié et non vérifié.** Les requêtes sont signées comme dans la documentation d'AWS (les exemples publiés donnent les mêmes signatures) et l'ensemble est testé contre un faux serveur des appels utilisés. Il n'a **pas** encore tourné contre un vrai bucket R2 ou S3 : essayez d'abord sur un bucket vide. Une suppression conditionnelle est une vérification de la version puis une suppression (non atomique).
+- La conception, et la suite (plusieurs serveurs sur un bucket), sont dans [STORAGE_BACKENDS.md](STORAGE_BACKENDS.md).
+- Rien ne change pour l'agent MCP : il travaille sur le dossier servi.
 
 ## Réseau
 

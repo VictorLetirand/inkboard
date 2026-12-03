@@ -15,14 +15,18 @@ use inkboard_server::web::WebDir;
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::crypto::OsEntropy;
 use inkboard_session::transport::{Connection, Transport};
+use inkboard_storage::{LocalFolder, Mirror, Report, S3, S3Settings, Storage};
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Pause between two turns of the loop.
+/// The folder is copied to its mirror this often.
+const MIRROR_EVERY: Duration = Duration::from_secs(10);
 const TURN: Duration = Duration::from_millis(20);
 /// How long the relay and the addresses are waited for at start.
 const NETWORK_READY: Duration = Duration::from_secs(20);
@@ -81,6 +85,19 @@ struct Serve {
     /// Makes an empty board when the file does not exist (one board only).
     #[arg(long)]
     create: bool,
+    /// Keeps a copy of the served folder in another folder, or in a bucket (`s3://bucket/prefix`, with --s3-endpoint and the keys in
+    /// `INKBOARD_S3_ACCESS_KEY_ID` and `INKBOARD_S3_SECRET_ACCESS_KEY`): the served folder is filled from it at the start when it lacks its
+    /// files, and what the server writes is copied to it every few seconds and when it stops. One server per copy. The copy holds the
+    /// keys of the links: protect it as the folder.
+    #[arg(long, value_name = "FOLDER_OR_S3_URL")]
+    mirror: Option<String>,
+    /// Address of the S3-compatible service of --mirror s3://... (for Cloudflare R2: https://<account>.r2.cloudflarestorage.com).
+    /// Also read from `INKBOARD_S3_ENDPOINT`.
+    #[arg(long, value_name = "URL")]
+    s3_endpoint: Option<String>,
+    /// Region of the bucket; `auto` suits R2.
+    #[arg(long, value_name = "REGION", default_value = "auto")]
+    s3_region: String,
     /// Name shown in the list of participants.
     #[arg(long, default_value = "Server")]
     name: String,
@@ -426,6 +443,42 @@ fn show(server: &mut FolderServer, wanted: bool) {
     }
 }
 
+fn say_report(what: &str, report: &Report) {
+    for (verb, names) in [("copied here", &report.downloaded), ("copied to the mirror", &report.uploaded), ("removed from the mirror", &report.deleted)] {
+        if !names.is_empty() {
+            say(&format!("mirror: {what}: {} {verb}", names.len()));
+        }
+    }
+    for name in &report.conflicts {
+        say(&format!("mirror: {name} differs from its copy and was changed on both sides: left as it is on both"));
+    }
+    for (name, why) in &report.failed {
+        say(&format!("mirror: {name}: {why} (will be tried again)"));
+    }
+    for note in &report.notes {
+        say(&format!("mirror: {note}"));
+    }
+}
+
+/// Fills the folder from its mirror, then copies the folder to it every [`MIRROR_EVERY`] until `stop`. The mirror is given back when
+/// the thread ends, for a last copy.
+fn run_mirror(mut mirror: Mirror, stop: Arc<AtomicBool>) -> JoinHandle<Mirror> {
+    std::thread::spawn(move || {
+        let mut last = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(TURN * 5);
+            if last.elapsed() >= MIRROR_EVERY {
+                last = Instant::now();
+                match mirror.push() {
+                    Ok(report) => say_report("copy", &report),
+                    Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
+                }
+            }
+        }
+        mirror
+    })
+}
+
 fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     if args.create {
         bail!("--create is for one board: put .inkboard files in the folder instead");
@@ -433,6 +486,11 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     let revoke = revocation(args.all, new_links)?;
     // first: a home page that cannot be protected starts nothing and writes nothing
     let page = prepare_page(args, dir)?;
+    let mut mirror = args.mirror.as_deref().map(|to| open_mirror(args, to, dir)).transpose()?;
+    if let Some(mirror) = &mut mirror {
+        let report = mirror.pull().map_err(|e| anyhow!("the mirror cannot be read, so the folder is not served: {e}"))?;
+        say_report("start", &report);
+    }
     let mut folder = Folder::open(dir)?;
     if let Some(which) = &revoke {
         // a revocation holds even if this start fails afterwards
@@ -478,6 +536,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         server.attach_agent(link);
     }
     let page = page.map(|(listener, settings)| open_page(listener, settings)).transpose()?;
+    let mirroring = mirror.map(|m| run_mirror(m, stop.clone()));
     while !stop.load(Ordering::SeqCst) {
         show(&mut server, args.show_links);
         turn(|| {
@@ -496,8 +555,63 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         say(&line);
     }
     result.map_err(|why| anyhow!("not everything could be saved: {why}"))?;
+    // the boards are written now: the last copy
+    if let Some(mut mirror) = mirroring.and_then(|t| t.join().ok()) {
+        match mirror.push() {
+            Ok(report) => say_report("stop", &report),
+            Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
+        }
+    }
     say("stopped");
     Ok(())
+}
+
+/// A key of the environment, under its own name or the one the S3 tools use.
+fn s3_env(own: &str, usual: &str) -> Option<String> {
+    [own, usual].iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+}
+
+fn open_bucket(args: &Serve, url: &str) -> Result<Box<dyn Storage>> {
+    let rest = url.strip_prefix("s3://").unwrap_or_default();
+    let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+    if bucket.is_empty() {
+        bail!("--mirror s3://BUCKET/PREFIX: the bucket is missing");
+    }
+    let prefix = if prefix.is_empty() || prefix.ends_with('/') { prefix.to_owned() } else { format!("{prefix}/") };
+    let endpoint = args
+        .s3_endpoint
+        .clone()
+        .or_else(|| std::env::var("INKBOARD_S3_ENDPOINT").ok().filter(|v| !v.is_empty()))
+        .context("--mirror s3://...: give the address of the service with --s3-endpoint (or INKBOARD_S3_ENDPOINT)")?;
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|h| endpoint.starts_with(h));
+    if !endpoint.starts_with("https://") && !local {
+        bail!("--s3-endpoint must be an https:// address (http:// is for a service on this machine)");
+    }
+    let key = |own, usual, what| s3_env(own, usual).with_context(|| format!("--mirror s3://...: {what} is missing from the environment ({own})"));
+    let settings = S3Settings {
+        endpoint,
+        region: args.s3_region.clone(),
+        bucket: bucket.to_owned(),
+        prefix,
+        access_key: key("INKBOARD_S3_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID", "the access key")?,
+        secret_key: key("INKBOARD_S3_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "the secret key")?,
+    };
+    Ok(Box::new(S3::new(settings).map_err(|e| anyhow!("{e}"))?))
+}
+
+fn open_mirror(args: &Serve, to: &str, dir: &Path) -> Result<Mirror> {
+    let remote: Box<dyn Storage> = if to.starts_with("s3://") {
+        open_bucket(args, to)?
+    } else if to.contains("://") {
+        bail!("--mirror takes a folder or an s3://bucket/prefix address");
+    } else {
+        let (to, from) = (Path::new(to).canonicalize().with_context(|| format!("cannot open the mirror {to}"))?, dir.canonicalize()?);
+        if to.starts_with(&from) || from.starts_with(&to) {
+            bail!("the mirror and the served folder must be two separate folders");
+        }
+        Box::new(LocalFolder::new(&to).map_err(|e| anyhow!("{e}"))?)
+    };
+    Mirror::new(dir, remote).map_err(|e| anyhow!("{e}"))
 }
 
 fn main() -> Result<()> {

@@ -54,6 +54,8 @@ Le serveur sert un **dossier**. Tout passe par `std::fs` : liste, vérifications
 ## Ordre de livraison (chaque étape peut sortir seule)
 
 1. Trait, `LocalFolder` et `Memory` ; `folder.rs` et `serial` passent par le trait ; aucun changement visible ; tous les tests existants verts.
+   - Fait en chemin (pas dans cet ordre) : crate `inkboard-storage` avec le trait, `LocalFolder`, `Memory`, une suite de conformité commune ; un `Mirror` (un dossier local gardé en phase avec un stockage, un seul écrivain) ; un backend `S3` (SigV4 écrit à la main, testé contre un faux serveur et les exemples de signature d'AWS, **pas encore contre un vrai bucket**) ; `inkboard-server --mirror <dossier ou s3://...>`. Cela donne « pas de disque durable, un serveur » sans toucher à `folder.rs`.
+   - Reste à faire pour cette étape : `folder.rs` et `inkboard-mcp` travaillent avec des `Path` (verrous du système, fichiers privés, identité de fichier pour l'agent, politique de liens). Les mettre sur le trait demande que le trait grandisse (verrous, fichiers privés) ou qu'une partie reste locale. Les étapes 3 et 4 (plusieurs serveurs) en dépendent.
 2. Backend `S3` avec faux serveur et tests de conformité ; `--storage` avec un seul serveur et le journal local ; `ink storage check` et `copy`.
 3. Concurrence optimiste et rechargement sur conflit ; interrogation des changements des autres serveurs.
 4. Bail d'hébergement et redirections (plusieurs serveurs).

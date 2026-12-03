@@ -164,6 +164,7 @@ listed for it.
 | `--name <name>` | name shown in the list of participants (default `Server`) |
 | `--max-guests <n>` | guests present at once on a board (default 10) |
 | `--max-boards <n>` | folder only: boards served at once (default 50) |
+| `--mirror <folder>` | folder only: keeps a copy of the folder in another folder (a mounted disk or bucket), see "A copy elsewhere" |
 | `--relay <url>` | relay to use, remembered for the next starts |
 | `--hide-addresses` | leave the server's IP addresses out of the links |
 | `--new-links` | new link keys: the links given so far stop working. For a folder: `--new-links <name>` or `--new-links --all` |
@@ -366,6 +367,25 @@ holds a key, a link or anything of a board's content; it does show the names gue
 
 If another program changes the board file while it is served, the server leaves that file alone and saves to
 `<board>.conflict-<number>.inkboard` from then on.
+
+## A copy elsewhere (`--mirror`)
+
+`inkboard-server serve boards --mirror /mnt/copy` keeps the served folder and a second folder in step, so that the server can run on a machine
+whose disk is thrown away (a container, a VM) and start again somewhere else without losing anything or changing its links.
+
+- At the start, before serving, the files the copy holds and the served folder lacks are brought in: boards, link keys, and the server's
+  identity (so the links given before still work). A file that exists on both sides with different content is **not** replaced: it is
+  said, and left as it is on both sides.
+- Every ten seconds, and once more when the server stops, what changed in the served folder is copied to the mirror, and what was
+  removed is removed from it. The lock files stay local. If the served folder is empty while the copy is not, nothing is removed from
+  the copy (a disk that was not restored must not empty it).
+- One server per copy. If someone else changes a board of the copy meanwhile, the server notices (the version changed), says so, and
+  leaves that board alone on both sides.
+- **The copy holds the keys of the links** (as the folder does): keep the bucket private. Files made in a folder mirror are readable by their owner only on Linux and macOS.
+- **A bucket** (S3-compatible: Cloudflare R2, AWS S3, MinIO): `--mirror s3://bucket/prefix --s3-endpoint https://<account>.r2.cloudflarestorage.com`, with the keys of a token limited to that bucket in the environment (`INKBOARD_S3_ACCESS_KEY_ID`, `INKBOARD_S3_SECRET_ACCESS_KEY`; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are read too). The keys are never taken from the command line and never printed. The region is `auto` (R2); `--s3-region` changes it. An `http://` address is accepted for a service on the same machine only.
+- **Checked and not checked.** The requests are signed as in the AWS documentation (the published examples give the same signatures) and the whole is tested against a fake server of the calls it uses. It has **not** been run against a real R2 or S3 bucket yet: try it on an empty bucket first. A conditional delete is a check of the version then a delete (not atomic).
+- The design, and what comes next (several servers on one bucket), is in [STORAGE_BACKENDS.md](STORAGE_BACKENDS.md).
+- Nothing is changed for the MCP agent: it works on the served folder.
 
 ## Network
 
