@@ -59,6 +59,7 @@ The server serves a **folder**. Everything goes through `std::fs`: listing, `sym
 2. `S3` backend plus fake server and conformance tests; `--storage` with a single server and the local journal; `ink storage check` and `copy`.
 3. Optimistic concurrency and reload on conflict; polling of other servers' changes.
 4. Home lease and redirects (several servers).
+   - Done in a simpler form: **one lease for the whole server** (`leases/server`, same conditional-write mechanism), so several servers can be started on one copy, one works and the others wait, and a standby takes over (same identity, so the links keep working). Not done: servers working **at the same time on different boards**. Checked while building the first: a link names one server (address, identity), so per-board holders need links that follow the holder (a redirect or a front that routes by board); that is a decision of its own, to take with the people who use the links.
 5. Assets stored apart (format bump).
 6. Real R2 trial with a scoped token, load and fault tests.
 

@@ -39,7 +39,8 @@ struct Known {
 /// Local lock and probe files are the business of the folder, not of the storage.
 fn mirrored(name: &str) -> bool {
     let local_only = |ext: &str| std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
-    !(local_only("lock") || local_only("probe"))
+    // `leases/` is the business of whoever holds the right to work on the copy
+    !(local_only("lock") || local_only("probe") || name.starts_with("leases/"))
 }
 
 #[derive(Debug)]
@@ -224,6 +225,17 @@ mod tests {
         let report = mirror.push().unwrap();
         assert_eq!(report.deleted, ["B.inkboard"]);
         assert_eq!(remote_text(&remote, "B.inkboard"), None);
+    }
+
+    #[test]
+    fn the_leases_of_the_storage_are_never_brought_to_the_folder() {
+        let (dir, remote, mut mirror) = setup();
+        remote.put("leases/server", b"x", &Condition::Any).unwrap();
+        remote.put("A.inkboard", b"a", &Condition::Any).unwrap();
+        assert_eq!(mirror.pull().unwrap().downloaded, ["A.inkboard"]);
+        assert!(dir.read("leases/server").is_none());
+        dir.write("leases/mine", "y");
+        assert!(mirror.push().unwrap().is_quiet(), "nor sent");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use inkboard_server::web::WebDir;
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
 use inkboard_session::crypto::OsEntropy;
 use inkboard_session::transport::{Connection, Transport};
-use inkboard_storage::{LocalFolder, Mirror, Report, S3, S3Settings, Storage};
+use inkboard_storage::{Lease, LocalFolder, Mirror, Report, S3, S3Settings, Storage};
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -91,6 +91,11 @@ struct Serve {
     /// keys of the links: protect it as the folder.
     #[arg(long, value_name = "FOLDER_OR_S3_URL")]
     mirror: Option<String>,
+    /// How long the right to work on the copy of --mirror lasts without being renewed, in seconds. A second server started on the same
+    /// copy waits (and takes over when this server stops, or when it has not renewed for this long); this server stops serving if it
+    /// cannot renew for two thirds of it.
+    #[arg(long, value_name = "SECONDS", default_value_t = 30, value_parser = clap::value_parser!(u64).range(6..=3600))]
+    mirror_lease_seconds: u64,
     /// Address of the S3-compatible service of --mirror s3://... (for Cloudflare R2: https://<account>.r2.cloudflarestorage.com).
     /// Also read from `INKBOARD_S3_ENDPOINT`.
     #[arg(long, value_name = "URL")]
@@ -460,22 +465,83 @@ fn say_report(what: &str, report: &Report) {
     }
 }
 
-/// Fills the folder from its mirror, then copies the folder to it every [`MIRROR_EVERY`] until `stop`. The mirror is given back when
-/// the thread ends, for a last copy.
-fn run_mirror(mut mirror: Mirror, stop: Arc<AtomicBool>) -> JoinHandle<Mirror> {
+/// Where the right to work on a copy is kept, in the copy itself.
+const LEASE_NAME: &str = "leases/server";
+
+fn wall_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Waits until this server holds the right to work on the copy (another server may hold it), or `stop` is set (`None`).
+fn take_the_copy(remote: &Arc<dyn Storage>, ttl: u64, stop: &AtomicBool) -> Result<Option<Lease>> {
+    let owner = format!("{}-{:x}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    let mut said = false;
+    while !stop.load(Ordering::SeqCst) {
+        match Lease::acquire(remote.clone(), LEASE_NAME, &owner, ttl, wall_seconds()).map_err(|e| anyhow!("the mirror cannot be used: {e}"))? {
+            Ok(lease) => {
+                if said {
+                    say("mirror: the copy is free: this server takes it");
+                }
+                return Ok(Some(lease));
+            }
+            Err(held) => {
+                if !said {
+                    said = true;
+                    say(&format!(
+                        "mirror: another server works on this copy (until {} s from now unless it renews): waiting for it to stop",
+                        held.until.saturating_sub(wall_seconds())
+                    ));
+                }
+                for _ in 0..20 {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    std::thread::sleep(TURN * 5);
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Copies the folder to its mirror every [`MIRROR_EVERY`] and renews the right to work on the copy, until `stop`. If the right is lost
+/// (another server took it) or cannot be renewed in time, the server is told to stop and nothing more is copied. The mirror and the
+/// lease are given back when the thread ends (the lease only if it is still held), for a last copy.
+fn run_mirror(mut mirror: Mirror, mut lease: Lease, ttl: u64, copy_every: Duration, stop: Arc<AtomicBool>) -> JoinHandle<(Mirror, Option<Lease>)> {
     std::thread::spawn(move || {
-        let mut last = Instant::now();
+        let (mut last_copy, mut last_renewal) = (Instant::now(), Instant::now());
+        let margin = ttl / 3;
+        let renew_every = Duration::from_secs(ttl / 3).min(copy_every);
         while !stop.load(Ordering::SeqCst) {
             std::thread::sleep(TURN * 5);
-            if last.elapsed() >= MIRROR_EVERY {
-                last = Instant::now();
+            if last_renewal.elapsed() >= renew_every {
+                last_renewal = Instant::now();
+                match lease.renew(wall_seconds()) {
+                    Ok(()) => {}
+                    Err(inkboard_storage::StorageError::Conflict(_)) => {
+                        say("mirror: another server took over this copy: stopping, nothing more is copied");
+                        stop.store(true, Ordering::SeqCst);
+                        return (mirror, None);
+                    }
+                    Err(e) => {
+                        say(&format!("mirror: cannot renew the right to work on the copy: {e}"));
+                        if !lease.valid_at(wall_seconds(), margin) {
+                            say("mirror: the right ends too soon to be sure of it: stopping, nothing more is copied");
+                            stop.store(true, Ordering::SeqCst);
+                            return (mirror, None);
+                        }
+                    }
+                }
+            }
+            if last_copy.elapsed() >= copy_every {
+                last_copy = Instant::now();
                 match mirror.push() {
                     Ok(report) => say_report("copy", &report),
                     Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
                 }
             }
         }
-        mirror
+        (mirror, Some(lease))
     })
 }
 
@@ -486,10 +552,17 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     let revoke = revocation(args.all, new_links)?;
     // first: a home page that cannot be protected starts nothing and writes nothing
     let page = prepare_page(args, dir)?;
-    let mut mirror = args.mirror.as_deref().map(|to| open_mirror(args, to, dir)).transpose()?;
-    if let Some(mirror) = &mut mirror {
-        let report = mirror.pull().map_err(|e| anyhow!("the mirror cannot be read, so the folder is not served: {e}"))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    watch_for_stop(stop.clone())?;
+    // the right to work on the copy comes first: nothing is read from it or written to it before
+    let mut mirror = None;
+    if let Some(to) = args.mirror.as_deref() {
+        let remote = open_remote(args, to, dir)?;
+        let Some(lease) = take_the_copy(&remote, args.mirror_lease_seconds, &stop)? else { return Ok(()) };
+        let mut copy = Mirror::new(dir, Box::new(remote)).map_err(|e| anyhow!("{e}"))?;
+        let report = copy.pull().map_err(|e| anyhow!("the mirror cannot be read, so the folder is not served: {e}"))?;
         say_report("start", &report);
+        mirror = Some((copy, lease));
     }
     let mut folder = Folder::open(dir)?;
     if let Some(which) = &revoke {
@@ -502,9 +575,6 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         RelaySetting::custom([url])?;
         folder.state.relay = Some(url.clone());
     }
-
-    let stop = Arc::new(AtomicBool::new(false));
-    watch_for_stop(stop.clone())?;
 
     let (listener, addr, relay) = open_network(folder.state.identity, folder.state.relay.as_deref())?;
     // written by the start below, so only now that the network is up
@@ -536,7 +606,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         server.attach_agent(link);
     }
     let page = page.map(|(listener, settings)| open_page(listener, settings)).transpose()?;
-    let mirroring = mirror.map(|m| run_mirror(m, stop.clone()));
+    let mirroring = mirror.map(|(m, lease)| run_mirror(m, lease, args.mirror_lease_seconds, MIRROR_EVERY, stop.clone()));
     while !stop.load(Ordering::SeqCst) {
         show(&mut server, args.show_links);
         turn(|| {
@@ -556,10 +626,14 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     }
     result.map_err(|why| anyhow!("not everything could be saved: {why}"))?;
     // the boards are written now: the last copy
-    if let Some(mut mirror) = mirroring.and_then(|t| t.join().ok()) {
+    if let Some((mut mirror, Some(lease))) = mirroring.and_then(|t| t.join().ok()) {
         match mirror.push() {
             Ok(report) => say_report("stop", &report),
             Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
+        }
+        // so that another server need not wait for the lease to end
+        if let Err(e) = lease.release() {
+            say(&format!("mirror: the right to work on the copy was not given back ({e}): it ends by itself"));
         }
     }
     say("stopped");
@@ -599,9 +673,9 @@ fn open_bucket(args: &Serve, url: &str) -> Result<Box<dyn Storage>> {
     Ok(Box::new(S3::new(settings).map_err(|e| anyhow!("{e}"))?))
 }
 
-fn open_mirror(args: &Serve, to: &str, dir: &Path) -> Result<Mirror> {
-    let remote: Box<dyn Storage> = if to.starts_with("s3://") {
-        open_bucket(args, to)?
+fn open_remote(args: &Serve, to: &str, dir: &Path) -> Result<Arc<dyn Storage>> {
+    Ok(if to.starts_with("s3://") {
+        Arc::from(open_bucket(args, to)?)
     } else if to.contains("://") {
         bail!("--mirror takes a folder or an s3://bucket/prefix address");
     } else {
@@ -609,9 +683,8 @@ fn open_mirror(args: &Serve, to: &str, dir: &Path) -> Result<Mirror> {
         if to.starts_with(&from) || from.starts_with(&to) {
             bail!("the mirror and the served folder must be two separate folders");
         }
-        Box::new(LocalFolder::new(&to).map_err(|e| anyhow!("{e}"))?)
-    };
-    Mirror::new(dir, remote).map_err(|e| anyhow!("{e}"))
+        Arc::new(LocalFolder::new(&to).map_err(|e| anyhow!("{e}"))?)
+    })
 }
 
 fn main() -> Result<()> {
@@ -622,5 +695,100 @@ fn main() -> Result<()> {
             println!("{}", random_token(&mut OsEntropy)?);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inkboard_storage::{Condition, Memory};
+
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn setup(tag: &str) -> (Dir, Arc<Memory>, Mirror, Lease) {
+        let dir = Dir(std::env::temp_dir().join(format!("inkboard-mirror-thread-{tag}-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let remote = Arc::new(Memory::new());
+        let lease = Lease::acquire(remote.clone(), LEASE_NAME, "me", 6, wall_seconds()).unwrap().unwrap();
+        let mirror = Mirror::new(&dir.0, Box::new(remote.clone())).unwrap();
+        (dir, remote, mirror, lease)
+    }
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{what}");
+    }
+
+    #[test]
+    fn the_thread_copies_what_changes_and_gives_the_lease_back_when_stopped() {
+        let (dir, remote, mirror, lease) = setup("copy");
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = run_mirror(mirror, lease, 6, Duration::from_millis(100), stop.clone());
+        std::fs::write(dir.0.join("A.inkboard"), "a").unwrap();
+        wait_for("the board was not copied", || remote.get("A.inkboard").is_ok());
+        stop.store(true, Ordering::SeqCst);
+        let (_, lease) = thread.join().unwrap();
+        lease.expect("still held").release().unwrap();
+        assert!(remote.get(LEASE_NAME).is_err(), "released: another server need not wait");
+    }
+
+    #[test]
+    fn a_server_that_lost_the_copy_stops_and_copies_nothing_more() {
+        let (dir, remote, mirror, lease) = setup("lost");
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = run_mirror(mirror, lease, 6, Duration::from_millis(100), stop.clone());
+        // another server took over
+        remote
+            .put(
+                LEASE_NAME,
+                b"inkboard-lease 1
+owner: other
+expires: 99999999999
+",
+                &Condition::Any,
+            )
+            .unwrap();
+        wait_for("the server was not told to stop", || stop.load(Ordering::SeqCst));
+        let (_, lease) = thread.join().unwrap();
+        assert!(lease.is_none(), "nothing is given back that is not ours");
+        std::fs::write(dir.0.join("B.inkboard"), "b").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(remote.get("B.inkboard").is_err(), "nothing copied after the loss");
+    }
+
+    #[test]
+    fn a_server_waits_for_a_held_copy_and_takes_it_when_it_is_released() {
+        let remote = Arc::new(Memory::new());
+        let held = Lease::acquire(remote.clone(), LEASE_NAME, "first", 600, wall_seconds()).unwrap().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared: Arc<dyn Storage> = remote.clone();
+        let waiting = std::thread::spawn({
+            let stop = stop.clone();
+            move || take_the_copy(&shared, 600, &stop).unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!waiting.is_finished(), "still waiting while the other holds it");
+        held.release().unwrap();
+        assert!(waiting.join().unwrap().is_some(), "taken once released");
+    }
+
+    #[test]
+    fn waiting_ends_when_the_server_is_told_to_stop() {
+        let remote = Arc::new(Memory::new());
+        let _held = Lease::acquire(remote.clone(), LEASE_NAME, "first", 600, wall_seconds()).unwrap().unwrap();
+        let stop = Arc::new(AtomicBool::new(true));
+        let shared: Arc<dyn Storage> = remote;
+        assert!(take_the_copy(&shared, 600, &stop).unwrap().is_none());
     }
 }
