@@ -29,8 +29,10 @@ pub(crate) fn pdf_file(name: &str, pages: usize) -> PathBuf {
     path
 }
 
-/// Frames until the import is over (the interface goes on meanwhile), at most `seconds`.
+/// Frames until the import is over (the interface goes on meanwhile), at most `seconds` (four times that on a slow CI runner, where the
+/// whole suite takes minutes: the limit is only there to end a test that hangs).
 fn finish(t: &mut T, seconds: u64) {
+    let seconds = seconds * 4;
     let started = Instant::now();
     while t.app().pdf_job.is_some() && started.elapsed() < Duration::from_secs(seconds) {
         t.h.step();

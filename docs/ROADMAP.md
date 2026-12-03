@@ -53,7 +53,7 @@ Research done in October 2026 (G2/Capterra/GetApp reviews, Excalidraw GitHub iss
 - Pen strokes are exported as images to draw.io (no editable equivalent).
 - The exchange formats have only been checked against their own exports and hand-written files, except for the
   draw.io export verified in the official viewer; Excalidraw and Obsidian Canvas files written like the real tools do (`inkboard-formats/tests/realistic.rs`) import correctly, but no real user file has been tested.
-- The CI workflow (`.github/workflows/ci.yml`, Windows + Linux + macOS) is green. On Linux and macOS the automated tests pass, but the application has never been launched by hand there; the release workflow (installers) has completed full runs (rc.1 to rc.5).
+- The CI workflow (`.github/workflows/ci.yml`, Windows + Linux + macOS) is green. On Linux and macOS the automated tests pass, but the application has never been launched by hand there; the release workflow (installers) has completed full runs (rc.1 to rc.6).
 - The automatic backup is a single file shared by all windows: two windows open at the same time overwrite each other's backup.
 - Elbow routing with avoidance is disabled beyond 5,000 objects (linear cost per connector).
 - Formulas depend on the `latex-rust` 2.1.1 crate (recent, little battle-tested; 3.x requires Rust 1.99): an unsupported command is reported in the input window. A formula is rasterized on screen (×4) but stays vector in SVG and PDF exports.
