@@ -18,6 +18,7 @@ inkboard-host = { path = "../inkboard-host" }
 inkboard-mcp = { path = "../inkboard-mcp" }
 inkboard-net = { path = "../inkboard-net" }
 inkboard-session = { path = "../inkboard-session" }
+inkboard-storage = { path = "../inkboard-storage" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # To be told to stop (signals, console events), and for the home page.

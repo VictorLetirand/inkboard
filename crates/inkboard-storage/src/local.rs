@@ -29,6 +29,15 @@ fn io_error(name: &str, e: &std::io::Error) -> StorageError {
     }
 }
 
+/// A new file only its owner can read: what is stored may hold keys (the identity and the links of a server).
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
 /// A temporary file of a write in progress is not an object.
 fn is_tmp(file_name: &str) -> bool {
     file_name.starts_with('.') && Path::new(file_name).extension().is_some_and(|e| e.eq_ignore_ascii_case("tmp"))
@@ -140,7 +149,7 @@ impl Storage for LocalFolder {
         fs::create_dir_all(dir).map_err(|e| io_error(name, &e))?;
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("object");
         let tmp = dir.join(format!(".{file_name}.{}-{}.tmp", std::process::id(), TMP_COUNT.fetch_add(1, Ordering::Relaxed)));
-        let written = fs::File::create_new(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&tmp, &path));
+        let written = create_private(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&tmp, &path));
         if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
             return Err(io_error(name, &e));
@@ -185,6 +194,15 @@ mod tests {
         let left: Vec<_> =
             fs::read_dir(&dir.0).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is_tmp(n)).collect();
         assert_eq!(left.len(), 0, "temporary files left: {left:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stored_file_can_only_be_read_by_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("mode");
+        LocalFolder::new(&dir.0).unwrap().put("keys", b"secret", &Condition::Any).unwrap();
+        assert_eq!(fs::metadata(dir.0.join("keys")).unwrap().permissions().mode() & 0o077, 0);
     }
 
     #[test]

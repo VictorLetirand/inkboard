@@ -2972,6 +2972,7 @@ dependencies = [
  "inkboard-mcp",
  "inkboard-net",
  "inkboard-session",
+ "inkboard-storage",
  "serde",
  "serde_json",
  "tokio",

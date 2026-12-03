@@ -8,9 +8,11 @@
 pub mod conformance;
 mod local;
 mod memory;
+mod mirror;
 
 pub use local::LocalFolder;
 pub use memory::Memory;
+pub use mirror::{Mirror, Report};
 use std::fmt;
 
 /// Longest name accepted, in bytes.
@@ -131,5 +133,23 @@ pub trait Storage: Send + Sync + fmt::Debug {
     fn copy(&self, from: &str, to: &str) -> Result<Version, StorageError> {
         let got = self.get(from)?;
         self.put(to, &got.bytes, &Condition::Any)
+    }
+}
+
+impl<T: Storage + ?Sized> Storage for std::sync::Arc<T> {
+    fn list(&self, prefix: &str) -> Result<Vec<Entry>, StorageError> {
+        (**self).list(prefix)
+    }
+    fn get(&self, name: &str) -> Result<Stored, StorageError> {
+        (**self).get(name)
+    }
+    fn put(&self, name: &str, bytes: &[u8], cond: &Condition) -> Result<Version, StorageError> {
+        (**self).put(name, bytes, cond)
+    }
+    fn delete(&self, name: &str, if_version: Option<&Version>) -> Result<(), StorageError> {
+        (**self).delete(name, if_version)
+    }
+    fn copy(&self, from: &str, to: &str) -> Result<Version, StorageError> {
+        (**self).copy(from, to)
     }
 }
