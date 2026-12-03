@@ -2995,6 +2995,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkboard-storage"
+version = "0.2.0-rc.6"
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

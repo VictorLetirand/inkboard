@@ -1,0 +1,10 @@
+[package]
+name = "inkboard-storage"
+description = "Where boards and their companion files live: a folder, memory, later an S3-compatible bucket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
