@@ -34,15 +34,15 @@ fn round_trip_and_versions(s: &dyn Storage) {
 }
 
 fn conditions(s: &dyn Storage) {
-    let at = s.put("c", b"first", &Condition::IfAbsent).expect("made when absent");
+    let first = s.put("c", b"first", &Condition::IfAbsent).expect("created when there is nothing yet");
     is(s.put("c", b"other", &Condition::IfAbsent), |e| matches!(e, StorageError::Conflict(_)), "IfAbsent on an existing object");
     assert_eq!(s.get("c").expect("get").bytes, b"first", "a refused write changes nothing");
     let stale = Version("not-a-version".to_owned());
     is(s.put("c", b"x", &Condition::IfVersion(stale.clone())), |e| matches!(e, StorageError::Conflict(_)), "a stale version");
-    is(s.put("nothing-here", b"x", &Condition::IfVersion(at.clone())), |e| matches!(e, StorageError::Conflict(_)), "IfVersion on a missing object");
-    let next = s.put("c", b"second!", &Condition::IfVersion(at.clone())).expect("the current version is accepted");
-    is(s.put("c", b"third", &Condition::IfVersion(at.clone())), |e| matches!(e, StorageError::Conflict(_)), "the version that was replaced");
-    is(s.delete("c", Some(&at)), |e| matches!(e, StorageError::Conflict(_)), "delete at a stale version");
+    is(s.put("nothing-here", b"x", &Condition::IfVersion(first.clone())), |e| matches!(e, StorageError::Conflict(_)), "IfVersion on a missing object");
+    let next = s.put("c", b"second!", &Condition::IfVersion(first.clone())).expect("the current version is accepted");
+    is(s.put("c", b"third", &Condition::IfVersion(first.clone())), |e| matches!(e, StorageError::Conflict(_)), "the version that was replaced");
+    is(s.delete("c", Some(&first)), |e| matches!(e, StorageError::Conflict(_)), "delete at a stale version");
     assert_eq!(s.get("c").expect("still there").bytes, b"second!");
     s.delete("c", Some(&next)).expect("delete at the current version");
     is(s.get("c"), |e| matches!(e, StorageError::NotFound(_)), "get after delete");
