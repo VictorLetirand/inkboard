@@ -32,10 +32,54 @@ pub fn save_embedded_pref(on: bool) {
 /// the previous fonts stay in use for both measuring and painting, so a frame never mixes the two sets.
 pub fn apply(ctx: &egui::Context, embedded: bool) {
     if embedded || ALWAYS_EMBEDDED {
-        ctx.set_fonts(with_interface_fallback(inkboard_fonts::definitions()));
+        ctx.set_fonts(with_cjk_fallback(with_interface_fallback(inkboard_fonts::definitions())));
     } else {
         install(ctx);
     }
+}
+
+/// System fonts for the scripts no shipped font covers, as (path, face in a collection). The first file found of each list is used:
+/// Chinese and Japanese, then Korean.
+const CJK_FONTS: [&[(&str, u32)]; 2] = [
+    &[
+        ("C:\\Windows\\Fonts\\msyh.ttc", 0),
+        ("C:\\Windows\\Fonts\\simsun.ttc", 0),
+        ("C:\\Windows\\Fonts\\msgothic.ttc", 0),
+        ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+        ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+        // face 2 of the Noto collections is Simplified Chinese
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", 0),
+    ],
+    &[("C:\\Windows\\Fonts\\malgun.ttf", 0), ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0), ("/usr/share/fonts/truetype/nanum/NanumGothic.ttf", 0)],
+];
+
+/// The CJK fonts of this machine, read once (they weigh tens of megabytes).
+fn system_cjk() -> &'static [(Vec<u8>, u32)] {
+    static FOUND: std::sync::OnceLock<Vec<(Vec<u8>, u32)>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        // a browser has no system fonts; tests can ignore them, as `read_system_font` does
+        if cfg!(target_arch = "wasm32") || (cfg!(test) && std::env::var_os("INKBOARD_NO_SYSTEM_FONTS").is_some()) {
+            return Vec::new();
+        }
+        CJK_FONTS.iter().filter_map(|list| list.iter().find_map(|(path, face)| Some((std::fs::read(path).ok()?, *face)))).collect()
+    })
+}
+
+/// Chinese, Japanese and Korean, last in line in every family: what the other fonts have is drawn as before.
+fn with_cjk_fallback(mut defs: FontDefinitions) -> FontDefinitions {
+    for (i, (bytes, face)) in system_cjk().iter().enumerate() {
+        let key = format!("system-cjk-{i}");
+        let mut data = FontData::from_static(bytes);
+        data.index = *face;
+        defs.font_data.insert(key.clone(), Arc::new(data));
+        for chain in defs.families.values_mut() {
+            chain.push(key.clone());
+        }
+    }
+    defs
 }
 
 /// The fonts of egui, last in line for the interface only: they have the arrows and signs the shipped fonts lack. The fonts of the
@@ -101,7 +145,7 @@ pub fn install(ctx: &egui::Context) {
     if has_sans {
         defs.families.entry(EFamily::Proportional).or_default().insert(0, "segoeui".to_owned());
     }
-    ctx.set_fonts(defs);
+    ctx.set_fonts(with_cjk_fallback(defs));
 }
 
 /// egui font corresponding to a model font family.
@@ -203,6 +247,26 @@ mod tests {
         assert_eq!(m.width(t, FontFamily::Hand, size, true), m.width(t, FontFamily::Hand, size, false));
         let narrow = m.width("iiiiiiiiii", FontFamily::Mono, size, false);
         assert!((narrow - m.width("WWWWWWWWWW", FontFamily::Mono, size, false)).abs() < 0.01, "monospace");
+    }
+
+    #[test]
+    fn chinese_japanese_and_korean_have_glyphs_in_every_family_of_both_sets() {
+        // a machine without these fonts (some Linux CI runners) has nothing to fall back on
+        if std::env::var_os("INKBOARD_NO_SYSTEM_FONTS").is_some() || (!cfg!(windows) && !cfg!(target_os = "macos")) {
+            return;
+        }
+        for embedded in [false, true] {
+            let ctx = context(embedded);
+            for family in FAMILIES {
+                for bold in [false, true] {
+                    ctx.fonts_mut(|fonts| {
+                        for c in "测试中文繁體かなカナ한글".chars() {
+                            assert!(fonts.has_glyph(&font_id(family, 16.0, bold), c), "embedded={embedded} {family:?} bold={bold}: no {c:?}");
+                        }
+                    });
+                }
+            }
+        }
     }
 
     #[test]

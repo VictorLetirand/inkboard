@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chinese, Japanese and Korean text** was not drawn in the desktop application: the fonts of the system are now used for it ([#59](https://github.com/VictorLetirand/inkboard/issues/59)). The web client and a machine without such fonts still cannot draw it.
+
 ## [0.2.0-rc.6] - 2026-12-02
 
 **Release candidate.** A board server without a screen (with its web client and home page), links between pages with a deep zoom, an agent interface (MCP) that can draw, link and check, and, in the application, find in board, real frames, templates, web-address links and PDF import. **File format 4 and live-sharing protocol 8:** every app that hosts or joins a session must be updated, and a board that uses links, frames or web addresses is refused cleanly by older versions.
