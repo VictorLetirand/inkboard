@@ -98,6 +98,15 @@ impl Mirror {
     /// # Errors
     /// When the folder cannot be listed. A failure on one object is in the report and the object is tried again next time.
     pub fn push(&mut self) -> Result<Report, StorageError> {
+        self.push_while(&|| true)
+    }
+
+    /// As [`Mirror::push`], asking `may` before every write to the storage: once it says no, the pass ends and nothing more is
+    /// written.
+    ///
+    /// # Errors
+    /// As [`Mirror::push`].
+    pub fn push_while(&mut self, may: &dyn Fn() -> bool) -> Result<Report, StorageError> {
         let mut report = Report::default();
         let here: BTreeMap<String, Version> = self.local.list("")?.into_iter().filter(|e| mirrored(&e.name)).map(|e| (e.name, e.version)).collect();
         for (name, version) in &here {
@@ -113,6 +122,9 @@ impl Mirror {
                 }
             };
             let cond = self.known.get(name).map_or(Condition::IfAbsent, |k| Condition::IfVersion(k.remote.clone()));
+            if !may() {
+                return Ok(report);
+            }
             match self.remote.put(name, &got.bytes, &cond) {
                 Ok(remote) => {
                     self.known.insert(name.clone(), Known { local: got.version, remote });
@@ -133,6 +145,9 @@ impl Mirror {
         }
         for name in gone {
             let at = self.known.get(&name).map(|k| k.remote.clone());
+            if !may() {
+                break;
+            }
             match self.remote.delete(&name, at.as_ref()) {
                 Ok(()) | Err(StorageError::NotFound(_)) => {
                     self.known.remove(&name);
@@ -298,6 +313,21 @@ mod tests {
         assert_eq!(remote_text(&remote, "A.inkboard"), None);
         assert_eq!(mirror.push().unwrap().uploaded, ["A.inkboard"]);
         assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn once_writing_is_no_longer_allowed_nothing_more_is_written() {
+        let (dir, remote, mut mirror) = setup();
+        dir.write("A.inkboard", "a");
+        dir.write("B.inkboard", "b");
+        let asked = AtomicU64::new(0);
+        let report = mirror.push_while(&|| asked.fetch_add(1, Ordering::Relaxed) == 0).unwrap();
+        assert_eq!(report.uploaded, ["A.inkboard"]);
+        assert_eq!(remote_text(&remote, "B.inkboard"), None);
+        fs::remove_file(dir.0.join("A.inkboard")).unwrap();
+        let report = mirror.push_while(&|| false).unwrap();
+        assert_eq!(report, Report::default());
+        assert_eq!(remote_text(&remote, "A.inkboard").as_deref(), Some("a"), "nor removed");
     }
 
     #[test]
