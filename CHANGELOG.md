@@ -7,7 +7,7 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Fixed
 
-- **Chinese, Japanese and Korean text** was not drawn in the desktop application: the fonts of the system are now used for it ([#59](https://github.com/VictorLetirand/inkboard/issues/59)). The web client and a machine without such fonts still cannot draw it.
+- **Chinese, Japanese and Korean text** was not drawn in the desktop application: the fonts of the system are now used for it ([#59](https://github.com/VictorLetirand/inkboard/issues/59)), and a line may end between two Chinese or Japanese characters, in the editor and in the final rendering alike. The web client and a machine without such fonts still cannot draw it.
 
 ## [0.2.0-rc.6] - 2026-12-02
 

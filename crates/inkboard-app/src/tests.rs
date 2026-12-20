@@ -1984,6 +1984,37 @@ fn the_editor_and_the_final_rendering_agree_when_the_last_word_ends_just_past_th
     assert_rows_match(&editor, &fin, "Rect Left \"Victor Letirand\"");
 }
 
+/// Chinese and Japanese are written without spaces and a line may end between two characters: the editor (egui) does so, and the final
+/// rendering must break at the same places. Centred, so that a line that differs also starts elsewhere.
+///
+/// Not covered: text that mixes Latin words and Chinese, when a line ends within about a space of the wrap width. The two breakers measure
+/// to the pixel slightly differently there, as they do for Latin words that are wider than the line.
+#[test]
+fn the_editor_and_the_final_rendering_break_chinese_and_japanese_lines_at_the_same_places() {
+    let texts = ["ABC 这是一个很长的中文句子，需要换行。", "きょうはいい天気ですね。ちょっと待ってください", "see中文see中文see中文"];
+    let mut t = T::new();
+    let mut wrong = Vec::new();
+    for text in texts {
+        for frame_w in (90..=330).step_by(7) {
+            let id = add_text_box(&mut t, BoxGeom::Rect, Frame::new(300.0, 200.0, f64::from(frame_w), 320.0), text, Align::Center);
+            t.app().sel = vec![id.clone()];
+            t.h.step();
+            t.app().start_editing(&id, None);
+            for _ in 0..3 {
+                t.h.step();
+            }
+            let (editor, fin) = (editor_rows(&mut t), final_rows(&mut t, &id));
+            if editor.len() != fin.len() || editor.iter().zip(&fin).any(|(a, b)| (a.0 - b.0).abs() >= 2.0 || (a.1 - b.1).abs() >= 2.5) {
+                wrong.push(format!("{frame_w} {text}: {editor:?} vs {fin:?}"));
+            }
+            t.app().commit_editing();
+            t.app().ed.undo();
+            t.h.step();
+        }
+    }
+    assert!(wrong.is_empty(), "{} widths differ: {:#?}", wrong.len(), wrong);
+}
+
 /// A new free text starts exactly where the user clicked, grows with what is typed, and its frame always contains the text.
 #[test]
 fn a_new_free_text_is_anchored_at_the_click_and_its_frame_follows_the_typing() {
