@@ -20,13 +20,15 @@ use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Pause between two turns of the loop.
 /// The folder is copied to its mirror this often.
 const MIRROR_EVERY: Duration = Duration::from_secs(10);
+/// A renewal of the right to work on the copy that failed is tried again after this long.
+const RENEW_AGAIN: Duration = Duration::from_secs(1);
+/// Pause between two turns of the loop.
 const TURN: Duration = Duration::from_millis(20);
 /// How long the relay and the addresses are waited for at start.
 const NETWORK_READY: Duration = Duration::from_secs(20);
@@ -504,45 +506,154 @@ fn take_the_copy(remote: &Arc<dyn Storage>, ttl: u64, stop: &AtomicBool) -> Resu
     Ok(None)
 }
 
-/// Copies the folder to its mirror every [`MIRROR_EVERY`] and renews the right to work on the copy, until `stop`. If the right is lost
-/// (another server took it) or cannot be renewed in time, the server is told to stop and nothing more is copied. The mirror and the
-/// lease are given back when the thread ends (the lease only if it is still held), for a last copy.
-fn run_mirror(mut mirror: Mirror, mut lease: Lease, ttl: u64, copy_every: Duration, stop: Arc<AtomicBool>) -> JoinHandle<(Mirror, Option<Lease>)> {
-    std::thread::spawn(move || {
-        let (mut last_copy, mut last_renewal) = (Instant::now(), Instant::now());
+/// What the threads of the mirror know of the right to work on the copy.
+struct RightState {
+    /// Time of day, in seconds, until when it is sure: its end, less the margin.
+    until: AtomicU64,
+    /// Once lost it stays lost, even if a late renewal succeeds.
+    lost: AtomicBool,
+    /// Nothing more to keep: the threads end.
+    done: AtomicBool,
+}
+
+impl RightState {
+    fn sure(&self) -> bool {
+        !self.lost.load(Ordering::SeqCst) && wall_seconds() < self.until.load(Ordering::SeqCst)
+    }
+
+    /// Waits for a thread that works on the copy, no longer than the right is sure. Whether the thread ended.
+    fn wait<T>(&self, thread: &JoinHandle<T>) -> bool {
+        while !thread.is_finished() {
+            if !self.sure() {
+                return false;
+            }
+            std::thread::sleep(TURN);
+        }
+        true
+    }
+}
+
+/// The right to work on the copy, kept by two threads: one renews it, the other waits for no storage and tells the server to stop
+/// before it ends, so that a call that hangs cannot keep the server working while another takes over.
+struct Right {
+    state: Arc<RightState>,
+    renewing: JoinHandle<Lease>,
+}
+
+impl Right {
+    /// If the right is lost (another server took it) or cannot be renewed for two thirds of `ttl`, `stop` is set.
+    fn keep(mut lease: Lease, ttl: u64, renew_every: Duration, stop: Arc<AtomicBool>) -> Self {
         let margin = ttl / 3;
-        let renew_every = Duration::from_secs(ttl / 3).min(copy_every);
-        while !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(TURN * 5);
-            if last_renewal.elapsed() >= renew_every {
-                last_renewal = Instant::now();
-                match lease.renew(wall_seconds()) {
-                    Ok(()) => {}
-                    Err(inkboard_storage::StorageError::Conflict(_)) => {
-                        say("mirror: another server took over this copy: stopping, nothing more is copied");
+        let state =
+            Arc::new(RightState { until: AtomicU64::new(lease.expires().saturating_sub(margin)), lost: AtomicBool::new(false), done: AtomicBool::new(false) });
+        std::thread::spawn({
+            let (state, stop) = (state.clone(), stop.clone());
+            move || {
+                while !state.done.load(Ordering::SeqCst) && !state.lost.load(Ordering::SeqCst) {
+                    if !state.sure() && !state.lost.swap(true, Ordering::SeqCst) {
+                        say("mirror: the right ends too soon to be sure of it: stopping, nothing more is copied");
                         stop.store(true, Ordering::SeqCst);
-                        return (mirror, None);
                     }
-                    Err(e) => {
-                        say(&format!("mirror: cannot renew the right to work on the copy: {e}"));
-                        if !lease.valid_at(wall_seconds(), margin) {
-                            say("mirror: the right ends too soon to be sure of it: stopping, nothing more is copied");
-                            stop.store(true, Ordering::SeqCst);
-                            return (mirror, None);
+                    std::thread::sleep(TURN * 5);
+                }
+            }
+        });
+        let renewing = std::thread::spawn({
+            let state = state.clone();
+            move || {
+                let (mut next, mut failing) = (Instant::now() + renew_every, false);
+                while !state.done.load(Ordering::SeqCst) && !state.lost.load(Ordering::SeqCst) {
+                    std::thread::sleep(TURN * 5);
+                    if Instant::now() < next {
+                        continue;
+                    }
+                    next = Instant::now() + renew_every;
+                    match lease.renew(wall_seconds()) {
+                        Ok(()) => {
+                            failing = false;
+                            state.until.store(lease.expires().saturating_sub(margin), Ordering::SeqCst);
+                        }
+                        Err(inkboard_storage::StorageError::Conflict(_)) => {
+                            if !state.lost.swap(true, Ordering::SeqCst) {
+                                say("mirror: another server took over this copy: stopping, nothing more is copied");
+                                stop.store(true, Ordering::SeqCst);
+                            }
+                        }
+                        Err(e) => {
+                            if !failing {
+                                say(&format!("mirror: cannot renew the right to work on the copy: {e}"));
+                            }
+                            failing = true;
+                            // soon again: what is left of the right is short
+                            next = Instant::now() + RENEW_AGAIN;
                         }
                     }
                 }
+                lease
             }
-            if last_copy.elapsed() >= copy_every {
+        });
+        Self { state, renewing }
+    }
+
+    /// Gives the right back if it is still ours, so that another server need not wait for it to end.
+    fn give_back(self) {
+        self.state.done.store(true, Ordering::SeqCst);
+        if !self.state.wait(&self.renewing) || !self.state.sure() {
+            return;
+        }
+        if let Ok(lease) = self.renewing.join()
+            && let Err(e) = lease.release()
+        {
+            say(&format!("mirror: the right to work on the copy was not given back ({e}): it ends by itself"));
+        }
+    }
+}
+
+/// The copy going on beside the server.
+struct Mirroring {
+    right: Right,
+    saved: Arc<AtomicBool>,
+    copying: JoinHandle<()>,
+}
+
+/// Copies the folder to its mirror every `copy_every` until `stop`, then one last time when [`Mirroring::finish`] says the boards are
+/// written. Nothing is written to the copy once the right is no longer sure.
+fn run_mirror(mut mirror: Mirror, right: Right, copy_every: Duration, stop: Arc<AtomicBool>) -> Mirroring {
+    let saved = Arc::new(AtomicBool::new(false));
+    let copying = std::thread::spawn({
+        let (state, saved) = (right.state.clone(), saved.clone());
+        move || {
+            let mut last_copy = Instant::now();
+            while state.sure() {
+                std::thread::sleep(TURN * 5);
+                let last = saved.load(Ordering::SeqCst);
+                if !last && (stop.load(Ordering::SeqCst) || last_copy.elapsed() < copy_every) {
+                    continue;
+                }
                 last_copy = Instant::now();
-                match mirror.push() {
-                    Ok(report) => say_report("copy", &report),
+                match mirror.push_while(&|| state.sure()) {
+                    Ok(report) => say_report(if last { "stop" } else { "copy" }, &report),
                     Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
+                }
+                if last {
+                    break;
                 }
             }
         }
-        (mirror, Some(lease))
-    })
+    });
+    Mirroring { right, saved, copying }
+}
+
+impl Mirroring {
+    /// The last copy, then the right is given back. Neither is waited for once the right is no longer sure.
+    fn finish(self) {
+        self.saved.store(true, Ordering::SeqCst);
+        if !self.right.state.wait(&self.copying) {
+            say("mirror: the last copy was not made: the right to work on the copy is no longer sure");
+            return;
+        }
+        self.right.give_back();
+    }
 }
 
 fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
@@ -559,10 +670,16 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     if let Some(to) = args.mirror.as_deref() {
         let remote = open_remote(args, to, dir)?;
         let Some(lease) = take_the_copy(&remote, args.mirror_lease_seconds, &stop)? else { return Ok(()) };
-        let mut copy = Mirror::new(dir, Box::new(remote)).map_err(|e| anyhow!("{e}"))?;
+        // kept from now on: reading a large copy may take longer than the right lasts
+        let renew_every = Duration::from_secs(args.mirror_lease_seconds / 3).min(MIRROR_EVERY);
+        let right = Right::keep(lease, args.mirror_lease_seconds, renew_every, stop.clone());
+        let mut copy = Mirror::new(dir, Box::new(remote)).map_err(|e| anyhow!("{e}"))?.remembering(to);
         let report = copy.pull().map_err(|e| anyhow!("the mirror cannot be read, so the folder is not served: {e}"))?;
         say_report("start", &report);
-        mirror = Some((copy, lease));
+        if !right.state.sure() {
+            bail!("the right to work on the copy was lost while it was read, so the folder is not served");
+        }
+        mirror = Some((copy, right));
     }
     let mut folder = Folder::open(dir)?;
     if let Some(which) = &revoke {
@@ -606,7 +723,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         server.attach_agent(link);
     }
     let page = page.map(|(listener, settings)| open_page(listener, settings)).transpose()?;
-    let mirroring = mirror.map(|(m, lease)| run_mirror(m, lease, args.mirror_lease_seconds, MIRROR_EVERY, stop.clone()));
+    let mirroring = mirror.map(|(copy, right)| run_mirror(copy, right, MIRROR_EVERY, stop.clone()));
     while !stop.load(Ordering::SeqCst) {
         show(&mut server, args.show_links);
         turn(|| {
@@ -626,15 +743,8 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
     }
     result.map_err(|why| anyhow!("not everything could be saved: {why}"))?;
     // the boards are written now: the last copy
-    if let Some((mut mirror, Some(lease))) = mirroring.and_then(|t| t.join().ok()) {
-        match mirror.push() {
-            Ok(report) => say_report("stop", &report),
-            Err(e) => say(&format!("mirror: the folder cannot be read: {e}")),
-        }
-        // so that another server need not wait for the lease to end
-        if let Err(e) = lease.release() {
-            say(&format!("mirror: the right to work on the copy was not given back ({e}): it ends by itself"));
-        }
+    if let Some(mirroring) = mirroring {
+        mirroring.finish();
     }
     say("stopped");
     Ok(())
@@ -730,16 +840,30 @@ mod tests {
         panic!("{what}");
     }
 
+    fn start(mirror: Mirror, lease: Lease, stop: &Arc<AtomicBool>) -> Mirroring {
+        let right = Right::keep(lease, 6, Duration::from_millis(100), stop.clone());
+        run_mirror(mirror, right, Duration::from_millis(100), stop.clone())
+    }
+
+    /// `finish` must come back even when the storage does not answer.
+    fn finish(mirroring: Mirroring) {
+        let thread = std::thread::spawn(move || mirroring.finish());
+        wait_for("the end of the mirror waits for a storage that does not answer", || thread.is_finished());
+        thread.join().unwrap();
+    }
+
     #[test]
-    fn the_thread_copies_what_changes_and_gives_the_lease_back_when_stopped() {
+    fn what_changes_is_copied_and_the_right_is_given_back_after_a_last_copy() {
         let (dir, remote, mirror, lease) = setup("copy");
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = run_mirror(mirror, lease, 6, Duration::from_millis(100), stop.clone());
+        let mirroring = start(mirror, lease, &stop);
         std::fs::write(dir.0.join("A.inkboard"), "a").unwrap();
         wait_for("the board was not copied", || remote.get("A.inkboard").is_ok());
         stop.store(true, Ordering::SeqCst);
-        let (_, lease) = thread.join().unwrap();
-        lease.expect("still held").release().unwrap();
+        // written while the server stops: after the stop, before the end
+        std::fs::write(dir.0.join("B.inkboard"), "b").unwrap();
+        finish(mirroring);
+        assert!(remote.get("B.inkboard").is_ok(), "the last copy");
         assert!(remote.get(LEASE_NAME).is_err(), "released: another server need not wait");
     }
 
@@ -747,7 +871,7 @@ mod tests {
     fn a_server_that_lost_the_copy_stops_and_copies_nothing_more() {
         let (dir, remote, mirror, lease) = setup("lost");
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = run_mirror(mirror, lease, 6, Duration::from_millis(100), stop.clone());
+        let mirroring = start(mirror, lease, &stop);
         // another server took over
         remote
             .put(
@@ -760,11 +884,84 @@ expires: 99999999999
             )
             .unwrap();
         wait_for("the server was not told to stop", || stop.load(Ordering::SeqCst));
-        let (_, lease) = thread.join().unwrap();
-        assert!(lease.is_none(), "nothing is given back that is not ours");
         std::fs::write(dir.0.join("B.inkboard"), "b").unwrap();
         std::thread::sleep(Duration::from_millis(300));
+        finish(mirroring);
         assert!(remote.get("B.inkboard").is_err(), "nothing copied after the loss");
+        assert!(remote.get(LEASE_NAME).is_ok(), "nothing is given back that is not ours");
+    }
+
+    /// A storage that no longer answers for the names starting with a prefix: the calls hang until it is let go.
+    #[derive(Debug)]
+    struct Hanging {
+        inner: Arc<Memory>,
+        hung: std::sync::Mutex<Option<&'static str>>,
+    }
+
+    impl Hanging {
+        fn wait(&self, name: &str) {
+            while self.hung.lock().unwrap().is_some_and(|p| name.starts_with(p)) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    impl Storage for Hanging {
+        fn list(&self, prefix: &str) -> Result<Vec<inkboard_storage::Entry>, inkboard_storage::StorageError> {
+            self.inner.list(prefix)
+        }
+        fn get(&self, name: &str) -> Result<inkboard_storage::Stored, inkboard_storage::StorageError> {
+            self.wait(name);
+            self.inner.get(name)
+        }
+        fn put(&self, name: &str, bytes: &[u8], cond: &Condition) -> Result<inkboard_storage::Version, inkboard_storage::StorageError> {
+            self.wait(name);
+            self.inner.put(name, bytes, cond)
+        }
+        fn delete(&self, name: &str, if_version: Option<&inkboard_storage::Version>) -> Result<(), inkboard_storage::StorageError> {
+            self.wait(name);
+            self.inner.delete(name, if_version)
+        }
+    }
+
+    fn hanging(tag: &str) -> (Dir, Arc<Hanging>, Mirror, Lease) {
+        let (dir, remote, _, lease) = setup(tag);
+        lease.release().unwrap();
+        let remote = Arc::new(Hanging { inner: remote, hung: std::sync::Mutex::new(None) });
+        let lease = Lease::acquire(remote.clone(), LEASE_NAME, "me", 6, wall_seconds()).unwrap().unwrap();
+        let mirror = Mirror::new(&dir.0, Box::new(remote.clone())).unwrap();
+        (dir, remote, mirror, lease)
+    }
+
+    #[test]
+    fn a_server_whose_renewal_hangs_stops_before_the_right_ends() {
+        let (_dir, remote, mirror, lease) = hanging("hung-renewal");
+        let ends = lease.expires();
+        *remote.hung.lock().unwrap() = Some("");
+        let stop = Arc::new(AtomicBool::new(false));
+        let mirroring = start(mirror, lease, &stop);
+        wait_for("the server was not told to stop", || stop.load(Ordering::SeqCst));
+        assert!(wall_seconds() < ends, "stopped while another server cannot have taken over yet");
+        finish(mirroring);
+        *remote.hung.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn a_long_copy_does_not_let_the_right_end() {
+        let (dir, remote, mirror, lease) = hanging("long-copy");
+        std::fs::write(dir.0.join("A.inkboard"), "a").unwrap();
+        *remote.hung.lock().unwrap() = Some("A");
+        let stop = Arc::new(AtomicBool::new(false));
+        let mirroring = start(mirror, lease, &stop);
+        std::thread::sleep(Duration::from_secs(8));
+        let other = Lease::acquire(remote.clone(), LEASE_NAME, "other", 6, wall_seconds()).unwrap();
+        assert!(other.is_err(), "still renewed while a board takes longer than the lease to be copied");
+        assert!(!stop.load(Ordering::SeqCst));
+        stop.store(true, Ordering::SeqCst);
+        *remote.hung.lock().unwrap() = None;
+        finish(mirroring);
+        assert!(remote.get("A.inkboard").is_ok());
+        assert!(remote.get(LEASE_NAME).is_err(), "given back");
     }
 
     #[test]

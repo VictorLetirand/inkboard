@@ -7,6 +7,12 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ### Fixed
 
+- **`serve --mirror`, a server cut off from the storage** went on serving for about a minute after another server had taken over: the right to
+  work on the copy is now renewed on its own thread, a server that cannot renew it stops before it ends, and nothing is written to the copy
+  once it is no longer sure of the right.
+- **`serve --mirror`, an old served folder** started again after another server had worked on the copy kept serving the old boards and stopped
+  copying them: a folder that did not change since its last pass now takes the newer file of the copy, a file the copy lost is put aside in
+  `.mirror-aside/` (never deleted), and a file changed on both sides is still left alone and reported.
 - **Chinese, Japanese and Korean text** was not drawn in the desktop application: the fonts of the system are now used for it ([#59](https://github.com/VictorLetirand/inkboard/issues/59)), and a line may end between two Chinese or Japanese characters, in the editor and in the final rendering alike. The web client and a machine without such fonts still cannot draw it.
 
 ## [0.2.0-rc.6] - 2026-12-02
