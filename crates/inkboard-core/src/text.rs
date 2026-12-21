@@ -288,6 +288,21 @@ fn to_line(chars: &[(char, SpanStyle)]) -> Line {
     line
 }
 
+/// Whether a line may end between `a` and `b`. The rules are those of the editor (egui): after a space; after a Chinese or Japanese
+/// character unless the next one may not start a line; before a Chinese or Japanese character unless it follows ASCII punctuation.
+fn may_break_between(a: char, b: char) -> bool {
+    // ideographs and kana (Korean is written with spaces)
+    let cjk = |c: char| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{2B740}'..='\u{2B81F}');
+    let may_start_a_line = |c: char| {
+        !")]\u{ff5d}\u{3015}\u{3009}\u{300b}\u{300d}\u{300f}\u{3011}\u{3019}\u{3017}\u{301f}'\"\u{ff60}\u{bb}\u{30fd}\u{30fe}\u{30fc}\u{30a1}\u{30a3}\u{30a5}\u{30a7}\u{30a9}\u{30c3}\u{30e3}\u{30e5}\u{30e7}\u{30ee}\u{30f5}\u{30f6}\u{3041}\u{3043}\u{3045}\u{3047}\u{3049}\u{3063}\u{3083}\u{3085}\u{3087}\u{308e}\u{3095}\u{3096}\u{31f0}\u{31f1}\u{31f2}\u{31f3}\u{31f4}\u{31f5}\u{31f6}\u{31f7}\u{31f8}\u{31f9}\u{31fa}\u{31fb}\u{31fc}\u{31fd}\u{31fe}\u{31ff}\u{3005}\u{303b}\u{2010}\u{30a0}\u{2013}\u{301c}?!\u{203c}\u{2047}\u{2048}\u{2049}\u{30fb}\u{3001}:;,\u{3002}."
+            .contains(c)
+    };
+    if a == ' ' {
+        return b != ' ';
+    }
+    b != ' ' && ((cjk(a) && may_start_a_line(b)) || (a != '-' && !a.is_ascii_punctuation() && cjk(b)))
+}
+
 /// Lays out `rt`. `max_w = None`: no automatic wrapping (only `\n` breaks).
 pub fn layout_rich(rt: &RichText, max_w: Option<f64>, m: &dyn Measurer, font: FontFamily, size: f64) -> TextLayout {
     let chars = rt.chars_with_style();
@@ -302,11 +317,14 @@ pub fn layout_rich(rt: &RichText, max_w: Option<f64>, m: &dyn Measurer, font: Fo
             continue;
         }
         let mut cur: Vec<(char, SpanStyle)> = Vec::new();
-        // tokens: word + the spaces that follow it
+        // tokens: word + the spaces that follow it; Chinese and Japanese are also cut between characters
         let mut tokens: Vec<&[(char, SpanStyle)]> = Vec::new();
         let mut start = 0;
         for i in 0..para.len() {
-            let ends_word = para[i].0 == ' ' && (i + 1 == para.len() || para[i + 1].0 != ' ');
+            let ends_word = match para.get(i + 1) {
+                Some(&(next, _)) => may_break_between(para[i].0, next),
+                None => para[i].0 == ' ',
+            };
             if ends_word {
                 tokens.push(&para[start..=i]);
                 start = i + 1;
@@ -315,15 +333,14 @@ pub fn layout_rich(rt: &RichText, max_w: Option<f64>, m: &dyn Measurer, font: Fo
         if start < para.len() {
             tokens.push(&para[start..]);
         }
-        let last_token = tokens.len().saturating_sub(1);
-        for (n, tok) in tokens.into_iter().enumerate() {
+        for tok in tokens {
             let trimmed_len = tok.iter().rposition(|(c, _)| *c != ' ').map_or(0, |p| p + 1);
             let tok_w = run_width(&tok[..trimmed_len], m, font, size);
             let cur_w = run_width(&cur, m, font, size);
             // The editor (egui) counts the space that follows a word when deciding whether it fits, and allows for it by widening the line by one
-            // space; the last word of a paragraph has none, so it may end up to one space past the wrap width. The final rendering does the same,
-            // otherwise the editor and the rendering would break the line at different places for such a word.
-            let max = if n == last_token && trimmed_len == tok.len() { max + m.width(" ", font, size, false) } else { max };
+            // space; a word with none (the last of a paragraph, a Chinese character) may end up to one space past the wrap width. The final rendering
+            // does the same, otherwise the editor and the rendering would break the line at different places for such a word.
+            let max = if trimmed_len == tok.len() { max + m.width(" ", font, size, false) } else { max };
             if !cur.is_empty() && cur_w + tok_w > max {
                 // strip trailing spaces before breaking
                 while cur.last().is_some_and(|(c, _)| *c == ' ') {
@@ -403,6 +420,22 @@ mod tests {
         // two spaces beyond the allowance: it wraps
         let l = layout_rich(&RichText::plain("alpha beta"), Some(max - w(" ")), &m, FontFamily::Sans, 16.0);
         assert_eq!(l.lines.len(), 2);
+    }
+
+    #[test]
+    fn chinese_and_japanese_lines_end_between_characters_but_not_before_a_closing_sign() {
+        let m = ApproxMeasurer;
+        let text = "ABC \u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{5f88}\u{957f}\u{7684}\u{53e5}\u{5b50}\u{3002}\u{9700}\u{8981}\u{6362}\u{884c}\u{3002}";
+        for max in (40..200).step_by(3) {
+            let l = layout_rich(&RichText::plain(text), Some(f64::from(max)), &m, FontFamily::Sans, 16.0);
+            let rows: Vec<String> = l.lines.iter().map(|ln| ln.iter().map(|r| r.text.as_str()).collect()).collect();
+            assert_eq!(rows.concat().replace(' ', ""), text.replace(' ', ""), "nothing is lost at {max}");
+            assert!(rows.iter().skip(1).all(|r| !r.starts_with('\u{3002}')), "a full stop starts a line at {max}: {rows:?}");
+            assert!(max > 120 || rows.len() > 1, "{max}");
+        }
+        // no spaces at all: a line still ends between two characters, not only where the word is too long
+        let l = layout_rich(&RichText::plain("ab \u{4e2d}\u{6587}\u{4e2d}\u{6587}"), Some(40.0), &m, FontFamily::Sans, 16.0);
+        assert!(l.lines.len() >= 2 && l.lines[0].iter().map(|r| r.text.as_str()).collect::<String>().starts_with("ab"));
     }
 
     #[test]

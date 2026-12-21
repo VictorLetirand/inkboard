@@ -613,6 +613,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exports_draw_chinese_and_korean_with_the_fonts_of_the_system() {
+        // the shipped fonts have none: only a system that has them can draw these
+        if !use_system_fonts() || !(cfg!(windows) || cfg!(target_os = "macos")) {
+            return;
+        }
+        for (one, other) in [("测试", "中文"), ("한글", "대한")] {
+            let (a, b) = (TEXT_SVG.replace("Rectangle", one), TEXT_SVG.replace("Rectangle", other));
+            assert_ne!(svg_to_png(&a, 1.0).unwrap(), svg_to_png(&b, 1.0).unwrap(), "PNG: {one} and {other} look the same");
+            assert_ne!(svg_to_pdf(&a).unwrap(), svg_to_pdf(&b).unwrap(), "PDF: {one} and {other} look the same");
+        }
+    }
+
     /* ---- S-01: rendering never reads a local file nor opens the network ---- */
 
     const RED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##;
