@@ -2,29 +2,29 @@
   {
     "name": "draw.io",
     "repo": "https://github.com/jgraph/drawio",
-    "commit": "f411a11f4f6b8994d869bdbc45f4d4d9e2284f34",
-    "date": "2026-11-17",
+    "commit": "d2c1132c3aa9419de52377d4e80412d9f55578e0",
+    "date": "2026-12-20",
     "license": "Apache-2.0"
   },
   {
     "name": "Simple Icons",
     "repo": "https://github.com/simple-icons/simple-icons",
-    "commit": "c01109118e134e061c9bdf2e1a7f814117f1f032",
-    "date": "2026-11-23",
+    "commit": "781ea2f03e98ed37c848e83d76b443eaa0165213",
+    "date": "2026-12-21",
     "license": "CC0-1.0"
   },
   {
     "name": "Tabler Icons",
     "repo": "https://github.com/tabler/tabler-icons",
-    "commit": "85e870dbe8680c2d6deefd062122d30ef1544a41",
-    "date": "2026-11-16",
+    "commit": "6fb72a4b8e5a3d88b3451520459c97d5e1649379",
+    "date": "2026-12-21",
     "license": "MIT"
   },
   {
     "name": "Lucide",
     "repo": "https://github.com/lucide-icons/lucide",
-    "commit": "e00b2b26350fe4dfb6f5273aa366f94974430903",
-    "date": "2026-11-22",
+    "commit": "ce9a270af8fc2ad67fb4bec7c86e4bda82180bc8",
+    "date": "2026-12-21",
     "license": "ISC"
   },
   {
