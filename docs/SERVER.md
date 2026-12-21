@@ -375,7 +375,10 @@ whose disk is thrown away (a container, a VM) and start again somewhere else wit
 
 - At the start, before serving, the files the copy holds and the served folder lacks are brought in: boards, link keys, and the server's
   identity (so the links given before still work). A file that exists on both sides with different content is **not** replaced: it is
-  said, and left as it is on both sides.
+  said, and left as it is on both sides. One exception: the served folder remembers what it saw at each pass (the file `.mirror-state`,
+  never copied, bound to the destination), so a folder that was not changed since, started again after another server worked on the copy,
+  takes the newer file of the copy instead of serving the old one. A file the copy no longer has, and that was not changed here since, is
+  put aside in `.mirror-aside/` (never deleted). A file changed on both sides stays a conflict.
 - Every ten seconds, and once more when the server stops, what changed in the served folder is copied to the mirror, and what was
   removed is removed from it. The lock files stay local. If the served folder is empty while the copy is not, nothing is removed from
   the copy (a disk that was not restored must not empty it).

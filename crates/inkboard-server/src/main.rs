@@ -673,7 +673,7 @@ fn serve_folder(args: &Serve, dir: &Path, new_links: &[String]) -> Result<()> {
         // kept from now on: reading a large copy may take longer than the right lasts
         let renew_every = Duration::from_secs(args.mirror_lease_seconds / 3).min(MIRROR_EVERY);
         let right = Right::keep(lease, args.mirror_lease_seconds, renew_every, stop.clone());
-        let mut copy = Mirror::new(dir, Box::new(remote)).map_err(|e| anyhow!("{e}"))?;
+        let mut copy = Mirror::new(dir, Box::new(remote)).map_err(|e| anyhow!("{e}"))?.remembering(to);
         let report = copy.pull().map_err(|e| anyhow!("the mirror cannot be read, so the folder is not served: {e}"))?;
         say_report("start", &report);
         if !right.state.sure() {
