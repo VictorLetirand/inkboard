@@ -5,6 +5,15 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+## [0.2.0-rc.7] - 2026-12-21
+
+**Release candidate.** Chinese, Japanese and Korean text in the desktop application, and `inkboard-server serve --mirror`, a copy of the served folder elsewhere (a folder, or a bucket compatible with S3) that lets a server run on a disk that is thrown away. **The copy to a bucket has been tried against a fake S3 server and a local MinIO, not yet against Cloudflare R2 or AWS S3.**
+
+### Added
+
+- **`inkboard-server serve --mirror <folder|s3://bucket/prefix>`**: the served folder is kept in step with a copy, boards, link keys and identity, so that the server starts again somewhere else with the same links. Several servers can share one copy (one works, the others wait and take over: `--mirror-lease-seconds`). See [docs/SERVER.md](docs/SERVER.md), "A copy elsewhere", and [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md).
+- The new crate `inkboard-storage`: where boards and their companion files live (a folder, memory, a bucket compatible with S3 behind the `s3` feature).
+
 ### Fixed
 
 - **`serve --mirror`, a server cut off from the storage** went on serving for about a minute after another server had taken over: the right to
@@ -225,7 +234,8 @@ has been tried by hand on a few devices and networks, but not widely. See the kn
   private address (S-06), and a single frame over 1 MiB from the host (S-04, recovered by a snapshot).
 - Linux and macOS builds pass CI but have not been used by hand yet.
 
-[Unreleased]: https://github.com/VictorLetirand/inkboard/compare/v0.2.0-rc.6...HEAD
+[Unreleased]: https://github.com/VictorLetirand/inkboard/compare/v0.2.0-rc.7...HEAD
+[0.2.0-rc.7]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.7
 [0.2.0-rc.6]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.6
 [0.2.0-rc.5]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.5
 [0.2.0-rc.4]: https://github.com/VictorLetirand/inkboard/releases/tag/v0.2.0-rc.4
