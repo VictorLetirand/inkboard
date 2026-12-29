@@ -116,14 +116,10 @@ pub fn diagnose_relay_with(url: &str, timeout: Duration, opts: &DiagnoseOptions)
     let (tx, rx) = mpsc::channel();
     let worker_host = host.clone();
     let deadline = Instant::now() + timeout;
-    let spawned = std::thread::Builder::new().name("relay-diagnosis".to_owned()).spawn(move || {
+    std::thread::spawn(move || {
         tx.send(run(&worker_host, port, tls, &path, deadline, known)).ok();
     });
     let mut d = Diagnosis::new(&host);
-    if spawned.is_err() {
-        "cannot start the diagnosis thread".clone_into(&mut d.summary);
-        return d;
-    }
     // The worker may be stuck in a name resolution (no timeout in the standard library): give up on it, it ends by itself.
     if let Ok(done) = rx.recv_timeout(timeout + Duration::from_secs(1)) {
         done

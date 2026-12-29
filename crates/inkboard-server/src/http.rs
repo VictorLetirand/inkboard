@@ -23,7 +23,7 @@ use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{self, Poll};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, oneshot};
@@ -507,7 +507,7 @@ impl Form {
 
 impl Context {
     fn auth(&self) -> MutexGuard<'_, Auth> {
-        self.auth.lock().unwrap_or_else(PoisonError::into_inner)
+        self.auth.lock().unwrap()
     }
 
     /// The token of the open session of these cookies, with its CSRF token.

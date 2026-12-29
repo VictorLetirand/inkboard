@@ -1287,27 +1287,22 @@ impl SessionHost {
     }
 
     /// Starts encoding the board for the guests that wait for it.
+    #[cfg(not(target_arch = "wasm32"))]
     fn start_build(&mut self) {
         self.snapshots_built += 1;
         let snap = self.seqr.snapshot(self.assets.manifest());
         let (seq, assets, at) = (snap.seq, self.assets.info.len(), self.now);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let spawned = std::thread::Builder::new().name("inkboard-snapshot".to_owned()).spawn({
-                let snap = snap.clone();
-                move || {
-                    let _ = tx.send(Built { seq, assets, at, parts: Arc::new(encode_parts(snap)) });
-                }
-            });
-            if spawned.is_ok() {
-                self.snap = SnapState::Building(rx);
-                return;
-            }
-        }
-        let b = Built { seq, assets, at, parts: Arc::new(encode_parts(snap)) };
-        self.snap = SnapState::Ready(b.clone());
-        self.fulfil(&b);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Built { seq, assets, at, parts: Arc::new(encode_parts(snap)) });
+        });
+        self.snap = SnapState::Building(rx);
+    }
+
+    /// A browser has no thread.
+    #[cfg(target_arch = "wasm32")]
+    fn start_build(&mut self) {
+        self.start_build_inline();
     }
 
     /// Tests drive the host with a virtual clock while a big board is encoded on a thread in real time: they wait here for the thread

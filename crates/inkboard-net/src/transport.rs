@@ -24,7 +24,7 @@ use iroh::endpoint::{Connection as QuicConn, Incoming, RecvStream, SendStream, V
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
@@ -93,7 +93,7 @@ impl Shared {
     /// The first call wins and records the cause.
     fn mark_closed(&self, fault: Option<Error>) {
         if self.open.swap(false, Ordering::SeqCst) {
-            *self.fault.lock().unwrap_or_else(PoisonError::into_inner) = fault;
+            *self.fault.lock().unwrap() = fault;
         }
     }
 
@@ -167,7 +167,7 @@ impl IrohConn {
         if self.shared.open.load(Ordering::SeqCst) {
             return None;
         }
-        Some(self.shared.fault.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or(Error::Closed))
+        Some(self.shared.fault.lock().unwrap().clone().unwrap_or(Error::Closed))
     }
 
     /// A handle on the queue sizes of this connection that outlives it (it can be read while another thread owns the connection).

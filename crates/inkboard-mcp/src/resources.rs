@@ -136,7 +136,7 @@ impl Server {
         loop {
             std::thread::sleep(Duration::from_millis(600));
             tick += 1;
-            let subs: Vec<String> = self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect();
+            let subs: Vec<String> = self.subs.lock().unwrap().iter().cloned().collect();
             last.retain(|u, _| subs.contains(u));
             for uri in subs {
                 let token = self.change_token(&uri);

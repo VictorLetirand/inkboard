@@ -722,10 +722,10 @@ pub fn call(srv: &Server, name: &str, a: &Value) -> Res<String> {
         served::refuse_served(&path)?;
     }
     let mut ed = Editor::new(load(&path)?);
-    let mut tracker = srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&path);
+    let mut tracker = srv.trackers.lock().unwrap().remove(&path);
     let r = apply_tracked(&mut ed, name, &a, &mut tracker);
     if let Some(t) = tracker {
-        srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone(), t);
+        srv.trackers.lock().unwrap().insert(path.clone(), t);
     }
     let mut r = r?;
     if writes {

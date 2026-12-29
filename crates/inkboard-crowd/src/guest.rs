@@ -225,20 +225,16 @@ impl SimGuest {
     fn begin_dial(&mut self, now: u64) {
         let (tx, rx) = channel();
         let dialer = Arc::clone(&self.dialer);
-        if dialer.lock().is_ok_and(|d| d.instant()) {
-            let r = dialer.lock().map_err(|_| "dialer poisoned".to_owned()).and_then(|mut d| d.dial());
+        if dialer.lock().unwrap().instant() {
+            let r = dialer.lock().unwrap().dial();
             let _ = tx.send(r);
             self.stage = Stage::Dialing { rx, since: now };
             return;
         }
-        let spawned = std::thread::Builder::new().name("crowd-dial".to_owned()).spawn(move || {
-            let r = dialer.lock().map_err(|_| "dialer poisoned".to_owned()).and_then(|mut d| d.dial());
+        std::thread::spawn(move || {
+            let r = dialer.lock().unwrap().dial();
             let _ = tx.send(r);
         });
-        if spawned.is_err() {
-            self.stage = Stage::Backoff { until: now + 1_000 };
-            return;
-        }
         self.stage = Stage::Dialing { rx, since: now };
     }
 

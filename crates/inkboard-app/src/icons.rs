@@ -103,7 +103,7 @@ struct Cache(Arc<Mutex<HashMap<&'static str, TextureHandle>>>);
 pub fn texture(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
     let (key, inner) = ICONS.iter().find(|(n, _)| *n == name)?;
     let cache: Cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::new("wb-icons")).clone());
-    let mut map = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut map = cache.0.lock().unwrap();
     if let Some(t) = map.get(key) {
         return Some(t.clone());
     }

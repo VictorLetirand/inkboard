@@ -156,14 +156,11 @@ pub fn start(app: &mut App) {
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
-        let spawned = std::thread::Builder::new().name("inkboard-share-start".to_owned()).spawn(move || {
+        std::thread::spawn(move || {
             // a send that fails means the user cancelled: the result (a transport) is dropped here, on this thread
             let _ = tx.send(job(&flag));
         });
-        match spawned {
-            Ok(_) => app.share.starting = Some(Starting { rx, cancel }),
-            Err(e) => app.share.error = Some(tr!("Sharing failed: {}", e)),
-        }
+        app.share.starting = Some(Starting { rx, cancel });
         return;
     }
     match net.start() {

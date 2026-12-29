@@ -89,7 +89,7 @@ impl Server {
             }
             "resources/subscribe" | "resources/unsubscribe" => {
                 let uri = msg.pointer("/params/uri").and_then(Value::as_str).unwrap_or("").to_owned();
-                let mut subs = self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut subs = self.subs.lock().unwrap();
                 if method == "resources/subscribe" {
                     if uri.len() > MAX_URI_LEN || (subs.len() >= MAX_SUBSCRIPTIONS && !subs.contains(&uri)) {
                         return Some(err(id, -32602, &format!("too many subscriptions (at most {MAX_SUBSCRIPTIONS}) or URI too long")));

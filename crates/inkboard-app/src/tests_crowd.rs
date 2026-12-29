@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /* ------------------------------------------------------------------------------------------------------ counting transport */
@@ -45,7 +45,7 @@ struct NetStats {
 impl NetStats {
     /// Bytes waiting in the send queue of the worst connection, and of all together.
     fn queues(&self) -> (usize, usize) {
-        let mut probes = self.probes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut probes = self.probes.lock().unwrap();
         probes.retain(|(_, alive)| alive.load(Ordering::Relaxed));
         let sizes: Vec<usize> = probes.iter().map(|(p, _)| p.out_bytes()).collect();
         (sizes.iter().copied().max().unwrap_or(0), sizes.iter().sum())
@@ -76,7 +76,7 @@ impl Connection for CountedConn {
                 Ok(())
             }
             Err(e) => {
-                *self.s.errors.lock().unwrap_or_else(PoisonError::into_inner).entry(e.to_string().chars().take(70).collect()).or_insert(0) += 1;
+                *self.s.errors.lock().unwrap().entry(e.to_string().chars().take(70).collect()).or_insert(0) += 1;
                 Err(e)
             }
         }
@@ -104,7 +104,7 @@ impl HostTransport for CountedTransport {
     fn accept(&mut self) -> Option<Box<dyn Connection>> {
         let conn = Transport::accept(&mut self.inner)?;
         let alive = Arc::new(AtomicBool::new(true));
-        self.s.probes.lock().unwrap_or_else(PoisonError::into_inner).push((conn.probe(), Arc::clone(&alive)));
+        self.s.probes.lock().unwrap().push((conn.probe(), Arc::clone(&alive)));
         Some(Box::new(CountedConn { inner: conn, s: Arc::clone(&self.s), alive }))
     }
 }
@@ -453,7 +453,7 @@ fn run_host(b: &Bench) {
     r.rx_mib_s = rx_s.summary();
     r.frames_tx = stats.tx_frames.load(Ordering::Relaxed);
     r.frames_rx = stats.rx_frames.load(Ordering::Relaxed);
-    r.send_errors = stats.errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    r.send_errors = stats.errors.lock().unwrap().clone();
     r.queue_kib_worst = queue_worst.summary();
     r.queue_kib_total_max = peak_queue_total as f64 / 1024.0;
     r.seq_final = hs.seq;

@@ -51,12 +51,12 @@ impl PenSample {
 
 /// Last sample received (`PenSample::NONE` until a message has arrived).
 pub fn last_sample() -> PenSample {
-    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    *LAST.lock().unwrap()
 }
 
 /// Records a sample: updates the eraser state and increments `seq` (internal use and tests).
 pub fn record(mut s: PenSample) {
-    let mut g = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut g = LAST.lock().unwrap();
     s.seq = g.seq + 1;
     *g = s;
     ERASER.store(s.kind == PointerKind::Pen && s.eraser(), Ordering::Relaxed);
