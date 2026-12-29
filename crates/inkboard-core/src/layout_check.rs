@@ -5,7 +5,6 @@
 //! can miss or report by mistake. Used by the MCP tool `check_layout`.
 
 // Segment geometry reads best with the usual one-letter names.
-#![allow(clippy::many_single_char_names)]
 
 use crate::connector::{Connector, End};
 use crate::geom::{Pt, Rect};
@@ -48,7 +47,6 @@ pub enum Severity {
 }
 
 impl Severity {
-    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Severity::Error => "error",
@@ -98,7 +96,6 @@ pub struct Report {
 
 impl Report {
     /// No issue of severity error or warning.
-    #[must_use]
     pub fn ok(&self) -> bool {
         self.issues.is_empty()
     }
@@ -244,7 +241,6 @@ fn issue(kind: &'static str, severity: Severity, ids: Vec<Id>, message: String, 
 ///
 /// Only visible objects count. Without `opts.ids` the whole page is checked; with them, only the issues that involve one of those objects
 /// are returned (the page-level `unbalanced` issues are then left out). The metrics always describe the whole page.
-#[must_use]
 pub fn check(page: &Page, opts: &Options) -> Report {
     let visible: Vec<&Object> = page.objects.iter().filter(|o| page.is_visible(o)).collect();
     let mut items: Vec<Item> = visible

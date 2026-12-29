@@ -1,4 +1,4 @@
-//! Load test of the host (`context/mcp-remote/test-charge.md`). Everything here is `#[ignore]`: it is a measuring tool, started on
+//! Load test of the host. Everything here is `#[ignore]`: it is a measuring tool, started on
 //! purpose with environment variables (see `host_from_env`), not a test that runs with the others. No assertion is made on a duration.
 //!
 //! `crowd_host` starts a REAL host (the session host and the iroh transport) on a seed board and serves guests started in ANOTHER process
@@ -151,7 +151,7 @@ fn env_or<T: std::str::FromStr>(key: &str, default: T) -> T {
 }
 
 fn epoch_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, inkboard_core::time::millis)
 }
 
 fn host_from_env() -> Option<Bench> {
@@ -304,7 +304,7 @@ fn run_host(b: &Bench) {
         let turn_start = Instant::now();
         gaps.add(turn_start.duration_since(last_turn_start).as_secs_f64() * 1000.0);
         last_turn_start = turn_start;
-        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let now_ms = inkboard_core::time::millis(started.elapsed());
         let wall = epoch_ms();
         driver.turn(now_ms);
         // answer the requests: everybody is let in (a person would click "Accept")
@@ -421,7 +421,7 @@ fn run_host(b: &Bench) {
     }
     // the guests are gone (or the time is up): last numbers
     for _ in 0..10 {
-        driver.turn(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        driver.turn(inkboard_core::time::millis(started.elapsed()));
         std::thread::sleep(Duration::from_millis(16));
     }
     let hs = driver.host().stats();
@@ -486,7 +486,7 @@ fn run_host(b: &Bench) {
 /// (seconds before the guests start), `CROWD_T0` (epoch ms), `CROWD_HOST_ACTIVITY` (1/0), `CROWD_APP` (1: the whole application).
 /// It stops when `<CROWD_OUT>/stop` appears.
 #[test]
-#[ignore = "load test tool: see context/mcp-remote/test-charge.md"]
+#[ignore = "load test tool"]
 fn crowd_host() {
     let Some(b) = host_from_env() else {
         eprintln!("CROWD_OUT is not set: nothing to do");
@@ -501,7 +501,7 @@ fn crowd_host() {
 /// whose cursors move and whose strokes are drawn in front of the host (simulated guests on the in-memory network, deterministic
 /// traffic). Prints a markdown table. `CROWD_OBJECTS` (default 5000), `CROWD_PARTICIPANTS` (default `0,5,10,20,50`), `CROWD_FRAMES` (300).
 #[test]
-#[ignore = "measuring tool: see context/mcp-remote/test-charge.md"]
+#[ignore = "measuring tool"]
 fn crowd_ui_frames() {
     crate::tests_crowd_ui::run();
 }
@@ -510,7 +510,7 @@ fn crowd_ui_frames() {
 /// is the real application in the same process): the mirror of the board is refreshed as modifications arrive. `CROWD_OBJECTS` (5000),
 /// `CROWD_PARTICIPANTS` (other guests at work, default `0,10,20`), `CROWD_FRAMES` (300).
 #[test]
-#[ignore = "measuring tool: see context/mcp-remote/test-charge.md"]
+#[ignore = "measuring tool"]
 fn crowd_guest_frames() {
     crate::tests_crowd_ui::run_guest();
 }

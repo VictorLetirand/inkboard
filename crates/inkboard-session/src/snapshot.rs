@@ -77,18 +77,15 @@ fn bad(why: &'static str) -> Error {
 }
 
 impl SnapshotAssembler {
-    #[must_use]
     pub fn new(seq: Seq) -> Self {
         Self::with_byte_budget(seq, MAX_ASSEMBLY_BYTES)
     }
 
     /// Like [`SnapshotAssembler::new`], with another ceiling for the bytes held (tests).
-    #[must_use]
     pub fn with_byte_budget(seq: Seq, byte_budget: usize) -> Self {
         Self { seq, parts: BTreeMap::new(), last: None, objects: 0, bytes: 0, byte_budget }
     }
 
-    #[must_use]
     pub fn seq(&self) -> Seq {
         self.seq
     }

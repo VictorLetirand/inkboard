@@ -131,7 +131,7 @@ fragment (fenêtre du nom, rejoindre, instantané, ticket effacé de la barre d'
 déposées qui arrivent chez l'hôte, le téléchargement d'une copie, deux invités navigateur qui voient les curseurs et les noms l'un de l'autre, le curseur de l'agent MCP, une
 coupure réseau avec modifications conservées puis reprises, un lien en lecture seule, un lien invalide, un relais injoignable (message d'entreprise, trois pistes, diagnostic
 copié, en anglais et en français), un téléphone émulé (cibles tactiles, focus du clavier virtuel, rejoindre au doigt), le départ de l'hôte. Il enregistre une capture de
-chaque état dans `--out` (`context/mcp-remote/screenshots/f3/`) :
+chaque état dans `--out` :
 
 ```bash
 export PUPPETEER_DIR=<dossier de puppeteer-core>      # hors de l'arborescence du dépôt

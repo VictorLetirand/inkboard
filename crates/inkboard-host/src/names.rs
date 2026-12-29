@@ -1,4 +1,4 @@
-//! Display names that come from a person or a guest: the host and guest sides share ONE function (security review S-17).
+//! Display names that come from a person or a guest: the host and guest sides share ONE function.
 
 /// Longest display name, in characters.
 pub const NAME_MAX: usize = 40;
@@ -38,14 +38,12 @@ fn is_blank_lookalike(c: char) -> bool {
 }
 
 /// Controls, format characters and blank look-alikes: never kept in a name.
-#[must_use]
 pub fn is_hidden(c: char) -> bool {
     c.is_control() || is_format(c) || is_blank_lookalike(c)
 }
 
 /// Cleans a display name: hidden characters removed, runs of white space collapsed, at most [`NAME_MAX`] characters.
 /// `None` when no visible character is left. This is the only name cleaner (host and guest).
-#[must_use]
 pub fn clean_name(raw: &str) -> Option<String> {
     let mut out = String::new();
     let mut space = false;

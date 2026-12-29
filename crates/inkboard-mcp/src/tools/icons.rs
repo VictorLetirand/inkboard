@@ -1,5 +1,5 @@
 //! Icon tools (`search_icons`, `list_icon_groups`, `add_icon`): the library of the application (`inkboard-icons`, pack shared with the
-//! application) made reachable to an agent. See `context/PLAN_MCP_V2.md`, lot 1.
+//! application) made reachable to an agent.
 //!
 //! Icon id: `<set id>/<icon name>`; the n-th icon of a set that repeats a name (n >= 2) gets the suffix `#n`. Set ids never contain `/`
 //! (checked by a test on the real pack), names may (`shadcn/ui`) or contain `#` (`F#`), so the id is split at the first `/` only.
@@ -289,7 +289,6 @@ fn wrap_label(label: &mut Label, max_w: f64) {
     }
 }
 
-#[allow(clippy::many_single_char_names)]
 fn add_icon(ed: &mut Editor, a: &Value) -> Res<Value> {
     let lib = library()?;
     let icon = s(a, "icon")?;

@@ -11,6 +11,7 @@ rust-version.workspace = true
 s3 = ["dep:reqwest", "dep:sha2", "dep:hmac", "dep:rustls"]
 
 [dependencies]
+inkboard-core = { path = "../inkboard-core" }
 hmac = { version = "0.13.0", optional = true }
 # The HTTPS client already in the build through the network layer (iroh); the crypto provider is installed by `S3::new`.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"], optional = true }

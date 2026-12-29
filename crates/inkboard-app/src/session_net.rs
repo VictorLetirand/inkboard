@@ -1,4 +1,4 @@
-//! The real network of shared sessions (lot I): `inkboard-net` (iroh) plugged into the host (`session_host`) and the guest
+//! The real network of shared sessions: `inkboard-net` (iroh) plugged into the host (`session_host`) and the guest
 //! (`session_guest`).
 //!
 //! Nothing here runs until the user acts: the objects built at startup ([`host_net`], [`guest_factory`]) only hold a configuration.
@@ -9,7 +9,7 @@
 //!   after the final `Bye` was delivered and stops the network threads.
 //! - Guest: [`GuestNet`] builds the session. The handshake runs on a thread (the interface never waits for the network); the guest
 //!   keeps one iroh endpoint for the whole session, so the host recognizes it when it reconnects and gives its place back.
-//! - Lot R: the network coming back is noticed (`LocalAddrWatch`) and iroh is told (`network_change`); the guest retries at once with
+//! - The network coming back is noticed (`LocalAddrWatch`) and iroh is told (`network_change`); the guest retries at once with
 //!   the same endpoint (same identity). Closing a transport happens on a thread (`close_in_background`). The custom relays come from
 //!   the `relays` file of the data folder (`parse_relay_list`).
 //! - Failures: the transport's `Error::Network` becomes a [`ConnectError`] for the classification of `session_guest`; the relay is
@@ -158,7 +158,6 @@ pub fn with_relays_file(mut cfg: NetConfig, dir: Option<&Path>) -> std::result::
 #[derive(Debug, Default)]
 pub struct LocalAddrWatch {
     /// What the last look found: `None` before the first look, `Some(None)` when there was no route.
-    #[allow(clippy::option_option, reason = "\"not looked yet\" and \"no route\" are two different answers")]
     last: Option<Option<IpAddr>>,
 }
 
@@ -195,7 +194,7 @@ struct Live {
     addr: Option<HostAddress>,
 }
 
-/// "Start sharing" over iroh. Public relays of n0 by default (decision D1), or the list of the `relays` file; `NetConfig::loopback()`
+/// "Start sharing" over iroh. Public relays of n0 by default, or the list of the `relays` file; `NetConfig::loopback()`
 /// for tests.
 pub struct IrohHostNet {
     cfg: NetConfig,

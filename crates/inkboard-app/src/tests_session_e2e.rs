@@ -1,4 +1,4 @@
-//! End-to-end tests of shared sessions (lot I): two or three applications (kittest, one egui frame each) in the same process, linked by
+//! End-to-end tests of shared sessions: two or three applications (kittest, one egui frame each) in the same process, linked by
 //! the REAL `IrohTransport` on the loopback interface (no relay, no Internet). The host is the real `SessionHost` and the guests are the
 //! real `GuestSession`s built by `session_net`.
 //!
@@ -546,7 +546,7 @@ fn public_relay_two_applications_share_a_board() {
     room.until("the guest to get the host's shape", |r| r.guest_has(g, &from_host));
 }
 
-/* ------------------------------------------------------------------------------------------------------------ lot R */
+/* ------------------------------------------------------------------------------------------------------------ fast resume */
 
 mod lot_r {
     use super::*;
@@ -557,7 +557,7 @@ mod lot_r {
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     fn temp_dir() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("inkboard-lot-r-{}", Id::new()))
+        std::env::temp_dir().join(format!("inkboard-resume-{}", Id::new()))
     }
 
     /* ---- relay list */

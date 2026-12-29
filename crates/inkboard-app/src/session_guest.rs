@@ -1,4 +1,4 @@
-//! Guest side of a shared session (lot D): joining by link, the mirror of the host's board, reconnection, network-failure diagnosis.
+//! Guest side of a shared session: joining by link, the mirror of the host's board, reconnection, network-failure diagnosis.
 //!
 //! `GuestSession` is independent of the interface and of the real network: it speaks to the host through a [`GuestLink`] (any
 //! `inkboard-session` [`Transport`]), with the optimistic `Client` of `inkboard-session` doing the protocol. The `impl App` at the
@@ -7,9 +7,6 @@
 //!
 //! Contract with the host: it answers `Ping` with `Pong` (the guest probes a silent connection to show "Reconnecting…" within
 //! seconds), and it sends `Welcome` (with its display name) then a `Snapshot` once it accepts the guest.
-
-// The real network is plugged in by the integration lot (`GuestSession::with_defaults`, `join_url`…): until then only tests build a session.
-#![allow(dead_code)]
 
 use crate::app::App;
 use crate::i18n::{t, tr};
@@ -22,7 +19,7 @@ use inkboard_core::geom::Pt;
 use inkboard_core::history::Op;
 use inkboard_core::model::{Asset, AssetId, Document, Id, ImageObj, Kind, Object};
 use inkboard_session::assets::{AssetAssembler, hash_hex};
-use inkboard_session::crypto::{Entropy, FrameCipher, OsEntropy, SecureChannel, Side, Ticket, join_proof};
+use inkboard_session::crypto::{Entropy, FrameCipher, SecureChannel, Side, Ticket, join_proof};
 use inkboard_session::limits::{Limits, RateLimiter};
 use inkboard_session::proto::{AssetChunk, AssetInfo, ByeReason, ParticipantInfo, Presence, RefuseReason, RejectReason, Submit, UploadStatus};
 use inkboard_session::transport::{Connection, Transport};
@@ -31,7 +28,6 @@ use inkboard_session::{Client, ClientConfig, ClientEvent, Error, JsonCodec, Mess
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -54,6 +50,22 @@ const UPLOAD_CHUNK: usize = 128 << 10;
 const UPLOAD_WINDOW: u64 = 4 * UPLOAD_CHUNK as u64;
 /// Without any acknowledgement for this long, the transfer goes on again from what the host holds.
 const UPLOAD_RESEND_MS: u64 = 2_000;
+/// Silence after which "Reconnecting…" is shown while the connection is kept (the host is probed meanwhile).
+const SILENCE_MS: u64 = 2_500;
+/// A silent connection is probed with a `Ping` this often.
+const PROBE_MS: u64 = 1_000;
+/// Silence after which the connection is considered dead and a new one is opened.
+const STALE_MS: u64 = 20_000;
+/// Pause between two attempts to reconnect: `RETRY_MS` for the first `FAST_RETRIES` attempts, then it doubles up to `RETRY_MAX_MS`.
+const RETRY_MS: u64 = 1_000;
+const RETRY_MAX_MS: u64 = 8_000;
+const FAST_RETRIES: u32 = 4;
+/// A connection that is not open after this long is a failure.
+const CONNECT_TIMEOUT_MS: u64 = 20_000;
+/// While reconnecting, an attempt that is not answered after this long is abandoned (really cut) and the next one starts.
+const RECONNECT_ATTEMPT_MS: u64 = 6_000;
+/// Reconnection is abandoned after this long (the host is probably gone).
+const GIVE_UP_MS: u64 = 15 * 60_000;
 /// Pieces sent per second at most (the host's rate limit also serves the modifications).
 const UPLOAD_CHUNKS_PER_SEC: u32 = 30;
 /// An image whose content does not match its hash is given up after this many tries.
@@ -123,29 +135,20 @@ fn clean_roster(list: &[ParticipantInfo]) -> Vec<ParticipantInfo> {
     list.iter().take(MAX_ROSTER).map(|p| ParticipantInfo { name: sanitize_name(&p.name), ..p.clone() }).collect()
 }
 
-fn name_path(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join("display_name")
-}
-
-/// Last display name used, read from the file `display_name` of `dir` (cleaned again: the file can be edited by hand).
-pub fn load_name_from(dir: &std::path::Path) -> Option<String> {
-    let raw = std::fs::read_to_string(name_path(dir)).ok()?;
+/// The last name used: the file `display_name` of `dir`, or without one the saved setting (cleaned again: a file can be edited by hand).
+pub fn load_name(dir: Option<&std::path::Path>) -> Option<String> {
+    let raw = match dir {
+        Some(d) => std::fs::read_to_string(d.join("display_name")).ok(),
+        None => crate::platform::load_pref("display_name"),
+    }?;
     (!raw.trim().is_empty()).then(|| sanitize_name(&raw))
 }
 
-pub fn save_name_to(dir: &std::path::Path, name: &str) {
+pub fn save_name(dir: Option<&std::path::Path>, name: &str) {
+    let name = sanitize_name(name);
+    let Some(dir) = dir else { return crate::platform::save_pref("display_name", &name) };
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(name_path(dir), sanitize_name(name));
-}
-
-/// The last name used: the file `display_name` of the data folder, or the local storage of the browser.
-pub fn load_name() -> Option<String> {
-    let raw = crate::platform::load_pref("display_name")?;
-    (!raw.trim().is_empty()).then(|| sanitize_name(&raw))
-}
-
-pub fn save_name(name: &str) {
-    crate::platform::save_pref("display_name", &sanitize_name(name));
+    let _ = std::fs::write(dir.join("display_name"), name);
 }
 
 /* ------------------------------------------------------------------ invitation link */
@@ -203,13 +206,14 @@ pub fn parse_join_link(raw: &str) -> Result<Ticket, JoinLinkError> {
 }
 
 /// The link the host gives to invite somebody natively.
+#[cfg(test)]
 pub fn join_url(ticket: &Ticket) -> String {
     format!("inkboard://join/{}", ticket.encode())
 }
 
 /* ------------------------------------------------------------------ network failure diagnosis */
 
-/// What was found out about the connection service (the relay), by the lot that owns the real network (same shape as `inkboard-net`).
+/// What was found out about the connection service (the relay) (same shape as `inkboard-net`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Diagnosis {
     pub reachable: bool,
@@ -230,10 +234,12 @@ pub trait RelayDiagnoser: Send + Sync {
     fn diagnose(&self, relay_url: &str) -> Diagnosis;
 }
 
-/// Diagnoser that finds out nothing (until the real one is plugged in): the failure is then reported generically.
+/// Diagnoser that finds out nothing: the failure is then reported generically.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoDiagnosis;
 
+#[cfg(test)]
 impl RelayDiagnoser for NoDiagnosis {
     fn diagnose(&self, _relay_url: &str) -> Diagnosis {
         Diagnosis { summary: "no diagnosis available".into(), ..Diagnosis::default() }
@@ -434,7 +440,8 @@ impl NetIssue {
 #[derive(Clone, Debug)]
 pub enum Clock {
     Real(Instant),
-    Virtual(Arc<AtomicU64>),
+    #[cfg(test)]
+    Virtual(Arc<std::sync::atomic::AtomicU64>),
 }
 
 impl Clock {
@@ -443,8 +450,9 @@ impl Clock {
     }
     pub fn now_ms(&self) -> u64 {
         match self {
-            Clock::Real(t0) => u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),
-            Clock::Virtual(v) => v.load(Ordering::Relaxed),
+            Clock::Real(t0) => inkboard_core::time::millis(t0.elapsed()),
+            #[cfg(test)]
+            Clock::Virtual(v) => v.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }
@@ -453,23 +461,6 @@ impl Clock {
 
 #[derive(Clone, Debug)]
 pub struct GuestConfig {
-    /// Silence after which "Reconnecting…" is shown while the connection is kept (the host is probed meanwhile).
-    pub silence_ms: u64,
-    /// A silent connection is probed with a `Ping` this often.
-    pub probe_ms: u64,
-    /// Silence after which the connection is considered dead and a new one is opened.
-    pub stale_ms: u64,
-    /// Pause between two attempts to reconnect: `retry_ms` for the first `fast_retries` attempts (close together), then it doubles
-    /// up to `retry_max_ms`.
-    pub retry_ms: u64,
-    pub retry_max_ms: u64,
-    pub fast_retries: u32,
-    /// A connection that is not open after this long is a failure.
-    pub connect_timeout_ms: u64,
-    /// While reconnecting, an attempt that is not answered after this long is abandoned (really cut) and the next one starts.
-    pub reconnect_attempt_ms: u64,
-    /// Reconnection is abandoned after this long (the host is probably gone).
-    pub give_up_ms: u64,
     /// Connection service to diagnose when the link carries no relay hint.
     pub relay_url: String,
     /// Relays configured by the user (host names or URLs). With the public relays of n0 they are the *known* relays: a link that
@@ -479,19 +470,7 @@ pub struct GuestConfig {
 
 impl Default for GuestConfig {
     fn default() -> Self {
-        Self {
-            silence_ms: 2_500,
-            probe_ms: 1_000,
-            stale_ms: 20_000,
-            retry_ms: 1_000,
-            retry_max_ms: 8_000,
-            fast_retries: 4,
-            connect_timeout_ms: 20_000,
-            reconnect_attempt_ms: 6_000,
-            give_up_ms: 15 * 60_000,
-            relay_url: DEFAULT_RELAY_URL.to_owned(),
-            trusted_relays: Vec::new(),
-        }
+        Self { relay_url: DEFAULT_RELAY_URL.to_owned(), trusted_relays: Vec::new() }
     }
 }
 
@@ -571,7 +550,6 @@ struct PendingDiagnosis {
     unknown_relay: bool,
 }
 
-#[allow(clippy::struct_excessive_bools, reason = "independent flags of the join state machine")]
 pub struct GuestSession {
     link: Box<dyn GuestLink>,
     diagnoser: Arc<dyn RelayDiagnoser>,
@@ -607,8 +585,6 @@ pub struct GuestSession {
     /// Images the host holds that the snapshot's manifest does not list: ours (uploaded) and those learnt from modifications.
     extra: Vec<AssetInfo>,
     uploads: VecDeque<Upload>,
-    /// Hashes the host confirmed it holds.
-    stored: HashSet<String>,
     /// Modifications that use an image still being sent wait here (in order) until the host has it.
     held: Vec<Submit>,
     /// `client_seq` of the modifications that use an image not yet stored, with the hashes they wait for.
@@ -625,7 +601,6 @@ pub struct GuestSession {
     last_presence: Option<(Presence, u64)>,
     nonce: u64,
     diagnosis: Option<PendingDiagnosis>,
-    pub dropped_frames: u64,
     /// Tests: every ephemeral message sent, with the time of the session's clock (rate measurements).
     #[cfg(test)]
     pub sent_log: Vec<(u64, &'static str)>,
@@ -686,7 +661,6 @@ impl GuestSession {
             in_flight: HashSet::new(),
             extra: Vec::new(),
             uploads: VecDeque::new(),
-            stored: HashSet::new(),
             held: Vec::new(),
             image_submits: Vec::new(),
             uploaded_bytes: 0,
@@ -700,15 +674,9 @@ impl GuestSession {
             last_presence: None,
             nonce: 0,
             diagnosis: None,
-            dropped_frames: 0,
             #[cfg(test)]
             sent_log: Vec::new(),
         }
-    }
-
-    /// Session of the real application: operating system randomness and real time.
-    pub fn with_defaults(link: Box<dyn GuestLink>, diagnoser: Arc<dyn RelayDiagnoser>, ticket: Ticket, name: &str) -> Self {
-        Self::new(link, diagnoser, ticket, name, Box::new(OsEntropy), Clock::real(), GuestConfig::default())
     }
 
     /// Plugs in the detection of the network coming back (the real application: `session_net::LocalAddrWatch`).
@@ -774,9 +742,6 @@ impl GuestSession {
     /// Modifications waiting for the host's confirmation.
     pub fn pending_len(&self) -> usize {
         self.client.pending_len()
-    }
-    pub fn ticket(&self) -> &Ticket {
-        &self.ticket
     }
     pub fn is_diagnosing(&self) -> bool {
         self.diagnosis.is_some()
@@ -903,11 +868,6 @@ impl GuestSession {
         self.uploads.push_back(Upload { hash, data: asset.data, sent: 0, acked: 0, last_progress: now });
     }
 
-    /// Is an image being sent to the host?
-    pub fn is_uploading(&self) -> bool {
-        !self.uploads.is_empty()
-    }
-
     /// Progress of the images being sent (`None` when nothing is).
     pub fn upload_progress(&self) -> Option<UploadProgress> {
         let front = self.uploads.front()?;
@@ -964,7 +924,6 @@ impl GuestSession {
                 }
             }
             UploadStatus::Stored => {
-                self.stored.insert(hash.to_owned());
                 if let Some(i) = self.uploads.iter().position(|u| u.hash == hash)
                     && let Some(u) = self.uploads.remove(i)
                 {
@@ -1004,7 +963,6 @@ impl GuestSession {
         self.uploads.retain(|u| u.hash != hash);
         self.extra.retain(|i| i.hash != hash);
         self.images.remove(hash);
-        self.stored.remove(hash);
         let seqs: Vec<u64> = self.image_submits.iter().filter(|(_, h)| h.iter().any(|x| x == hash)).map(|(s, _)| *s).collect();
         self.image_submits.retain(|(s, _)| !seqs.contains(s));
         self.held.retain(|s| !seqs.contains(&s.client_seq));
@@ -1162,7 +1120,7 @@ impl GuestSession {
         if self.welcomed {
             self.attempts += 1;
             self.next_attempt = now + self.retry_pause();
-            if now.saturating_sub(self.lost_since.unwrap_or(now)) >= self.cfg.give_up_ms {
+            if now.saturating_sub(self.lost_since.unwrap_or(now)) >= GIVE_UP_MS {
                 self.stage = Stage::Ended(EndReason::ConnectionLost);
             }
             return;
@@ -1187,10 +1145,10 @@ impl GuestSession {
         }
     }
 
-    /// Pause after the `attempts`-th failed attempt: close together at first, then spaced (doubling up to `retry_max_ms`).
+    /// Pause after the `attempts`-th failed attempt: close together at first, then spaced (doubling up to [`RETRY_MAX_MS`]).
     fn retry_pause(&self) -> u64 {
-        let slow = self.attempts.saturating_sub(self.cfg.fast_retries).min(16);
-        (self.cfg.retry_ms << slow).min(self.cfg.retry_max_ms.max(self.cfg.retry_ms))
+        let slow = self.attempts.saturating_sub(FAST_RETRIES).min(16);
+        (RETRY_MS << slow).min(RETRY_MAX_MS)
     }
 
     fn poll_diagnosis(&mut self) {
@@ -1215,13 +1173,11 @@ impl GuestSession {
             }
         }
         for f in frames {
-            match self.chan.open(&f) {
-                Ok(msg) => {
-                    self.last_rx = now;
-                    self.silent = false;
-                    self.on_message(msg, now);
-                }
-                Err(_) => self.dropped_frames += 1,
+            // a frame that cannot be opened is ignored
+            if let Ok(msg) = self.chan.open(&f) {
+                self.last_rx = now;
+                self.silent = false;
+                self.on_message(msg, now);
             }
             if matches!(self.stage, Stage::Failed(_) | Stage::Ended(_)) {
                 return;
@@ -1243,7 +1199,7 @@ impl GuestSession {
                 return self.connect_failed(e.kind, &e.detail, now);
             }
             // a reconnection is given less time than the first connection: the next attempt may find a better path
-            let limit = if self.welcomed { self.cfg.reconnect_attempt_ms } else { self.cfg.connect_timeout_ms };
+            let limit = if self.welcomed { RECONNECT_ATTEMPT_MS } else { CONNECT_TIMEOUT_MS };
             if now.saturating_sub(self.connecting_since) >= limit {
                 self.connection_lost(now, ConnectErrorKind::TimedOut, "the connection could not be established in time");
             }
@@ -1253,7 +1209,7 @@ impl GuestSession {
             return; // waiting for the host's approval can take as long as the host needs
         }
         let idle = now.saturating_sub(self.last_rx);
-        if idle >= self.cfg.probe_ms && now.saturating_sub(self.last_probe) >= self.cfg.probe_ms {
+        if idle >= PROBE_MS && now.saturating_sub(self.last_probe) >= PROBE_MS {
             self.last_probe = now;
             self.nonce += 1;
             let nonce = self.nonce;
@@ -1262,10 +1218,10 @@ impl GuestSession {
                 let _ = c.send(&f);
             }
         }
-        let stale = if matches!(self.stage, Stage::Reconnecting) { self.cfg.reconnect_attempt_ms } else { self.cfg.stale_ms };
+        let stale = if matches!(self.stage, Stage::Reconnecting) { RECONNECT_ATTEMPT_MS } else { STALE_MS };
         if idle >= stale {
             self.connection_lost(now, ConnectErrorKind::TimedOut, "no news from the host");
-        } else if idle >= self.cfg.silence_ms {
+        } else if idle >= SILENCE_MS {
             self.silent = true;
         }
     }
@@ -1763,7 +1719,6 @@ impl App {
         }
     }
 
-    #[allow(clippy::match_same_arms, reason = "one arm per case of the notice table")]
     fn notice(&mut self, n: &Notice) {
         let msg = match n {
             Notice::Rejected(RejectReason::ReadOnly) => t("You have read-only access: this change was refused."),
@@ -1804,17 +1759,10 @@ impl App {
                 let (name, color) = Self::person_name(g, id);
                 let page = g.doc().page(&p.page);
                 let frames = page.map_or_default(|pg| p.selection.iter().filter_map(|i| pg.get(i).map(|o| pg.bounds(o))).collect::<Vec<_>>());
-                let person = self.agent.remote.people.entry(id.0).or_insert_with(|| {
-                    RemotePerson::new(
-                        p.page.clone(),
-                        presence::PresenceState::new(presence::Participant {
-                            id: format!("guest-{}", id.0),
-                            name: name.clone(),
-                            color,
-                            kind: presence::ParticipantKind::Human,
-                        }),
-                    )
-                });
+                let person =
+                    self.agent.remote.people.entry(id.0).or_insert_with(|| {
+                        RemotePerson::new(p.page.clone(), presence::PresenceState::new(presence::Participant { name: name.clone(), color }))
+                    });
                 person.editing = p.editing.clone().map(|e| (e, now));
                 person.viewport = p.viewport;
                 person.page = p.page.clone();
@@ -1858,17 +1806,16 @@ impl App {
                 let look = ev.action == "look" || presence::is_look_tool(&ev.action);
                 let action = if look { presence::Action::Look } else { presence::Action::Act };
                 let steps = if steps.is_empty() { Vec::new() } else { vec![steps] };
-                // S-14: the name comes from the host's side (whatever its agent calls itself): it is always shown as an agent's, so
+                // the name comes from the host's side (whatever its agent calls itself): it is always shown as an agent's, so
                 // that it cannot pass for a person of the session
                 self.agent.state.participant.name = tr!("{} (agent)", ev.name);
-                self.agent.record(presence::AgentEvent { name: ev.name, tool: ev.action, action, steps, at: now }, anchor, now);
+                self.agent.record(presence::AgentEvent { name: ev.name, tool: ev.action, action, steps }, anchor, now);
             }
             _ => {}
         }
     }
 
     /// Own cursor, selection and tool, and the intermediate state of a gesture in progress.
-    #[allow(clippy::many_single_char_names, reason = "`g` the session, `o` an object, `i` an index: short-lived loop names")]
     fn send_local_state(&mut self, g: &mut GuestSession, ctx: &egui::Context) {
         if g.state() != GuestState::Live {
             return;

@@ -28,7 +28,7 @@ const TRAIL_SAMPLES: u32 = 10;
 const LOOK_LIFE: Duration = Duration::from_millis(900);
 /// A batch is shown as at most this many stops (the targets of the others are merged into them).
 const MAX_STOPS: usize = 24;
-/// Events kept for the session host (lot C) to drain; the oldest are dropped.
+/// Events kept for the session host to drain; the oldest are dropped.
 const OUTBOX_MAX: usize = 256;
 /// Time a remote human cursor takes to reach its newest position.
 const GLIDE: Duration = Duration::from_millis(90);
@@ -39,27 +39,16 @@ const MAX_STROKE_POINTS: usize = 20_000;
 /// The "is typing" badge disappears when no presence message renews it (a message comes at least every 2 s).
 const EDITING_IDLE: Duration = Duration::from_secs(6);
 
-// Human participants and the identity fields below are used by the session lots (remote cursors, forwarded agent events).
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ParticipantKind {
-    Human,
-    Agent,
-}
-
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct Participant {
-    pub id: String,
     pub name: String,
     pub color: Color32,
-    pub kind: ParticipantKind,
 }
 
 impl Participant {
     /// The MCP agent of this application.
     pub fn agent(name: &str) -> Self {
-        Self { id: "agent".into(), name: name.into(), color: Color32::from_rgb(0xd9, 0x77, 0x57), kind: ParticipantKind::Agent }
+        Self { name: name.into(), color: Color32::from_rgb(0xd9, 0x77, 0x57) }
     }
 }
 
@@ -72,7 +61,6 @@ pub enum Action {
 }
 
 /// One agent tool call, as seen by the presence layer.
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct AgentEvent {
     pub name: String,
@@ -80,11 +68,9 @@ pub struct AgentEvent {
     pub action: Action,
     /// Objects touched, one group per stop of the cursor (a `batch` gives one group per operation).
     pub steps: Vec<Vec<Target>>,
-    pub at: Instant,
 }
 
 impl AgentEvent {
-    #[allow(dead_code)]
     pub fn targets(&self) -> impl Iterator<Item = &Target> {
         self.steps.iter().flatten()
     }
@@ -426,9 +412,9 @@ pub fn save_animate(on: bool) {
 /* ------------------------------------------------------------------ events from tool calls */
 
 /// Builds the presence event of a successful tool call. `page` is the board after the call; ids that no longer exist are ignored.
-pub fn agent_event(name: &str, tool: &str, args: &Value, result: &Value, page: &Page, at: Instant) -> AgentEvent {
+pub fn agent_event(name: &str, tool: &str, args: &Value, result: &Value, page: &Page) -> AgentEvent {
     let action = if is_look_tool(tool) { Action::Look } else { Action::Act };
-    AgentEvent { name: name.into(), tool: tool.into(), action, steps: inkboard_host::agent::steps(tool, args, result, page), at }
+    AgentEvent { name: name.into(), tool: tool.into(), action, steps: inkboard_host::agent::steps(tool, args, result, page) }
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -465,7 +451,6 @@ pub fn draw_presence(painter: &Painter, cam: &Cam, st: &PresenceState, now: Inst
     // trail: the positions of the last few hundred milliseconds, fading with age
     let mut prev: Option<Pos2> = None;
     for i in (0..=TRAIL_SAMPLES).rev() {
-        #[allow(clippy::cast_precision_loss, reason = "a few dozen samples")]
         let age = TRAIL_LIFE.mul_f32(i as f32 / TRAIL_SAMPLES as f32);
         let Some(p) = now.checked_sub(age).and_then(|t| st.position_at(t)).map(|p| cam.s(p)) else { continue };
         if let Some(q) = prev.filter(|q| q.distance(p) > 0.5) {
@@ -487,7 +472,6 @@ pub fn draw_presence(painter: &Painter, cam: &Cam, st: &PresenceState, now: Inst
     for p in &pts {
         mesh.colored_vertex(*p, color.gamma_multiply(a));
     }
-    #[allow(clippy::cast_possible_truncation, reason = "vertex indices of a 7-point arrow")]
     for t in ARROW_TRIS {
         mesh.add_triangle(t[0] as u32, t[1] as u32, t[2] as u32);
     }
@@ -629,15 +613,15 @@ mod tests {
         Target { id: Id(id.into()), frame: Rect::new(x, y, 100.0, 50.0) }
     }
 
-    fn event(action: Action, steps: Vec<Vec<Target>>, at: Instant) -> AgentEvent {
-        AgentEvent { name: "Claude".into(), tool: "t".into(), action, steps, at }
+    fn event(action: Action, steps: Vec<Vec<Target>>) -> AgentEvent {
+        AgentEvent { name: "Claude".into(), tool: "t".into(), action, steps }
     }
 
     #[test]
     fn the_cursor_glides_to_the_center_of_the_target_and_rests_there() {
         let t0 = Instant::now();
         let mut s = PresenceState::new(Participant::agent("Claude"));
-        s.act(&event(Action::Act, vec![vec![target("a", 100.0, 100.0)]], t0), Pt::new(0.0, 0.0), t0);
+        s.act(&event(Action::Act, vec![vec![target("a", 100.0, 100.0)]]), Pt::new(0.0, 0.0), t0);
         assert_eq!(s.position_at(t0), Some(Pt::new(0.0, 0.0)));
         let mid = s.position_at(t0 + Duration::from_millis(150)).unwrap();
         assert!(mid.x > 0.0 && mid.x < 150.0, "{mid:?}");
@@ -648,9 +632,9 @@ mod tests {
     fn a_look_does_not_move_the_cursor() {
         let t0 = Instant::now();
         let mut s = PresenceState::new(Participant::agent("Claude"));
-        s.act(&event(Action::Look, vec![], t0), Pt::new(5.0, 6.0), t0);
+        s.act(&event(Action::Look, vec![]), Pt::new(5.0, 6.0), t0);
         assert_eq!(s.position_at(t0 + Duration::from_secs(1)), Some(Pt::new(5.0, 6.0)));
-        s.act(&event(Action::Look, vec![], t0), Pt::new(99.0, 99.0), t0);
+        s.act(&event(Action::Look, vec![]), Pt::new(99.0, 99.0), t0);
         assert_eq!(s.cursor, Some(Pt::new(5.0, 6.0)));
         assert!(s.settled_at().is_none());
     }
@@ -660,7 +644,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = PresenceState::new(Participant::agent("Claude"));
         let steps = vec![vec![target("a", 0.0, 0.0)], vec![target("b", 400.0, 0.0), target("c", 600.0, 0.0)], vec![target("d", 0.0, 400.0)]];
-        s.act(&event(Action::Act, steps, t0), Pt::ZERO, t0);
+        s.act(&event(Action::Act, steps), Pt::ZERO, t0);
         assert_eq!(s.legs.len(), 3);
         assert_eq!(s.halos.len(), 4);
         assert!(s.legs.windows(2).all(|w| w[0].end <= w[1].start), "legs are sequential");
@@ -672,7 +656,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = PresenceState::new(Participant::agent("Claude"));
         let steps: Vec<Vec<Target>> = (0..200).map(|i| vec![target(&format!("o{i}"), f64::from(i) * 10.0, 0.0)]).collect();
-        s.act(&event(Action::Act, steps, t0), Pt::ZERO, t0);
+        s.act(&event(Action::Act, steps), Pt::ZERO, t0);
         assert!(s.legs.len() <= MAX_STOPS);
         assert_eq!(s.halos.len(), 200);
     }
@@ -682,7 +666,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = PresenceState::new(Participant::agent("Claude"));
         assert_eq!(s.opacity(t0), 0.0);
-        s.act(&event(Action::Look, vec![], t0), Pt::ZERO, t0);
+        s.act(&event(Action::Look, vec![]), Pt::ZERO, t0);
         assert_eq!(s.opacity(t0 + Duration::from_secs(1)), 1.0);
         let fading = s.opacity(t0 + IDLE - FADE / 2);
         assert!(fading > 0.0 && fading < 1.0);
@@ -694,7 +678,7 @@ mod tests {
         let t0 = Instant::now();
         for (animate, headless) in [(false, false), (true, true)] {
             let mut p = AgentPresence::new(animate, headless);
-            p.record(event(Action::Act, vec![vec![target("a", 0.0, 0.0)]], t0), Pt::ZERO, t0);
+            p.record(event(Action::Act, vec![vec![target("a", 0.0, 0.0)]]), Pt::ZERO, t0);
             assert_eq!(p.outbox.len(), 1);
             assert!(p.state.cursor.is_none() && p.state.last_activity.is_none());
         }
@@ -718,7 +702,7 @@ mod tests {
     #[test]
     fn a_resting_remote_cursor_fades_even_though_its_position_is_repeated() {
         let t0 = Instant::now();
-        let mut s = PresenceState::new(Participant { id: "g".into(), name: "Anna".into(), color: Color32::RED, kind: ParticipantKind::Human });
+        let mut s = PresenceState::new(Participant { name: "Anna".into(), color: Color32::RED });
         s.glide_to(Pt::new(10.0, 10.0), t0);
         s.glide_to(Pt::new(10.0, 10.0), t0 + Duration::from_secs(4)); // a keep-alive
         assert_eq!(s.opacity(t0 + IDLE), 0.0);
@@ -729,7 +713,7 @@ mod tests {
         let t0 = Instant::now();
         let mut p = AgentPresence::new(false, false);
         for _ in 0..OUTBOX_MAX + 10 {
-            p.record(event(Action::Look, vec![], t0), Pt::ZERO, t0);
+            p.record(event(Action::Look, vec![]), Pt::ZERO, t0);
         }
         assert_eq!(p.outbox.len(), OUTBOX_MAX);
     }

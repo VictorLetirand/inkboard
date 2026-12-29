@@ -128,8 +128,7 @@ Keep `node_modules` out of the repository tree when you can: the repository's te
 fragment (name box, join, snapshot, ticket removed from the address bar), an object drawn in the browser reaching the host, pasted and dropped images reaching
 the host, the download of a copy, two browser guests seeing each other's cursors and names, the MCP agent's cursor, a network cut with changes kept and resumed,
 a read-only link, an invalid link, a relay that cannot be reached (enterprise message, three tips, copied diagnostic, in English and French), an emulated phone
-(touch targets, virtual-keyboard focus, joining with a finger), the host leaving. It saves a screenshot of each state to `--out`
-(`context/mcp-remote/screenshots/f3/`):
+(touch targets, virtual-keyboard focus, joining with a finger), the host leaving. It saves a screenshot of each state to `--out`:
 
 ```bash
 export PUPPETEER_DIR=<folder of puppeteer-core>      # outside the repository tree

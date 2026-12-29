@@ -1,8 +1,6 @@
 //! File mode beside a server: it never writes a board somebody serves, nor reads or writes the server's own files. The locks are
 //! taken here as `inkboard-server` takes them; no live server is reached.
 
-#![allow(clippy::needless_pass_by_value, reason = "the arguments of a call are written where it is made")]
-
 use inkboard_core::model::Document;
 use inkboard_core::serial;
 use inkboard_mcp::{Server, tools};

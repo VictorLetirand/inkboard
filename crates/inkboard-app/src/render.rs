@@ -83,7 +83,6 @@ pub fn decode_asset_within(asset: &Asset, max_side: usize) -> Option<egui::Color
         return None;
     }
     let mut img = reader()?.decode().ok()?.into_rgba8();
-    #[allow(clippy::cast_precision_loss, reason = "a pixel budget of a few million")]
     let scale = (f64::from(max_side) / f64::from(w))
         .min(f64::from(max_side) / f64::from(h))
         .min((MAX_TEXTURE_PIXELS as f64 / (f64::from(w) * f64::from(h))).sqrt())

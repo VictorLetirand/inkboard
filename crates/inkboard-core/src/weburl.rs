@@ -71,7 +71,6 @@ fn adapt(mut delta: u32, points: u32, first: bool) -> u32 {
 }
 
 /// RFC 3492, for one label that holds a character beyond ASCII.
-#[must_use]
 pub fn punycode(label: &str) -> String {
     let input: Vec<u32> = label.chars().map(u32::from).collect();
     let mut out: String = label.chars().filter(char::is_ascii).collect();

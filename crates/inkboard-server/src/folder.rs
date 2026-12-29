@@ -10,6 +10,7 @@ use crate::{BoardLink, Options, Server, board_links, links_text, open_board, rep
 use anyhow::{Context, Result, anyhow, bail};
 use inkboard_core::model::Document;
 use inkboard_core::serial::{self, LoadError, NATIVE_EXT};
+use inkboard_core::time::{date_and_time, unix_seconds};
 use inkboard_host::names::is_hidden;
 use inkboard_host::{HostAddress, HostTransport};
 use inkboard_session::snapshot::MAX_ASSEMBLY_BYTES;
@@ -130,7 +131,6 @@ fn is_reserved(id: &str) -> bool {
 }
 
 /// What two identifiers that differ only by their case share.
-#[must_use]
 pub fn fold_id(id: &str) -> String {
     id.to_uppercase().to_lowercase()
 }
@@ -327,15 +327,13 @@ impl Folder {
 pub struct WallClock(Rc<dyn Fn() -> u64>);
 
 impl WallClock {
-    #[must_use]
     pub fn new(seconds: impl Fn() -> u64 + 'static) -> Self {
         Self(Rc::new(seconds))
     }
 
     /// The clock of the machine.
-    #[must_use]
     pub fn system() -> Self {
-        Self::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+        Self::new(unix_seconds)
     }
 
     pub(crate) fn seconds(&self) -> u64 {
@@ -564,17 +562,8 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 /// `20261127-101500`, in universal time.
 pub(crate) fn date_stamp(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // the civil calendar from a count of days (Howard Hinnant's method), for dates after 1970
-    let shifted = days + 719_468;
-    let (era, in_era) = (shifted / 146_097, shifted % 146_097);
-    let year_of_era = (in_era - in_era / 1_460 + in_era / 36_524 - in_era / 146_096) / 365;
-    let in_year = in_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let from_march = (5 * in_year + 2) / 153;
-    let day = in_year - (153 * from_march + 2) / 5 + 1;
-    let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3_600, rest % 3_600 / 60, rest % 60)
+    let (date, time) = date_and_time(seconds);
+    format!("{date}-{time}")
 }
 
 /// `base/parts[0]/parts[1]...`, each made if need be and each a real folder: a link planted there would lead elsewhere.
@@ -602,8 +591,7 @@ fn keep(dir: &Path, kept: &Kept) -> std::io::Result<PathBuf> {
         shorter.next_back();
         id = shorter.as_str();
     }
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let stem = format!("{id}-{}", date_stamp(seconds));
+    let stem = format!("{id}-{}", date_stamp(unix_seconds()));
     let mut path = folder.join(format!("{stem}.{NATIVE_EXT}"));
     let mut n = 1u32;
     while std::fs::symlink_metadata(&path).is_ok() {
@@ -643,7 +631,6 @@ impl FolderServer {
     }
 
     /// The registry: what is served.
-    #[must_use]
     pub fn boards(&self) -> Vec<BoardInfo> {
         self.boards
             .iter()

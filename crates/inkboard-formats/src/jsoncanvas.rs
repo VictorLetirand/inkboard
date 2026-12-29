@@ -37,7 +37,6 @@ fn side_of(frame: &Frame, p: Pt) -> &'static str {
 
 /// Exports a page. Only "box" objects and connectors linking two boxes can be represented;
 /// the second result is the number of skipped elements.
-#[must_use]
 pub fn export(page: &Page) -> (String, usize) {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();

@@ -49,7 +49,6 @@ impl Lease {
     ///
     /// # Errors
     /// When the storage cannot be reached, or the object is not a lease (it is then left alone).
-    #[allow(clippy::needless_pass_by_value, reason = "the lease keeps its own handle; callers hand one over")]
     pub fn acquire(storage: Arc<dyn Storage>, name: &str, owner: &str, ttl: u64, now: u64) -> Result<Result<Self, Held>, StorageError> {
         let expires = now.saturating_add(ttl);
         let body = text(owner, expires);
@@ -93,13 +92,11 @@ impl Lease {
 
     /// Whether the lease is still ours with `margin` seconds to spare. A holder that cannot renew must stop working when this is false:
     /// from then on another server may take over.
-    #[must_use]
     pub fn valid_at(&self, now: u64, margin: u64) -> bool {
         now.saturating_add(margin) < self.expires
     }
 
     /// Time of day when the lease ends if it is not renewed.
-    #[must_use]
     pub fn expires(&self) -> u64 {
         self.expires
     }

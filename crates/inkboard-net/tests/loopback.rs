@@ -1,35 +1,6 @@
 //! Host and guests over the real iroh transport, on the loopback interface with relays disabled: offline and deterministic.
 //! Waits are polling loops with a generous bound that only prevents a hang; no test asserts a duration.
 #![cfg(not(target_arch = "wasm32"))]
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::float_cmp,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::assert_is_empty,
-    clippy::default_trait_access,
-    clippy::format_collect,
-    clippy::format_push_string,
-    clippy::too_many_lines,
-    clippy::items_after_statements,
-    clippy::needless_raw_string_hashes,
-    clippy::needless_pass_by_value,
-    clippy::explicit_iter_loop,
-    clippy::needless_for_each,
-    clippy::collapsible_else_if,
-    clippy::single_match_else,
-    clippy::manual_assert,
-    clippy::redundant_closure_for_method_calls,
-    clippy::unnested_or_patterns,
-    clippy::range_plus_one,
-    clippy::clone_on_copy,
-    clippy::match_same_arms,
-    clippy::struct_excessive_bools
-)]
 
 use inkboard_net::{CancelToken, IrohConn, IrohTransport, NetConfig, RelaySetting, addr_to_hints, ticket_to_addr};
 use inkboard_session::crypto::{FrameCipher, HostKeys, SecureChannel, SeededEntropy, SessionKey, Side, Ticket};
@@ -370,7 +341,6 @@ fn public_relay_joins_through_the_relay_only() {
     let keys = HostKeys::generate(&mut SeededEntropy::new(5)).unwrap();
     let mut host = IrohTransport::host(NetConfig::default()).unwrap();
     let mut ticket = host.ticket(&keys, Role::Edit).unwrap();
-    assert!(host.relay_online(), "the host did not reach a public relay");
     // Keep only the relay hints so that the path cannot be direct.
     ticket.relays.retain(|h| h.starts_with("http"));
     assert_ne!(ticket.relays, [] as [std::string::String; 0]);

@@ -2,7 +2,6 @@
 //! MCP tools, with the real `inkboard-mcp` binary: accepted, validated, stored, reported by `describe_board` and seen by `check_layout`.
 
 // Test code names a client, a path and two shapes with one letter each.
-#![allow(clippy::many_single_char_names)]
 
 mod common;
 

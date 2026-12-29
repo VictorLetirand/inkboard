@@ -1,8 +1,6 @@
 //! An agent on the server's machine, on the simulated network with a virtual clock. The calls through `inkboard-mcp`'s code use the
 //! loopback interface; no test starts a process (see `folder.rs`), measures a duration or leaves the machine.
 
-#![allow(clippy::needless_pass_by_value, reason = "the arguments of a call are written where it is made")]
-
 use inkboard_core::geom::Frame;
 use inkboard_core::model::{Document, Object};
 use inkboard_core::style::Style;

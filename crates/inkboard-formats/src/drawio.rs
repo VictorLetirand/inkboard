@@ -496,7 +496,6 @@ fn apply_css(style: &str, cur: &mut SpanStyle) {
 }
 
 /// Converts draw.io label HTML (common subset) to rich text.
-#[must_use]
 pub fn html_to_rich(h: &str) -> RichText {
     let mut spans: Vec<Span> = Vec::new();
     let mut stack: Vec<(String, SpanStyle)> = Vec::new();

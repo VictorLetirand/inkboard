@@ -5,7 +5,6 @@ use crate::model::{BoxGeom, Id, Kind, Object, Outline, Page};
 
 impl Page {
     /// Bounding box (stroke width included) in world coordinates.
-    #[must_use]
     pub fn bounds(&self, o: &Object) -> Rect {
         self.bounds_with(o, &|id| self.get(id))
     }
@@ -27,19 +26,16 @@ impl Page {
     }
 
     /// Bounding box of several objects; `None` when the list is empty.
-    #[must_use]
     pub fn bounds_of(&self, ids: &[Id]) -> Option<Rect> {
         self.objects.iter().filter(|o| ids.contains(&o.id)).map(|o| self.bounds(o)).reduce(|a, b| a.union(&b))
     }
 
     /// Bounding box of all the visible content.
-    #[must_use]
     pub fn content_bounds(&self) -> Option<Rect> {
         self.objects.iter().filter(|o| self.is_visible(o)).map(|o| self.bounds(o)).reduce(|a, b| a.union(&b))
     }
 
     /// Does point `p` touch the object (with a tolerance `tol` in world units)?
-    #[must_use]
     pub fn hit(&self, o: &Object, p: Pt, tol: f64) -> bool {
         self.hit_with(o, p, tol, &|id| self.get(id))
     }
@@ -87,7 +83,6 @@ impl Page {
     }
 
     /// Topmost object under the point, ignoring hidden or locked layers.
-    #[must_use]
     pub fn pick(&self, p: Pt, tol: f64) -> Option<usize> {
         self.pick_with(p, tol, &|id| self.get(id), None)
     }
@@ -106,7 +101,6 @@ impl Page {
     }
 
     /// Object a connector can attach to under `p` (inside or edge, fill irrelevant).
-    #[must_use]
     pub fn attach_target(&self, p: Pt, tol: f64, exclude: &[Id]) -> Option<Id> {
         self.objects.iter().rev().find_map(|o| {
             if exclude.contains(&o.id) || !self.is_visible(o) || self.layer(&o.layer).is_some_and(|l| l.locked) {
@@ -130,7 +124,6 @@ impl Page {
     }
 
     /// Like [`Page::objects_in_rect`], relying on an up-to-date spatial index.
-    #[must_use]
     pub fn objects_in_rect_idx(&self, r: Rect, contain: bool, idx: &crate::spatial::SpatialIndex) -> Vec<Id> {
         idx.query(r)
             .into_iter()
@@ -143,7 +136,6 @@ impl Page {
     }
 
     /// Objects selectable by a marquee: entirely contained (`contain`) or merely touched.
-    #[must_use]
     pub fn objects_in_rect(&self, r: Rect, contain: bool) -> Vec<Id> {
         self.objects
             .iter()

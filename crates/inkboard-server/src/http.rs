@@ -991,7 +991,6 @@ impl Drop for Abandon {
 }
 
 /// What is said, at start and on every page, when the page is served without HTTPS.
-#[must_use]
 pub fn plain_http_warning(mcp: bool) -> String {
     let agent = if mcp { "the token of the remote agent (which writes on every board), " } else { "" };
     format!("This page is served without HTTPS: whoever listens to the network can read the password, {agent}the session and the links.")

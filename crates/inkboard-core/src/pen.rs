@@ -4,14 +4,12 @@ use crate::geom::Pt;
 use crate::num;
 
 /// Width of a point according to the pressure (0..1): from 30 % to 160 % of the base width.
-#[must_use]
 pub fn pressure_width(base: f64, p: f32) -> f64 {
     base * (0.3 + 1.3 * f64::from(p.clamp(0.0, 1.0)))
 }
 
 /// The stroke without its last `cut` units (measured along the path, the cut point interpolated, pressures included; `pressures` may be empty).
 /// A cut longer than half the stroke is limited to half of it.
-#[must_use]
 pub fn trim_end(pts: &[Pt], pressures: &[f32], cut: f64) -> (Vec<Pt>, Vec<f32>) {
     let mut cum = vec![0.0];
     for w in pts.windows(2) {
@@ -38,7 +36,6 @@ pub fn trim_end(pts: &[Pt], pressures: &[f32], cut: f64) -> (Vec<Pt>, Vec<f32>) 
 
 /// Smoothing with quadratic curves through the segment midpoints. Returns the sampled points
 /// (`steps` per segment) and the interpolated pressure (0.5 when no pressure is provided).
-#[must_use]
 pub fn smooth(pts: &[Pt], pressures: Option<&[f32]>, steps: usize) -> (Vec<Pt>, Vec<f32>) {
     let n = pts.len();
     let pr = |i: usize| pressures.and_then(|p| p.get(i)).copied().unwrap_or(0.5);
@@ -67,7 +64,6 @@ pub fn smooth(pts: &[Pt], pressures: Option<&[f32]>, steps: usize) -> (Vec<Pt>, 
 }
 
 /// Left and right edges of a variable-width stroke: two points offset by `±w/2` perpendicular to the path.
-#[must_use]
 pub fn stroke_sides(pts: &[Pt], widths: &[f64]) -> (Vec<Pt>, Vec<Pt>) {
     let n = pts.len();
     let mut left = Vec::with_capacity(n);

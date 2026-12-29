@@ -44,7 +44,6 @@ pub struct Board {
 }
 
 /// The address with the direct (IP) addresses of this machine left out: guests then reach it through the relay named in the links.
-#[must_use]
 pub fn without_direct_addresses(addr: &HostAddress) -> HostAddress {
     let relays = addr.relays.iter().filter(|h| h.parse::<SocketAddr>().is_err()).cloned().collect();
     HostAddress { host: addr.host.clone(), relays }
@@ -73,11 +72,10 @@ impl std::fmt::Debug for BoardLink {
 /// # Errors
 /// When the address does not fit in a link.
 pub fn board_links(keys: &HostKeys, addr: &HostAddress, web_page: &str) -> Result<Vec<BoardLink>> {
-    let base = HostConfig::default().link_base;
     [("Edit", Role::Edit), ("Read-only", Role::View)]
         .into_iter()
         .map(|(title, role)| {
-            let native = Link { base: base.clone(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
+            let native = Link { base: inkboard_host::LINK_BASE.to_owned(), ticket: keys.ticket(role, &addr.host, &addr.relays)? }.to_url();
             let web = web_link_on(web_page, &native);
             Ok(BoardLink { title, native, web })
         })
@@ -163,12 +161,10 @@ impl Server {
         Ok(Self { host, ed, saver, home: path, agent: agent::BoardAgent::default(), wall: folder::WallClock::system(), link: None })
     }
 
-    #[must_use]
     pub fn host(&self) -> &SessionHost {
         &self.host
     }
 
-    #[must_use]
     pub fn document(&self) -> &Document {
         &self.ed.doc
     }

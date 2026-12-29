@@ -1,4 +1,4 @@
-//! Visual regression tests, lot H of `context/PLAN_TESTS_AUTO.md`: window captures (1024 x 700) and exports compared to
+//! Visual regression tests: window captures (1024 x 700) and exports compared to
 //! reference images in `crates/inkboard-app/tests/snapshots/`.
 //!
 //! The rendering depends on the GPU driver, the OS and the system fonts, so these tests run **only** when the

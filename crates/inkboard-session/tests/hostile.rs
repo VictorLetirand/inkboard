@@ -1,37 +1,8 @@
 //! Hostile-input bench of the protocol layer (decoding, validation, sequencing, the guest state machine).
 //!
 //! Every property runs from a fixed seed (`ChaCha`), so a CI run is reproducible: same bytes, same verdict. The same properties exist in a
-//! long `#[ignore]` form (`INKBOARD_FUZZ_CASES`, `INKBOARD_FUZZ_SEED`), see `context/mcp-remote/test-robustesse.md`.
+//! long `#[ignore]` form (`INKBOARD_FUZZ_CASES`, `INKBOARD_FUZZ_SEED`).
 //! Nothing here measures a duration: sizes are bounded by construction, loops by a number of iterations.
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::float_cmp,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::assert_is_empty,
-    clippy::default_trait_access,
-    clippy::format_collect,
-    clippy::format_push_string,
-    clippy::too_many_lines,
-    clippy::items_after_statements,
-    clippy::needless_raw_string_hashes,
-    clippy::needless_pass_by_value,
-    clippy::explicit_iter_loop,
-    clippy::needless_for_each,
-    clippy::collapsible_else_if,
-    clippy::single_match_else,
-    clippy::manual_assert,
-    clippy::redundant_closure_for_method_calls,
-    clippy::unnested_or_patterns,
-    clippy::range_plus_one,
-    clippy::clone_on_copy,
-    clippy::match_same_arms,
-    clippy::struct_excessive_bools
-)]
 
 use inkboard_core::connector::{Connector, End};
 use inkboard_core::geom::{Frame, Pt};
@@ -42,7 +13,7 @@ use inkboard_session::limits::{Limits, check_message, check_ops};
 use inkboard_session::proto::{
     Applied, AssetChunk, Hello, Message, ParticipantId, Presence, RejectReason, Role, Snapshot, SnapshotHead, SnapshotPart, Submit, Welcome,
 };
-use inkboard_session::sequencer::{CatchUp, Sequencer, Submitted};
+use inkboard_session::sequencer::{Sequencer, Submitted};
 use inkboard_session::snapshot::{SnapshotAssembler, into_messages};
 use inkboard_session::wire::{apply_wire_all, rollback};
 use inkboard_session::{Client, ClientConfig, Codec, JsonCodec, Phase, WireOp};
@@ -351,7 +322,7 @@ fn damaged_bytes_never_panic_or_corrupt() {
 }
 
 #[test]
-#[ignore = "long bench: see context/mcp-remote/test-robustesse.md"]
+#[ignore = "long bench"]
 fn long_mutated_messages() {
     prop_mutated_messages(cases(Some(150_000), 0), seed(21, true));
     prop_raw_bytes(cases(Some(300_000), 0), seed(22, true));
@@ -374,7 +345,7 @@ fn hostile_object(r: [u8; 8]) -> Object {
     let id = pid(r[1]);
     let mut o = match r[0] % 7 {
         0 => Object::new_box(BoxGeom::Rect, Frame::new(num(r[2]), num(r[3]), num(r[4]), num(r[5])), Style::default(), Label::default()),
-        1 => Object::new_pen((0..(r[2] % 4)).map(|i| Pt::new(num(r[3].wrapping_add(i)), num(r[4])).clone()).collect(), false, Style::default()),
+        1 => Object::new_pen((0..(r[2] % 4)).map(|i| Pt::new(num(r[3].wrapping_add(i)), num(r[4]))).collect(), false, Style::default()),
         2 => {
             let mut t = Table::new(Pt::new(num(r[2]), num(r[3])), 1 + usize::from(r[4] % 3), 1 + usize::from(r[5] % 3));
             if r[6].is_multiple_of(5) {
@@ -479,14 +450,11 @@ fn prop_sequencer(n: u32, sd: u64) {
                 prop_assert_eq!(seqr.seq(), accepted);
             }
             for last in [0, 1, accepted.saturating_sub(1), accepted, accepted + 1, u64::MAX] {
-                match seqr.catch_up(last, vec![]) {
-                    CatchUp::Applied(v) => {
-                        for (k, a) in v.iter().enumerate() {
-                            prop_assert_eq!(a.seq, last + 1 + k as u64);
-                        }
-                        prop_assert_eq!(last + v.len() as u64, accepted);
+                if let Some(missed) = seqr.applied_since(last) {
+                    for (k, a) in missed.iter().enumerate() {
+                        prop_assert_eq!(a.seq, last + 1 + k as u64);
                     }
-                    CatchUp::Snapshot(s) => prop_assert_eq!(s.seq, accepted),
+                    prop_assert_eq!(last + missed.len() as u64, accepted);
                 }
             }
             Ok(())
@@ -500,7 +468,7 @@ fn hostile_operations_never_corrupt_the_sequencer() {
 }
 
 #[test]
-#[ignore = "long bench: see context/mcp-remote/test-robustesse.md"]
+#[ignore = "long bench"]
 fn long_hostile_operations() {
     prop_sequencer(cases(Some(200_000), 0), seed(41, true));
 }
@@ -644,7 +612,7 @@ fn a_hostile_host_cannot_panic_or_corrupt_a_guest() {
 }
 
 #[test]
-#[ignore = "long bench: see context/mcp-remote/test-robustesse.md"]
+#[ignore = "long bench"]
 fn long_hostile_host() {
     prop_hostile_host(cases(Some(300_000), 0), seed(61, true));
 }

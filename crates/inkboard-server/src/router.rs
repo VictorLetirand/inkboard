@@ -118,13 +118,11 @@ impl fmt::Debug for Router {
 }
 
 impl Router {
-    #[must_use]
     pub fn new(listener: Box<dyn HostTransport>) -> Self {
         Self { listener, waiting: Vec::new() }
     }
 
     /// Connections that have not sent anything yet.
-    #[must_use]
     pub fn waiting(&self) -> usize {
         self.waiting.len()
     }

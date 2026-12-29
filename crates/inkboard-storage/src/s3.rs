@@ -5,6 +5,8 @@
 
 use crate::{Condition, Entry, Storage, StorageError, Stored, Version, check_name};
 use hmac::{Hmac, KeyInit, Mac};
+use inkboard_core::num::hex;
+use inkboard_core::time::{date_and_time, unix_seconds};
 use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 use std::time::Duration;
@@ -37,13 +39,6 @@ pub struct S3 {
     settings: Settings,
     host: String,
     http: reqwest::blocking::Client,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -100,23 +95,8 @@ fn authorization(
 
 /// `YYYYMMDDTHHMMSSZ` of the system clock (UTC).
 fn now_stamp() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    stamp(secs)
-}
-
-fn stamp(secs: u64) -> String {
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
-    let z = i64::try_from(days).unwrap_or(0) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z", rem / 3_600, rem % 3_600 / 60, rem % 60)
+    let (day, time) = date_and_time(unix_seconds());
+    format!("{day}T{time}Z")
 }
 
 fn unescape(text: &str) -> String {
@@ -362,11 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_and_names_are_written_as_s3_wants() {
-        assert_eq!(stamp(0), "19700101T000000Z");
-        assert_eq!(stamp(1_369_353_600), "20130524T000000Z");
-        assert_eq!(stamp(1_709_164_799), "20240228T235959Z");
-        assert_eq!(stamp(1_709_251_200), "20240301T000000Z", "after a leap day");
+    fn names_are_written_as_s3_wants() {
         assert_eq!(encode("a b/\u{e9}+~", true), "a%20b/%C3%A9%2B~");
         assert_eq!(encode("a/b", false), "a%2Fb");
         assert_eq!(unescape("a&amp;b &lt;c&gt; &#233;&#x41; &unknown;"), "a&b <c> \u{e9}A &unknown;");

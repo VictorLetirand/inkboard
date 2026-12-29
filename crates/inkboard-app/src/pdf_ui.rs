@@ -43,7 +43,6 @@ pub struct PdfJob {
 
 impl PdfJob {
     /// Pages drawn so far, and how many there are (zero until the file is open).
-    #[must_use]
     pub fn progress(&self) -> (usize, usize) {
         (self.drawn, self.sizes.len())
     }

@@ -37,7 +37,6 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Discovery file: `live.json` in the data folder.
-#[must_use]
 pub fn discovery_path() -> PathBuf {
     data_dir().join("live.json")
 }
@@ -56,7 +55,6 @@ impl std::fmt::Debug for Info {
     }
 }
 
-#[must_use]
 pub fn read_info(file: &Path) -> Option<Info> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     Some(Info { port: u16::try_from(v.get("port")?.as_u64()?).ok()?, token: v.get("token")?.as_str()?.to_owned() })
@@ -126,7 +124,6 @@ pub struct Request {
 impl Request {
     /// `false` when the sender was already told that the call did not run: it must then be dropped. Once claimed, a sender that
     /// stops waiting is told the call may still be applied.
-    #[must_use]
     pub fn claim(&self) -> bool {
         self.state.compare_exchange(PENDING, TAKEN, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
@@ -233,13 +230,11 @@ impl Listener {
     }
 
     /// Requests refused for their token since the start.
-    #[must_use]
     pub fn refused(&self) -> u64 {
         self.counts.refused.load(Ordering::SeqCst)
     }
 
     /// The next waiting request, without waiting for one.
-    #[must_use]
     pub fn try_recv(&self) -> Option<Request> {
         self.rx.try_recv().ok()
     }
@@ -384,7 +379,6 @@ fn serve(
 /* ------------------------------------------------------------------------------------------------- running a request */
 
 /// What `__status` answers: polled by `inkboard-mcp` for resource notifications, it changes when the board or the selection does.
-#[must_use]
 pub fn status(revision: u64, path: Option<&Path>, selection: &[Id]) -> Value {
     json!({
         "revision": revision,
@@ -394,7 +388,6 @@ pub fn status(revision: u64, path: Option<&Path>, selection: &[Id]) -> Value {
 }
 
 /// Whether `a` and `b` name the same file.
-#[must_use]
 pub fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
@@ -414,7 +407,6 @@ pub enum Routed {
 }
 
 /// Sorts a request made to whoever holds the board of `path` (`None`: never saved).
-#[must_use]
 pub fn route(tool: &str, args: &Value, revision: u64, path: Option<&Path>, selection: &[Id]) -> Routed {
     if tool == "__status" {
         return Routed::Answer(Reply::Ok(status(revision, path, selection)));
@@ -461,7 +453,6 @@ pub fn mark_authors(v: &mut Value, author_of: &dyn Fn(&str) -> Option<String>) {
 
 /// Does the call read a local file into the board (`add_image` with `source`, or with the bytes of a file in `data_base64`: the MCP
 /// process turns `source` into `data_base64` before forwarding) or write the board to a file (`export`)? Looks inside `batch` too.
-#[must_use]
 pub fn touches_local_files(tool: &str, args: &Value) -> bool {
     match tool {
         "export" => true,

@@ -2,7 +2,6 @@
 # Load-test matrix of shared sessions: host and guests in two processes on this machine (loopback), one run per (guests, objects).
 # Usage: scripts/crowd-matrix.sh OUT_DIR "5 10 20 50 100" "1000 5000 20000" [extra options of `crowd run`...]
 # Needs: cargo +1.100.1; builds the host test executable and the `crowd` tool first (release, no LTO: faster to build, same hot code).
-# Method and how to read the results: context/mcp-remote/test-charge.md
 set -u
 OUT="${1:?output folder}"
 GUESTS="${2:-5 10 20 50 100}"

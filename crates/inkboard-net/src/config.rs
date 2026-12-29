@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// Idle timeout of a QUIC connection. The iroh default (30 s) loses a session after a ~20 s network outage; 120 s absorbed a
-/// 60 s outage in the real-network tests (see `context/mcp-remote/tests-reseau-reels-2026-10-21.md`).
+/// 60 s outage in tests on real networks.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A relay URL that does not parse (or is not `http(s)`).
@@ -150,7 +150,6 @@ pub fn known_relay_hosts(setting: &RelaySetting) -> Vec<String> {
 
 /// Is the relay of this URL one of the public relays of n0 or of `configured` (host names or URLs)? A relay that is neither is
 /// *unknown*: a link that uses it must be confirmed by the user, and no advice about it is ever given.
-#[must_use]
 pub fn is_known_relay(url: &str, configured: &[String]) -> bool {
     let Ok(url) = parse_relay_url(url) else { return false };
     let Some(host) = relay_host(&url) else { return false };
@@ -219,7 +218,6 @@ impl Default for NetConfig {
 
 impl NetConfig {
     /// No relay, host bound to the loopback interface: works offline and deterministically.
-    #[must_use]
     pub fn loopback() -> Self {
         Self { relays: RelaySetting::Disabled, loopback_only: true, allow_private_relays: true, ..Self::default() }
     }

@@ -18,7 +18,6 @@ pub fn run(s: &dyn Storage) {
     conditions(s);
     missing_objects(s);
     listing(s);
-    copying(s);
     names(s);
 }
 
@@ -51,7 +50,6 @@ fn conditions(s: &dyn Storage) {
 fn missing_objects(s: &dyn Storage) {
     is(s.get("no/such"), |e| matches!(e, StorageError::NotFound(_)), "get");
     is(s.delete("no/such", None), |e| matches!(e, StorageError::NotFound(_)), "delete");
-    is(s.copy("no/such", "x"), |e| matches!(e, StorageError::NotFound(_)), "copy");
 }
 
 fn listing(s: &dyn Storage) {
@@ -69,15 +67,6 @@ fn listing(s: &dyn Storage) {
     for e in &all {
         assert_eq!(s.get(&e.name).expect("get").version, e.version, "a listing gives the versions get gives");
     }
-}
-
-fn copying(s: &dyn Storage) {
-    s.put("src", b"data", &Condition::Any).expect("put");
-    s.put("dst", b"old", &Condition::Any).expect("put");
-    let v = s.copy("src", "dst").expect("copy");
-    assert_eq!(s.get("dst").expect("get").bytes, b"data");
-    assert_eq!(s.get("dst").expect("get").version, v);
-    assert_eq!(s.get("src").expect("get").bytes, b"data", "the source stays");
 }
 
 fn names(s: &dyn Storage) {

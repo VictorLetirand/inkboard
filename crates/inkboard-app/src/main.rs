@@ -1,38 +1,4 @@
 //! Inkboard desktop application (egui).
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_lossless,
-        clippy::float_cmp,
-        clippy::many_single_char_names,
-        clippy::similar_names,
-        clippy::assert_is_empty,
-        clippy::default_trait_access,
-        clippy::format_collect,
-        clippy::format_push_string,
-        clippy::too_many_lines,
-        clippy::items_after_statements,
-        clippy::needless_raw_string_hashes,
-        clippy::needless_pass_by_value,
-        clippy::explicit_iter_loop,
-        clippy::needless_for_each,
-        clippy::collapsible_else_if,
-        clippy::single_match_else,
-        clippy::manual_assert,
-        clippy::redundant_closure_for_method_calls,
-        clippy::unnested_or_patterns,
-        clippy::range_plus_one,
-        clippy::clone_on_copy,
-        clippy::match_same_arms,
-        clippy::struct_excessive_bools,
-        clippy::unchecked_time_subtraction,
-        clippy::manual_assert_eq
-    )
-)]
 // release builds on Windows are GUI programs: no console window behind the application
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 // the web build does not start the desktop-only code (command line, bench modes, host side of the sessions): it is compiled, not used
@@ -42,7 +8,6 @@ mod app;
 mod bench_icons;
 mod chrome;
 mod clipboard;
-#[allow(dead_code, reason = "the preview and the hand-over, in the next steps, use it")]
 mod deep_zoom;
 mod fonts;
 mod help;
@@ -97,7 +62,6 @@ use std::path::PathBuf;
 
 /// Command-line options.
 #[derive(Clone, Default)]
-#[expect(clippy::struct_excessive_bools, reason = "independent command-line switches")]
 struct Launch {
     open: Option<PathBuf>,
     /// `inkboard://join/…` link received from the system: opens the "Join a session" window.

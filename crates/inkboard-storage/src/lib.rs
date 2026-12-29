@@ -1,8 +1,8 @@
 //! Where boards and their companion files live.
 //!
 //! Everything is an object with a name (`Plan.inkboard`, `Plan.inkboard.serve`, `servers/ab12`), some bytes and a version. The
-//! [`Storage`] trait is what a server needs from its storage; [`LocalFolder`] is a folder (the behaviour of today's server),
-//! [`Memory`] is for tests (with failures that can be injected). An S3-compatible bucket will be a third implementation.
+//! [`Storage`] trait is what a server needs from its storage; [`LocalFolder`] is a folder (the server's own),
+//! [`Memory`] is for tests (with failures that can be injected). `S3` is an S3-compatible bucket.
 //! The design is in `docs/STORAGE_BACKENDS.md`.
 
 pub mod conformance;
@@ -131,15 +131,6 @@ pub trait Storage: Send + Sync + fmt::Debug {
     /// # Errors
     /// [`StorageError::NotFound`] when there is no such object, [`StorageError::Conflict`] when its version is another one.
     fn delete(&self, name: &str, if_version: Option<&Version>) -> Result<(), StorageError>;
-
-    /// Makes `to` a copy of `from` (replacing it) and returns its version. `from` stays.
-    ///
-    /// # Errors
-    /// [`StorageError::NotFound`] when `from` does not exist.
-    fn copy(&self, from: &str, to: &str) -> Result<Version, StorageError> {
-        let got = self.get(from)?;
-        self.put(to, &got.bytes, &Condition::Any)
-    }
 }
 
 impl<T: Storage + ?Sized> Storage for std::sync::Arc<T> {
@@ -154,8 +145,5 @@ impl<T: Storage + ?Sized> Storage for std::sync::Arc<T> {
     }
     fn delete(&self, name: &str, if_version: Option<&Version>) -> Result<(), StorageError> {
         (**self).delete(name, if_version)
-    }
-    fn copy(&self, from: &str, to: &str) -> Result<Version, StorageError> {
-        (**self).copy(from, to)
     }
 }

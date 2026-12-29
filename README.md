@@ -194,7 +194,7 @@ Reproduce with `ink bench 100000 big.inkboard && inkboard --bench big.inkboard`.
 | [`inkboard-pen`](crates/inkboard-pen) | Pen eraser detection on Windows (the only crate with `unsafe` code). |
 
 More: [architecture and design decisions](docs/ARCHITECTURE.md) · [roadmap](docs/ROADMAP.md) · [distribution and signing](docs/DISTRIBUTION.md) (French copies in [`docs/fr/`](docs/fr)).
-The original web prototype is kept in [`prototype-web/`](prototype-web/); its `.tableau.json` boards can be opened in Inkboard.
+Boards of the original web prototype (`.tableau.json`) can be opened in Inkboard.
 
 ## Roadmap
 

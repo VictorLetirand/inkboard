@@ -42,15 +42,6 @@ pub enum Submitted {
     Duplicate,
 }
 
-/// What a guest that reconnects or detects a gap needs.
-#[derive(Clone, Debug, PartialEq)]
-pub enum CatchUp {
-    /// The missing `Applied`s, in order (possibly none).
-    Applied(Vec<Applied>),
-    /// Too far behind (beyond the retained window): start again from the document.
-    Snapshot(Snapshot),
-}
-
 #[derive(Clone, Debug)]
 pub struct Sequencer {
     doc: Document,
@@ -59,67 +50,43 @@ pub struct Sequencer {
     log: VecDeque<(usize, Applied)>,
     log_cap: usize,
     log_bytes: usize,
-    log_budget: usize,
     /// Last change of each object: when and by whom.
     changed: HashMap<Id, (Seq, ParticipantId)>,
-    changed_cap: usize,
     seen: HashMap<ParticipantId, SeqWindow>,
 }
 
 impl Sequencer {
     /// Bytes (estimated: JSON size of the operations) the log of `Applied` may hold; the oldest entries go first, and a guest that
     /// needs one of them is given a snapshot instead.
-    pub const DEFAULT_LOG_BYTES: usize = 64 << 20;
+    pub const LOG_BYTES: usize = 64 << 20;
     /// Objects whose last change is remembered (it only tells a guest that somebody changed the same object meanwhile).
-    pub const DEFAULT_CHANGED_CAP: usize = 200_000;
+    pub const CHANGED_CAP: usize = 200_000;
 
-    /// `log_cap`: number of `Applied` kept to catch guests up (the plan suggests 1 000).
-    #[must_use]
+    /// `log_cap`: number of `Applied` kept to catch guests up.
     pub fn new(doc: Document, log_cap: usize) -> Self {
-        Self {
-            doc,
-            seq: 0,
-            log: VecDeque::new(),
-            log_cap,
-            log_bytes: 0,
-            log_budget: Self::DEFAULT_LOG_BYTES,
-            changed: HashMap::new(),
-            changed_cap: Self::DEFAULT_CHANGED_CAP,
-            seen: HashMap::new(),
-        }
-    }
-
-    /// Changes the budgets: bytes of the log and objects whose last change is remembered.
-    pub fn set_budgets(&mut self, log_bytes: usize, changed_cap: usize) {
-        self.log_budget = log_bytes;
-        self.changed_cap = changed_cap;
-        self.trim_log();
+        Self { doc, seq: 0, log: VecDeque::new(), log_cap, log_bytes: 0, changed: HashMap::new(), seen: HashMap::new() }
     }
 
     /// Entries of the log and their estimated bytes.
-    #[must_use]
     pub fn log_stats(&self) -> (usize, usize) {
         (self.log.len(), self.log_bytes)
     }
 
     /// Objects whose last change is remembered.
-    #[must_use]
     pub fn tracked_objects(&self) -> usize {
         self.changed.len()
     }
 
     fn trim_log(&mut self) {
-        while self.log.len() > self.log_cap || self.log_bytes > self.log_budget {
+        while self.log.len() > self.log_cap || self.log_bytes > Self::LOG_BYTES {
             let Some((cost, _)) = self.log.pop_front() else { break };
             self.log_bytes -= cost;
         }
     }
 
-    #[must_use]
     pub fn doc(&self) -> &Document {
         &self.doc
     }
-    #[must_use]
     pub fn seq(&self) -> Seq {
         self.seq
     }
@@ -149,14 +116,14 @@ impl Sequencer {
         for id in ops.iter().flat_map(WireOp::object_ids) {
             self.changed.insert(id.clone(), (self.seq, author));
         }
-        if self.changed.len() > self.changed_cap {
+        if self.changed.len() > Self::CHANGED_CAP {
             // eviction: the older half goes (by sequence number); a very large tie at the cut empties the table, which is also bounded
-            let keep = self.changed_cap / 2;
+            let keep = Self::CHANGED_CAP / 2;
             let mut seqs: Vec<Seq> = self.changed.values().map(|(s, _)| *s).collect();
             seqs.sort_unstable();
             let threshold = seqs.get(seqs.len().saturating_sub(keep)).copied().unwrap_or(Seq::MAX);
             self.changed.retain(|_, (s, _)| *s >= threshold);
-            if self.changed.len() > self.changed_cap {
+            if self.changed.len() > Self::CHANGED_CAP {
                 self.changed.clear();
             }
         }
@@ -173,7 +140,6 @@ impl Sequencer {
         self.doc.assets.insert(id, asset);
     }
 
-    #[must_use]
     pub fn snapshot(&self, assets: Vec<crate::proto::AssetInfo>) -> Snapshot {
         Snapshot::new(&self.doc, self.seq, assets)
     }
@@ -184,8 +150,7 @@ impl Sequencer {
     }
 
     /// The `Applied`s after `last_seq` (possibly none), or `None` when they are not all retained or `last_seq` is in the future: the
-    /// guest needs the whole document. Unlike [`Sequencer::catch_up`] it builds no snapshot.
-    #[must_use]
+    /// guest needs the whole document.
     pub fn applied_since(&self, last_seq: Seq) -> Option<Vec<Applied>> {
         if last_seq > self.seq {
             return None;
@@ -196,21 +161,6 @@ impl Sequencer {
         match self.log.front() {
             Some((_, first)) if first.seq <= last_seq + 1 => Some(self.log.iter().map(|(_, a)| a).filter(|a| a.seq > last_seq).cloned().collect()),
             _ => None,
-        }
-    }
-
-    /// The `Applied`s after `last_seq`, or a `Snapshot` when they are not all retained (or `last_seq` is in the future).
-    #[must_use]
-    pub fn catch_up(&self, last_seq: Seq, assets: Vec<crate::proto::AssetInfo>) -> CatchUp {
-        if last_seq > self.seq {
-            return CatchUp::Snapshot(self.snapshot(assets));
-        }
-        if last_seq == self.seq {
-            return CatchUp::Applied(Vec::new());
-        }
-        match self.log.front() {
-            Some((_, first)) if first.seq <= last_seq + 1 => CatchUp::Applied(self.log.iter().map(|(_, a)| a).filter(|a| a.seq > last_seq).cloned().collect()),
-            _ => CatchUp::Snapshot(self.snapshot(assets)),
         }
     }
 }

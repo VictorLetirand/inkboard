@@ -1,4 +1,4 @@
-//! Images in shared sessions (lot G): a guest sends the images it adds (files, drops, pastes, icons, formulas) to the host piece by
+//! Images in shared sessions: a guest sends the images it adds (files, drops, pastes, icons, formulas) to the host piece by
 //! piece, and everybody gets them by hash. The real `SessionHost` and real `GuestSession`s (inside kittest applications) talk over the
 //! simulated network with a virtual clock: no socket, no sleep, no assertion about durations. Loops are bounded by a number of rounds.
 //! This module is included by `tests_session_guest.rs` (it reuses its small hostile host for the images a guest receives).
@@ -242,7 +242,7 @@ fn an_image_added_by_a_guest_shows_on_the_host_and_on_a_second_guest() {
         assert!(decode_asset(&doc.assets[&Id::from(hash.as_str())]).is_some(), "the image can be decoded");
     }
     assert_eq!(r.host.members().len(), 2);
-    assert!(!r.session(a).is_uploading());
+    assert!(r.session(a).upload_progress().is_none());
     assert_eq!(r.session(a).pending_len(), 0);
 }
 
@@ -376,7 +376,7 @@ fn an_image_over_the_quota_is_refused_by_the_host_and_cancelled_on_the_guest() {
     assert!(!shows(&r.app(a).ed, &second), "the second image was taken off the guest's board");
     assert!(shows(&r.app(a).ed, &first));
     assert_eq!(r.session(a).pending_len(), 0, "nothing waits any more");
-    assert!(!r.session(a).is_uploading());
+    assert!(r.session(a).upload_progress().is_none());
     assert_eq!(r.host.members().len(), 1, "a refused image is a warning, not an exclusion");
 }
 

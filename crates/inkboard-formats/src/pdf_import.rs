@@ -114,13 +114,11 @@ impl Pdf {
         Ok(Self { inner, limits, sizes })
     }
 
-    #[must_use]
     pub fn page_count(&self) -> usize {
         self.sizes.len()
     }
 
     /// Width and height of page `index` (from 0), in points.
-    #[must_use]
     pub fn page_size(&self, index: usize) -> (f64, f64) {
         self.sizes.get(index).copied().unwrap_or((0.0, 0.0))
     }
@@ -137,9 +135,7 @@ impl Pdf {
         // the longest side as asked; no side under one pixel
         let long = f64::from(self.limits.long_side_px);
         let scale = long / w.max(h);
-        #[allow(clippy::cast_possible_truncation, reason = "a scale between 0.0001 and 1600")]
         let (x_scale, y_scale) = ((scale * w).max(1.0) / w, (scale * h).max(1.0) / h);
-        #[allow(clippy::cast_possible_truncation, reason = "scales between 0.0001 and 1600, far inside what an f32 holds")]
         let settings = PixmapSettings { x_scale: x_scale as f32, y_scale: y_scale as f32, bg_color: WHITE };
         let drawn = guarded(|| {
             let cache = hayro::RenderCache::new();

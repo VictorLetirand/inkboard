@@ -12,7 +12,6 @@ pub const FORMAT: &str = "inkboard";
 const LEGACY_FORMAT: &str = "tableau-blanc";
 
 /// Is `format` an identifier of the native format (current or pre-rename)?
-#[must_use]
 pub fn is_native_format(format: &str) -> bool {
     format == FORMAT || format == LEGACY_FORMAT
 }
@@ -28,7 +27,6 @@ pub const NATIVE_EXT: &str = "inkboard";
 
 /// Is `file_name` (a name or a path) the name of a native file? `.inkboard` (current), `.inkboard.json` and `.tableau.json` (older
 /// names, still read and kept as is when reopened and saved). Case-insensitive.
-#[must_use]
 pub fn is_native_name(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     [".inkboard", ".inkboard.json", ".tableau.json"].iter().any(|ext| lower.ends_with(ext))
@@ -65,7 +63,6 @@ struct EnvelopeIn {
 /// # Panics
 ///
 /// Never in practice: every type of the document serializes (string map keys, no fallible `Serialize`).
-#[must_use]
 pub fn to_json(doc: &Document, pretty: bool) -> String {
     let env = EnvelopeOut { format: FORMAT, version: required_version(doc), document: doc };
     let r = if pretty { serde_json::to_string_pretty(&env) } else { serde_json::to_string(&env) };
@@ -76,8 +73,6 @@ pub fn to_json(doc: &Document, pretty: bool) -> String {
 /// (the file is then identical to before). Version 3 is not reused for links: a build that reads 3 would lose them without saying so.
 ///
 /// Every optional field added to the model must be listed here (same predicate as its `skip_serializing_if`).
-#[must_use]
-#[allow(clippy::float_cmp, reason = "exact comparison on purpose: only the untouched default is left out of the file")]
 pub fn required_version(doc: &Document) -> u32 {
     let label_needs_v3 = |l: &Label| l.valign != VAlign::Middle;
     let side_needs_v3 = |e: &End| e.side().is_some();
@@ -110,7 +105,6 @@ pub fn required_version(doc: &Document) -> u32 {
 }
 
 /// Removes a UTF-8 byte order mark (written by Notepad and PowerShell 5): neither JSON nor the text formats accept it.
-#[must_use]
 pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
@@ -187,7 +181,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut f = std::fs::File::create(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
-    #[allow(clippy::drop_non_drop, reason = "on wasm32 a `File` has no destructor (the call is then only a marker of where the file is closed)")]
     drop(f);
     std::fs::rename(&tmp, path)
 }

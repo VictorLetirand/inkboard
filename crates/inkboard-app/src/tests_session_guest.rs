@@ -1,7 +1,7 @@
-//! Guest mode (lot D): joining, mirror, optimistic edits, read-only guests, reconnection, end of session, display names, link
+//! Guest mode: joining, mirror, optimistic edits, read-only guests, reconnection, end of session, display names, link
 //! parsing and the classification of network failures. Everything runs on the simulated network of `inkboard-session` with a virtual
 //! clock: no socket, no sleep, no assertion about durations. The small host below is a copy of the one in
-//! `crates/inkboard-session/tests/support/mod.rs` (plus `Pong`, a mute switch and counters); the real host is lot C.
+//! `crates/inkboard-session/tests/support/mod.rs` (plus `Pong`, a mute switch and counters); the real host is `session_host`.
 
 use crate::app::App;
 use crate::i18n::{Lang, MISSING, set_for_thread};
@@ -17,7 +17,7 @@ use inkboard_session::codec::read_hello;
 use inkboard_session::crypto::{HostKeys, SecureChannel, SeededEntropy, Ticket, verify_join_proof};
 use inkboard_session::limits::check_message;
 use inkboard_session::proto::{AssetChunk, AssetInfo, ByeReason, DocMeta, ParticipantInfo, Presence, RefuseReason, RejectReason, Welcome};
-use inkboard_session::sequencer::{CatchUp, Submitted};
+use inkboard_session::sequencer::Submitted;
 use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_session::{Error, JsonCodec, Message, ParticipantId, Role, Sequencer, WireOp};
@@ -222,12 +222,11 @@ impl Host {
     }
 
     fn send_catch_up(&mut self, i: usize, last_seq: u64, count: bool) {
-        match self.seqr.catch_up(last_seq, Vec::new()) {
-            CatchUp::Applied(v) => v.into_iter().for_each(|a| self.send(i, &Message::Applied(a))),
-            CatchUp::Snapshot(s) => {
-                self.snapshots_after_resync += usize::from(count);
-                self.send(i, &Message::Snapshot(s));
-            }
+        if let Some(missed) = self.seqr.applied_since(last_seq) {
+            missed.into_iter().for_each(|a| self.send(i, &Message::Applied(a)));
+        } else {
+            self.snapshots_after_resync += usize::from(count);
+            self.send(i, &Message::Snapshot(self.seqr.snapshot(Vec::new())));
         }
     }
 }
@@ -347,7 +346,7 @@ impl Drop for World {
     }
 }
 
-// Lot P: presence finishing touches (strokes and moves in progress, typing badge, follow), in their own file.
+// Presence finishing touches (strokes and moves in progress, typing badge, follow), in their own file.
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "tests_pdf_guest.rs"]
 mod pdf_lot;
@@ -529,7 +528,7 @@ fn cursors_names_strokes_and_the_agent_of_the_others_are_shown() {
     w.host.apply_local(vec![WireOp::Put { page: page_id, object: Box::new(original) }]);
     w.pump(4);
     assert!(w.mirrors_host());
-    // S-14: an agent that calls itself like a person of the session still shows as an agent
+    // an agent that calls itself like a person of the session still shows as an agent
     w.host.broadcast(&Message::Agent(inkboard_session::proto::AgentEvent { name: "Anna".into(), action: "add_shape".into(), targets: vec![], at: None }));
     w.pump(4);
     assert_eq!(w.app().agent.state.participant.name, "Anna (agent)");
@@ -617,10 +616,10 @@ fn display_names_are_cleaned_remembered_and_sent_clean() {
     set_for_thread(None);
 
     let mut w = World::new(100);
-    assert_eq!(load_name_from(&w.dir), None);
+    assert_eq!(load_name(Some(&w.dir)), None);
     w.join(Role::Edit, "  Zed\u{0007}   Q  ");
     assert_eq!(w.host.hello_names, vec!["Zed Q".to_owned()]);
-    assert_eq!(load_name_from(&w.dir).as_deref(), Some("Zed Q"), "remembered in the file display_name");
+    assert_eq!(load_name(Some(&w.dir)).as_deref(), Some("Zed Q"), "remembered in the file display_name");
     // the next window starts with it
     w.app().leave_guest();
     w.app().open_join_window(None);
@@ -958,23 +957,22 @@ fn capture(t: &mut T, name: &str) {
     t.h.remove_cursor();
     t.h.step();
     let image = t.h.render().expect("render");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../context/mcp-remote").join(name);
-    image.save(&path).expect("save the capture");
+    image.save(crate::tests::captures().join(name)).expect("save the capture");
 }
 
-/// `cargo +1.100.1 test -p inkboard-app capture_lot_d -- --ignored` writes `context/mcp-remote/lot-d-*.png`.
+/// `cargo +1.100.1 test -p inkboard-app capture_guest -- --ignored` writes `target/captures/guest-*.png`.
 #[test]
-#[ignore = "writes the screenshots of context/mcp-remote"]
-fn capture_lot_d_screenshots() {
+#[ignore = "writes screenshots"]
+fn capture_guest_screenshots() {
     // the "Join" window
     let mut w = World::new(100);
     let link = join_url(&w.host.ticket(Role::Edit));
     w.app().open_join_window(Some(link));
-    capture(&mut w.t, "lot-d-join-window.png");
+    capture(&mut w.t, "guest-join-window.png");
     w.host.down = true;
     w.app().submit_join();
     w.pump(8);
-    capture(&mut w.t, "lot-d-waiting.png");
+    capture(&mut w.t, "guest-waiting.png");
     w.host.down = false;
     w.pump(40);
     // reconnecting banner over the mirror
@@ -982,7 +980,7 @@ fn capture_lot_d_screenshots() {
     w.host.down = true;
     w.pump(70);
     assert_eq!(w.guest_state(), GuestState::Reconnecting);
-    capture(&mut w.t, "lot-d-reconnecting.png");
+    capture(&mut w.t, "guest-reconnecting.png");
     drop(w);
     // the corporate network message
     let mut w = World::new(100);
@@ -1007,10 +1005,10 @@ fn capture_lot_d_screenshots() {
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    capture(&mut w.t, "lot-d-enterprise-error.png");
+    capture(&mut w.t, "guest-enterprise-error.png");
 }
 
-/* ------------------------------------------------------------------ relay of the link (S-06, S-07) */
+/* ------------------------------------------------------------------ relay of the link */
 
 fn link_with_relays(w: &World, relays: &[&str]) -> String {
     let relays: Vec<String> = relays.iter().map(|r| (*r).to_owned()).collect();
@@ -1133,12 +1131,12 @@ fn w_ticket_with(relays: &[&str]) -> Ticket {
     keys.ticket(Role::Edit, HOST_ID, &relays).unwrap()
 }
 
-/* ------------------------------------------------------------------ images of a session (lot G) */
+/* ------------------------------------------------------------------ images of a session */
 
 #[path = "tests_session_images.rs"]
 mod images;
 
-/* ------------------------------------------------------------------ fast resume after an outage (lot R) */
+/* ------------------------------------------------------------------ fast resume after an outage */
 
 /// Virtual time only: the network is simulated, the outage and its end are flags, the clock is the simulated one. No assertion about
 /// a real duration.
@@ -1404,7 +1402,7 @@ mod fast_resume {
     }
 }
 
-/* ------------------------------------------------------------------ a hostile host (lot SF2, S-09) */
+/* ------------------------------------------------------------------ a hostile host */
 
 #[test]
 fn a_snapshot_with_objects_out_of_bounds_ends_the_session_and_leaves_the_board_alone() {

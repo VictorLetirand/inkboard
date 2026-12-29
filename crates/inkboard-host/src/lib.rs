@@ -1,7 +1,7 @@
-//! Host side of a shared session (lot C of `context/PLAN_REMOTE.md`).
+//! Host side of a shared session.
 //!
 //! `SessionHost` sits on top of `inkboard_session::Sequencer` and an injected transport (anything that accepts connections; the real one
-//! is `iroh`, wired by the integration lot, the tests use the simulated network). It does the handshake (key, version, role deduced from
+//! is `iroh`, the tests use the simulated network). It does the handshake (key, version, role deduced from
 //! the key), asks the host's consent for every newcomer, enforces rights, limits, quotas and rates on the host side, relays ephemeral
 //! messages and presence, serves the snapshot and the images (by hash, in chunks), resumes dropped guests and undoes per author.
 //!
@@ -74,7 +74,7 @@ pub type StartResult = Result<(Box<dyn HostTransport + Send>, HostAddress), Stri
 /// A background start; the flag tells it that the user cancelled (its result is then dropped).
 pub type StartJob = Box<dyn FnOnce(&std::sync::atomic::AtomicBool) -> StartResult + Send>;
 
-/// The network side of "Share", implemented by the integration lot with `iroh` (and by a fake in the tests). It is only called when the
+/// The network side of "Share", implemented with `iroh` (and by a fake in the tests). It is only called when the
 /// user clicks "Share": the application stays offline otherwise.
 pub trait SessionNet {
     /// Opens the network side of a session: starts listening for guests and tells how to reach this host.
@@ -169,7 +169,6 @@ pub enum HostText {
 }
 
 /// The English texts, used when the caller does not translate.
-#[must_use]
 pub fn english_text(text: HostText) -> String {
     match text {
         HostText::Host => "Host",
@@ -179,6 +178,18 @@ pub fn english_text(text: HostText) -> String {
     }
     .to_owned()
 }
+
+/// `<base>#<ticket>` is a link that opens the application.
+pub const LINK_BASE: &str = "inkboard://join";
+/// Bytes of images all the guests together may upload during the session.
+const TOTAL_ASSET_QUOTA_BYTES: u64 = 512 << 20;
+/// A connection that sends nothing for this long is closed.
+const IDLE_MS: u64 = 120_000;
+const STRIKE_DECAY_MS: u64 = 30_000;
+/// Image chunks sent per connection and per `poll`.
+const SEND_BUDGET: usize = 32;
+/// How long an encoded big board serves the guests that arrive.
+const SNAPSHOT_TTL_MS: u64 = 3_000;
 
 #[derive(Clone, Debug)]
 pub struct HostConfig {
@@ -200,8 +211,6 @@ pub struct HostConfig {
     pub max_pending: usize,
     /// A request nobody answered is refused after this long, whatever the guest keeps sending.
     pub pending_ms: u64,
-    /// Bytes of images all the guests together may upload during the session.
-    pub total_asset_quota_bytes: u64,
     /// Let people holding the read-only link in without asking.
     pub auto_accept_view: bool,
     pub limits: Limits,
@@ -209,29 +218,21 @@ pub struct HostConfig {
     pub log_cap: usize,
     /// A dropped guest keeps its place this long.
     pub place_hold_ms: u64,
-    /// A connection that sends nothing for this long is closed.
-    pub idle_ms: u64,
-    /// Violations (within `strike_decay_ms` of each other) after which a guest is excluded.
+    /// Violations (within [`STRIKE_DECAY_MS`] of each other) after which a guest is excluded.
     pub max_strikes: u32,
-    pub strike_decay_ms: u64,
     /// Places one transport identity may hold at once (admitted guests, held places included): one more is refused with a message.
     /// The connections it may have open at once, admitted or not, are limited to twice that (the excess is closed unread).
     pub max_per_peer: usize,
     /// Objects the whole document may hold once guests have added theirs.
     pub max_total_objects: usize,
-    /// Image chunks sent per connection and per `poll`.
-    pub send_budget: usize,
-    /// From this many objects, the snapshot of the board is encoded on a thread and kept for `snapshot_ttl_ms` for the guests that
+    /// From this many objects, the snapshot of the board is encoded on a thread and kept for [`SNAPSHOT_TTL_MS`] for the guests that
     /// arrive meanwhile (a smaller board is encoded on the spot for each: that is cheap and exact).
     pub snapshot_thread_min_objects: usize,
-    pub snapshot_ttl_ms: u64,
     /// Bytes of board (and of what follows it) the host seals and hands to the transports per `poll`, all guests together: a whole
     /// board is never encrypted in one frame time, however many people arrive at once.
     pub ordered_bytes_per_poll: usize,
     /// A connection whose queue holds at least a megabyte that has not shrunk for this long is closed (the guest does not read).
     pub stall_ms: u64,
-    /// `<base>#<ticket>`: the web page, or `inkboard://join`.
-    pub link_base: String,
     /// Tests only: deterministic randomness (keys, nonces). Never set in the application.
     pub entropy_seed: Option<u64>,
 }
@@ -247,22 +248,16 @@ impl Default for HostConfig {
             max_participants: 10,
             max_pending: 8,
             pending_ms: 120_000,
-            total_asset_quota_bytes: 512 << 20,
             auto_accept_view: false,
             limits: Limits::default(),
             log_cap: 1_000,
             place_hold_ms: 60_000,
-            idle_ms: 120_000,
             max_strikes: 20,
-            strike_decay_ms: 30_000,
             max_per_peer: 3,
             max_total_objects: 50_000,
-            send_budget: 32,
             snapshot_thread_min_objects: 1_500,
-            snapshot_ttl_ms: 3_000,
             ordered_bytes_per_poll: 4 << 20,
             stall_ms: 30_000,
-            link_base: "inkboard://join".to_owned(),
             entropy_seed: None,
         }
     }
@@ -275,7 +270,6 @@ pub const DEFAULT_WEB_PAGE: &str = "https://victorletirand.github.io/inkboard/";
 
 /// The link a browser guest opens for the native link `inkboard://join/<ticket>`: `<page>#<ticket>` (the ticket stays after the `#`,
 /// which a browser never sends to the server). `None` when `native` is not a link of the application.
-#[must_use]
 pub fn web_link_on(page: &str, native: &str) -> Option<String> {
     let ticket = native.strip_prefix("inkboard://join/").or_else(|| native.strip_prefix("inkboard://join#"))?;
     Some(format!("{}#{ticket}", page.trim().trim_end_matches('#')))
@@ -285,7 +279,6 @@ pub fn web_link_on(page: &str, native: &str) -> Option<String> {
 
 /// Cleans a name typed by a person or sent by a guest (`names::clean_name`, shared with the guest side): 1 to 40 visible characters,
 /// `fallback` when nothing visible is left. The name is cosmetic, not an identity.
-#[must_use]
 pub fn sanitize_name(raw: &str, fallback: &str) -> String {
     names::clean_name(raw).unwrap_or_else(|| fallback.to_owned())
 }
@@ -319,7 +312,6 @@ fn color_for(pid: ParticipantId, used: &[(u8, u8, u8)]) -> (u8, u8, u8) {
 }
 
 /// Media type of an image from its first bytes (only images are accepted from guests).
-#[must_use]
 pub fn sniff_mime(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -335,7 +327,6 @@ pub fn sniff_mime(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-#[must_use]
 pub fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -379,7 +370,6 @@ pub fn check_guest_upload(data: &[u8], mime: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[must_use]
 pub fn image_assets(ops: &[WireOp]) -> Vec<AssetId> {
     let mut out: Vec<AssetId> = Vec::new();
     let mut add = |o: &Object| {
@@ -468,7 +458,6 @@ fn encode_parts(s: Snapshot) -> Vec<Arc<Vec<u8>>> {
 
 /// Operations that turn `old` into `new` (what the host did on its own), index-free. Page order changes are not expressed (the
 /// application never reorders pages); the `view` of a page is local and ignored.
-#[must_use]
 pub fn diff_documents(old: &Document, new: &Document) -> Vec<WireOp> {
     let mut ops = Vec::new();
     if old.name != new.name {
@@ -572,7 +561,6 @@ enum ConnState {
     },
 }
 
-#[allow(clippy::struct_field_names, reason = "`conn` is the transport connection of a `Conn`")]
 struct Conn {
     id: u64,
     conn: Box<dyn Connection>,
@@ -776,7 +764,7 @@ pub struct HostStats {
     /// Image pieces waiting to be sent, all connections together.
     pub queued_messages: usize,
     pub dropped_frames: u64,
-    /// Big boards encoded so far (one serves all the guests who arrive within `HostConfig::snapshot_ttl_ms`).
+    /// Big boards encoded so far (one serves all the guests who arrive within [`SNAPSHOT_TTL_MS`]).
     pub snapshots_built: u64,
 }
 
@@ -820,7 +808,7 @@ pub struct SessionHost {
     piece_cache: HashMap<(String, usize), Arc<Vec<u8>>>,
     piece_order: VecDeque<(String, usize)>,
     piece_bytes: usize,
-    /// Boards encoded for the big-board path (the cache of `HostConfig::snapshot_ttl_ms` makes it far fewer than the arrivals).
+    /// Boards encoded for the big-board path (the cache of [`SNAPSHOT_TTL_MS`] makes it far fewer than the arrivals).
     snapshots_built: u64,
     /// Least delay between two relays of one guest's cursor (0 up to a dozen active cursors).
     presence_interval_ms: u64,
@@ -889,40 +877,33 @@ impl SessionHost {
     }
 
     /// The keys of the current links, for a caller that keeps them (see [`HostConfig::keys`]).
-    #[must_use]
     pub fn keys(&self) -> &HostKeys {
         &self.keys
     }
 
-    #[must_use]
     pub fn is_running(&self) -> bool {
         self.transport.is_some()
     }
     pub fn config_mut(&mut self) -> &mut HostConfig {
         &mut self.cfg
     }
-    #[must_use]
     pub fn host_name(&self) -> &str {
         &self.cfg.host_name
     }
     /// Everybody in the session, the host included.
-    #[must_use]
     pub fn participant_count(&self) -> usize {
         1 + self.members.len()
     }
     /// Sequence number of the last modification broadcast.
-    #[must_use]
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn seq(&self) -> Seq {
         self.seqr.seq()
     }
-    #[must_use]
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn dropped_frames(&self) -> u64 {
         self.dropped_frames
     }
     /// Connections that exist, admitted or not.
-    #[must_use]
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn connection_count(&self) -> usize {
         self.conns.len()
@@ -933,7 +914,6 @@ impl SessionHost {
     }
 
     /// Sizes of what the host keeps (load tests).
-    #[must_use]
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn stats(&self) -> HostStats {
         let (log_entries, log_bytes) = self.seqr.log_stats();
@@ -950,7 +930,6 @@ impl SessionHost {
         }
     }
 
-    #[must_use]
     pub fn pending(&self) -> Vec<PendingView> {
         self.requests
             .iter()
@@ -958,7 +937,6 @@ impl SessionHost {
             .collect()
     }
 
-    #[must_use]
     pub fn members(&self) -> Vec<MemberView> {
         self.members
             .values()
@@ -979,12 +957,11 @@ impl SessionHost {
     /// When the address does not fit in a link.
     pub fn link(&self, role: Role, addr: &HostAddress) -> Result<String, Error> {
         let ticket = self.keys.ticket(role, &addr.host, &addr.relays)?;
-        Ok(Link { base: self.cfg.link_base.clone(), ticket }.to_url())
+        Ok(Link { base: LINK_BASE.to_owned(), ticket }.to_url())
     }
 
     /// Whether `frame`, the first of a connection, opens with a key of the current links or of revoked ones. A caller that shares one
     /// listener between several sessions asks this to find whose connection it is; nothing of the session changes.
-    #[must_use]
     pub fn opens(&self, frame: &[u8]) -> bool {
         std::iter::once(&self.keys).chain(&self.revoked_keys).any(|keys| keys.open_first(frame).is_ok())
     }
@@ -1263,7 +1240,6 @@ impl SessionHost {
 
     /// The connection cannot be written to: it is closed at once. A guest keeps its place for a while, as after any lost connection
     /// (it can come back and resume); the host is told.
-    #[allow(clippy::needless_pass_by_value, reason = "owned: the reason is moved into the event of a caller that has built it")]
     fn fail_conn(&mut self, i: usize, why: String) {
         let id = self.conns[i].id;
         match self.conns[i].state {
@@ -1296,7 +1272,7 @@ impl SessionHost {
             return;
         }
         if let SnapState::Ready(b) = &self.snap
-            && self.now.saturating_sub(b.at) <= self.cfg.snapshot_ttl_ms
+            && self.now.saturating_sub(b.at) <= SNAPSHOT_TTL_MS
             && b.assets == self.assets.info.len()
         {
             let b = b.clone();
@@ -1497,7 +1473,7 @@ impl SessionHost {
         let mut budget = ASSET_BYTES_PER_POLL;
         for k in 0..n {
             let i = self.rr.wrapping_add(k) % n;
-            for _ in 0..self.cfg.send_budget {
+            for _ in 0..SEND_BUDGET {
                 let c = &self.conns[i];
                 if budget == 0 {
                     return;
@@ -1727,7 +1703,6 @@ impl SessionHost {
         }
     }
 
-    #[allow(clippy::needless_pass_by_value, reason = "owned: the strings come out of a request that is consumed")]
     fn admit(&mut self, i: usize, name: String, role: Role, peer: String) {
         let pid = ParticipantId(self.next_pid);
         self.next_pid += 1;
@@ -1813,8 +1788,7 @@ impl SessionHost {
     }
 
     /// Display name of the guest who modified `id` last, when it was a guest (and not the host) and the session still remembers it.
-    /// Used to mark text that reaches the host's agent as written by somebody else (S-14).
-    #[must_use]
+    /// Used to mark text that reaches the host's agent as written by somebody else.
     pub fn guest_author_of(&self, id: &Id) -> Option<String> {
         let author = self.histories.last_author(id).filter(|a| *a != 0)?;
         Some(self.members.get(&ParticipantId(author)).map_or_else(|| (self.cfg.text)(HostText::GuestWhoLeft), |m| m.name.clone()))
@@ -1830,7 +1804,7 @@ impl SessionHost {
     /// A guest broke a limit: it is told (always for a modification, which expects an answer; now and then otherwise) and, after
     /// `max_strikes` violations in a short time, excluded.
     fn violation(&mut self, pid: ParticipantId, v: &Violation, client_seq: u64) {
-        let (now, decay, max) = (self.now, self.cfg.strike_decay_ms, self.cfg.max_strikes);
+        let (now, decay, max) = (self.now, STRIKE_DECAY_MS, self.cfg.max_strikes);
         let Some(m) = self.members.get_mut(&pid) else { return };
         if now.saturating_sub(m.last_strike) > decay {
             m.strikes = 0;
@@ -1849,7 +1823,6 @@ impl SessionHost {
 
     /* ------------------------------------------------------------------------------------------------------- messages */
 
-    #[allow(clippy::too_many_lines, reason = "the message table of the host")]
     fn on_message(&mut self, pid: ParticipantId, msg: Message, ed: &mut Editor) {
         let now = self.now;
         let len = self.frame_len as u64;
@@ -2080,7 +2053,6 @@ impl SessionHost {
     }
 
     /// An image uploaded by a guest, chunk by chunk, before the modification that uses it.
-    #[allow(clippy::needless_pass_by_value, reason = "owned: the chunk is a message taken out of the frame")]
     fn on_chunk(&mut self, pid: ParticipantId, c: AssetChunk) {
         let limits = self.cfg.limits.clone();
         if !self.members.contains_key(&pid) {
@@ -2125,8 +2097,8 @@ impl SessionHost {
         }
         // the quota follows the transport identity (a guest that leaves and comes back keeps what it used), and the host has a total
         let size = data.len() as u64;
-        if self.uploaded_total.saturating_add(size) > self.cfg.total_asset_quota_bytes {
-            let v = Violation::QuotaExceeded { used: self.uploaded_total, size, max: self.cfg.total_asset_quota_bytes };
+        if self.uploaded_total.saturating_add(size) > TOTAL_ASSET_QUOTA_BYTES {
+            let v = Violation::QuotaExceeded { used: self.uploaded_total, size, max: TOTAL_ASSET_QUOTA_BYTES };
             return self.refuse_upload(pid, &c.hash, &v);
         }
         if let Err(v) = self.quotas.entry(m.peer.clone()).or_default().charge(&limits, size) {
@@ -2157,7 +2129,7 @@ impl SessionHost {
 
     fn housekeeping(&mut self) {
         let now = self.now;
-        let (idle, hold) = (self.cfg.idle_ms, self.cfg.place_hold_ms);
+        let (idle, hold) = (IDLE_MS, self.cfg.place_hold_ms);
         // a guest that does not read: its transport queue holds a lot and has not shrunk for a long time
         let mut stalled: Vec<usize> = Vec::new();
         for (i, c) in self.conns.iter_mut().enumerate() {

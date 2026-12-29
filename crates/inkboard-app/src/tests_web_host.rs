@@ -91,8 +91,7 @@ fn web_bench_host() {
                     (o.id.clone(), page.bounds(o))
                 };
                 let now = std::time::Instant::now();
-                let event =
-                    AgentEvent { name: "Claude".into(), tool: "add_shape".into(), action: Action::Act, steps: vec![vec![Target { id, frame }]], at: now };
+                let event = AgentEvent { name: "Claude".into(), tool: "add_shape".into(), action: Action::Act, steps: vec![vec![Target { id, frame }]] };
                 host.app().agent.record(event, Pt::ZERO, now);
                 println!("AGENT");
             }

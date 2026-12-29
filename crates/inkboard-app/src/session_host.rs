@@ -30,22 +30,13 @@ impl ForwardAgent for SessionHost {
     }
 }
 
-fn name_path() -> std::path::PathBuf {
-    crate::platform::data_dir().join("display_name")
-}
-
 /// The host's name from the data folder (`display_name`, like `language`), when the user chose one.
 pub fn load_display_name() -> Option<String> {
-    let name = sanitize_name(&std::fs::read_to_string(name_path()).ok()?, "");
-    (!name.is_empty()).then_some(name)
+    crate::platform::load_pref("display_name").map(|name| sanitize_name(&name, "")).filter(|name| !name.is_empty())
 }
 
 pub fn save_display_name(name: &str) {
-    let path = name_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, sanitize_name(name, &t("Host")));
+    crate::platform::save_pref("display_name", &sanitize_name(name, &t("Host")));
 }
 
 /// Point of the world under a screen position (used to send the host's cursor).

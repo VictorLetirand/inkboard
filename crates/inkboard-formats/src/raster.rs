@@ -120,14 +120,12 @@ pub fn svg_to_raster(svg: &str, scale: f32, with_fonts: bool) -> Result<Raster, 
 }
 
 /// Like [`svg_to_raster`], but the scale is lowered when needed so that the longest side does not exceed `max_side` pixels (a texture limit).
-#[allow(clippy::missing_errors_doc, reason = "as `svg_to_raster`: the error says what the SVG lacked")]
 pub fn svg_to_raster_max_side(svg: &str, scale: f32, max_side: u32, with_fonts: bool) -> Result<Raster, FormatError> {
     let fontdb = if with_fonts { system_fonts() } else { std::sync::Arc::new(usvg::fontdb::Database::new()) };
     let opt = sandboxed_options!(usvg, fontdb);
     let tree = usvg::Tree::from_str(svg, &opt).map_err(|e| FormatError::Invalid(format!("SVG: {e}")))?;
     let size = tree.size();
     let longest = size.width().max(size.height()) * scale;
-    #[allow(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
     let limit = max_side as f32;
     let scale = if longest.is_finite() && longest > limit { scale * limit / longest } else { scale };
     let (w, h) = (num::to_u32(f64::from((size.width() * scale).ceil())), num::to_u32(f64::from((size.height() * scale).ceil())));
@@ -264,8 +262,6 @@ const MAX_SVG_USES: usize = 200;
 const MAX_SVG_GEOMETRY_BYTES: usize = 1 << 20;
 
 /// Width and height a PNG, GIF, JPEG or WebP declares in its header (no decoding); `None` when unknown or unreadable.
-#[must_use]
-#[allow(clippy::many_single_char_names, reason = "`be`/`le16`/`le32`-style readers of the headers")]
 pub fn declared_dimensions(d: &[u8]) -> Option<(u32, u32)> {
     let be = |i: usize| d.get(i..i + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
     let le16 = |i: usize| d.get(i..i + 2).map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])));
@@ -360,7 +356,6 @@ fn css_is_safe(css: &str) -> bool {
 /// elements, no filter/pattern/mask/script/`foreignObject`/animation/DOCTYPE, `use`/`href` only inside the document, `href` of an image only a
 /// `data:` bitmap within the pixel bounds, `url()` only inside the document, bounded element count, nesting and `use` count. `Err` is a short
 /// English reason. The user's own SVG files are not subject to this (rendering is sandboxed anyway: see `sandboxed_options`).
-#[allow(clippy::missing_errors_doc, clippy::too_many_lines, reason = "the refusal is a sentence; one pass over the document, rule after rule")]
 pub fn check_untrusted_svg(svg: &str) -> Result<(), String> {
     use base64::Engine as _;
     use quick_xml::XmlVersion;
@@ -626,7 +621,7 @@ mod tests {
         }
     }
 
-    /* ---- S-01: rendering never reads a local file nor opens the network ---- */
+    /* ---- rendering never reads a local file nor opens the network ---- */
 
     const RED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##;
 
@@ -709,7 +704,7 @@ mod tests {
         assert!(r.width <= 8192 && r.height >= 1, "{}x{}", r.width, r.height);
     }
 
-    /* ---- S-02: SVG written by somebody else ---- */
+    /* ---- SVG written by somebody else ---- */
 
     fn untrusted(inner: &str) -> Result<(), String> {
         check_untrusted_svg(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">{inner}</svg>"#))

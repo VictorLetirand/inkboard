@@ -195,7 +195,6 @@ impl Session {
         pen.penFlags = pen_flags;
         pen.penMask = PEN_MASK_PRESSURE;
         // float to integer has no `From`/`TryFrom` in std: `as` (saturating) is the conversion
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "pressure is in 0..=1: the product fits in 0..=1024")]
         let raw = (pressure * MAX_PRESSURE).round() as u32;
         pen.pressure = raw;
         info.Anonymous.penInfo = pen;

@@ -1,5 +1,5 @@
-//! Relay diagnostics: what answers at the relay's address? Used to explain a failed connection on a network with a security gateway
-//! (decision of 2026-10-21 in `context/PLAN_REMOTE.md` section 5): a gateway such as Zscaler answers the relay's HTTPS port with
+//! Relay diagnostics: what answers at the relay's address? Used to explain a failed connection on a network with a security gateway:
+//! a gateway such as Zscaler answers the relay's HTTPS port with
 //! a 403 warning page, which a browser can click through but an automatic connection cannot.
 //!
 //! Dependency choice: no HTTP client crate. The request is one `GET` over a blocking socket; TLS goes through `rustls` and
@@ -55,7 +55,6 @@ const VENDORS: [&str; 12] =
 const WARNING_WORDS: [&str; 7] = ["access denied", "blocked", "caution", "security policy", "firewall", "web filter", "not allowed"];
 
 /// Does the answer come from a security gateway rather than from the relay? Pure, so that it is easy to test.
-#[must_use]
 pub fn classify_gateway(status: u16, server: Option<&str>, body: &str, tls_trusted: Option<bool>) -> Option<GatewayKind> {
     let server = server.unwrap_or("").to_ascii_lowercase();
     let body = body.to_ascii_lowercase();
@@ -89,13 +88,11 @@ pub struct DiagnoseOptions {
 /// small margin). Strict policy (see [`DiagnoseOptions`]): an *unknown* relay (neither one of n0 nor configured) is only contacted
 /// over `https` on a public address, at `/`, with the name resolved first and the connection made to a checked address, and the
 /// certificate must be valid (no retry without verification). A redirect is never followed.
-#[must_use]
 pub fn diagnose_relay(url: &str, timeout: Duration) -> Diagnosis {
     diagnose_relay_with(url, timeout, &DiagnoseOptions::default())
 }
 
 /// [`diagnose_relay`] with explicit options.
-#[must_use]
 pub fn diagnose_relay_with(url: &str, timeout: Duration, opts: &DiagnoseOptions) -> Diagnosis {
     let Ok(parsed) = url.trim().parse::<RelayUrl>() else {
         return Diagnosis { summary: format!("invalid relay URL: {}", printable(url)), ..Diagnosis::new(url) };

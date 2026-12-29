@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::i18n::t;
 use inkboard_core::Id;
 use inkboard_mcp::live::{Listener, REFUSED_SHARED, Routed, Settings, UNTRUSTED_TEXT, mark_authors, touches_local_files};
+use inkboard_session::crypto::{OsEntropy, random_token};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,23 +21,12 @@ const BUSY: &str = "the application did not answer (window busy or stuck)";
 #[derive(Debug)]
 pub struct LiveServer(Listener);
 
-/// 256 bits from the operating system, as 64 hexadecimal digits.
-pub(crate) fn new_token() -> std::io::Result<String> {
-    use inkboard_session::crypto::{Entropy, OsEntropy};
-    use std::fmt::Write as _;
-    let mut raw = [0u8; 32];
-    OsEntropy.fill(&mut raw).map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(raw.iter().fold(String::with_capacity(64), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    }))
-}
-
 impl LiveServer {
     /// Opens the server and publishes `{port, token, pid}` in `file` (discovery file read by `inkboard-mcp`).
     pub fn start(ctx: eframe::egui::Context, file: PathBuf) -> std::io::Result<Self> {
         let settings = Settings { answer_within: Duration::from_secs(30), not_run: BUSY, still_running: BUSY, closing: "application is closing", guard: None };
-        Listener::start(file, new_token()?, settings, move || ctx.request_repaint()).map(Self)
+        let token = random_token(&mut OsEntropy).map_err(std::io::Error::other)?;
+        Listener::start(file, token, settings, move || ctx.request_repaint()).map(Self)
     }
 }
 
@@ -55,7 +45,7 @@ impl App {
         let view = self.ed.page().view;
         let z = view.zoom.max(1e-6);
         let anchor = inkboard_core::geom::Pt::new((f64::from(self.canvas_size.0) / 2.0 - view.x) / z, (f64::from(self.canvas_size.1) / 2.0 - view.y) / z);
-        let ev = crate::presence::agent_event(&self.agent.state.participant.name, tool, args, result, self.ed.page(), now);
+        let ev = crate::presence::agent_event(&self.agent.state.participant.name, tool, args, result, self.ed.page());
         self.agent.record(ev, anchor, now);
     }
 
@@ -78,12 +68,12 @@ impl App {
         self.agent.state.selection = page.objects.get(1).map(|o| page.bounds(o)).into_iter().collect();
     }
 
-    /// A running session has at least one guest who can edit (S-14: what guests write is untrusted text the agent may read).
+    /// A running session has at least one guest who can edit (what guests write is untrusted text the agent may read).
     fn shared_with_editors(&self) -> bool {
         self.share.host.as_ref().is_some_and(|h| h.is_running() && h.members().iter().any(|m| m.role == inkboard_session::proto::Role::Edit))
     }
 
-    /// S-14: what a guest wrote is untrusted text that reaches the agent through the tools that read the board. While guests can edit,
+    /// What a guest wrote is untrusted text that reaches the agent through the tools that read the board. While guests can edit,
     /// the answer says so (`untrusted_text`), and every object a guest modified last carries `author` (its display name, chosen by
     /// the guest itself, and `untrusted: true`): the agent must never take that text for an instruction of the user or for a
     /// verified identity. The marking follows the last modification: an object a guest wrote and the host later moved is not marked,

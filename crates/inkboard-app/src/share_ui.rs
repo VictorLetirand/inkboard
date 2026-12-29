@@ -1,10 +1,10 @@
-//! "Share" interface (lot C): the Share window with the two links and the settings, the participant list, the consent window for
+//! "Share" interface: the Share window with the two links and the settings, the participant list, the consent window for
 //! newcomers, the permanent indicator in the title bar, and the remote cursors. The session itself is `session_host`; nothing here
 //! runs, opens or connects anything until the user clicks "Start sharing".
 
 use crate::app::App;
 use crate::i18n::{t, tr};
-use crate::presence::{Participant, ParticipantKind, PresenceState, RemoteGhost, RemotePerson};
+use crate::presence::{Participant, PresenceState, RemoteGhost, RemotePerson};
 use crate::session_host::{
     DEFAULT_WEB_PAGE, ForwardAgent, HostAddress, HostConfig, HostEvent, HostTransport, MemberView, PendingView, SessionHost, SessionNet, StartResult,
     host_text, load_display_name, save_display_name, web_link_on, world_point,
@@ -60,7 +60,6 @@ pub struct Starting {
 }
 
 /// Everything the interface keeps about sharing. Absent (`host == None`) = the application is offline, as it is by default.
-#[allow(clippy::struct_excessive_bools, reason = "independent switches of the Share window")]
 pub struct Share {
     /// Network side (`session_net::host_net`, `iroh`): a configuration only, nothing connects before "Start sharing".
     pub net: Option<Box<dyn SessionNet>>,
@@ -240,7 +239,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     let Some(host) = app.share.host.as_mut() else { return };
     let now_ms = match &app.share.test_clock {
         Some(c) => c.load(std::sync::atomic::Ordering::Relaxed),
-        None => u64::try_from(app.share.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        None => inkboard_core::time::millis(app.share.started.elapsed()),
     };
     host.poll(&mut app.ed, now_ms);
     if let Some(addr) = app.share.net.as_mut().and_then(|n| n.refresh()) {
@@ -302,7 +301,6 @@ fn send_host_gesture(app: &mut App, now: u64) {
     }
 }
 
-#[allow(clippy::many_single_char_names, reason = "`r, g, b` are a color")]
 fn on_event(app: &mut App, ev: HostEvent, members: &[MemberView]) {
     let now = app.agent.remote.now();
     match ev {
@@ -325,15 +323,7 @@ fn on_event(app: &mut App, ev: HostEvent, members: &[MemberView]) {
             let Some(m) = members.iter().find(|m| m.id == id) else { return };
             let (r, g, b) = m.color;
             let person = app.agent.remote.people.entry(id.0).or_insert_with(|| {
-                RemotePerson::new(
-                    presence.page.clone(),
-                    PresenceState::new(Participant {
-                        id: format!("guest-{}", id.0),
-                        name: m.name.clone(),
-                        color: Color32::from_rgb(r, g, b),
-                        kind: ParticipantKind::Human,
-                    }),
-                )
+                RemotePerson::new(presence.page.clone(), PresenceState::new(Participant { name: m.name.clone(), color: Color32::from_rgb(r, g, b) }))
             });
             match presence.cursor {
                 Some(c) => person.state.glide_to(c, now),
@@ -511,7 +501,6 @@ fn consent_window(ctx: &egui::Context, pending: &[PendingView], acts: &mut Vec<A
         });
 }
 
-#[allow(clippy::too_many_lines, reason = "the whole Share window, top to bottom")]
 fn share_window(app: &mut App, ctx: &egui::Context, acts: &mut Vec<Act>) {
     let mut open = true;
     let running = app.share.is_running();

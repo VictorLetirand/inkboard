@@ -1,8 +1,6 @@
 //! Second round of agent-quality fixes: `add_frame` title color and inset, `create_board` on an existing file, unknown-argument warnings,
 //! and the new `check_layout` findings (`sparse_frame`, staircase), with the real `inkboard-mcp` binary.
 
-#![allow(clippy::many_single_char_names)]
-
 mod common;
 
 use common::{Client, temp_dir};

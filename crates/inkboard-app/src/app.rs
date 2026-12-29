@@ -118,7 +118,6 @@ impl Default for Caches {
 /// Below this many objects a linear scan is simpler and just as fast: no spatial index.
 pub(crate) const INDEX_MIN_OBJECTS: usize = 400;
 
-#[expect(clippy::struct_excessive_bools, reason = "independent UI states (panels, modes, pending actions)")]
 pub struct App {
     pub caches: Caches,
     pub bench: Option<Bench>,
@@ -259,7 +258,6 @@ impl App {
     }
 
     /// `restore`: reloads the last autosave (disabled in tests).
-    #[allow(clippy::too_many_lines)] // one flat list of field initialisers
     pub fn build(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, screenshot: Option<PathBuf>, restore: bool) -> Self {
         // like the language, the font setting is read only for the real application (tests use the system set)
         let fonts_pref = restore && fonts::load_embedded_pref();
@@ -1343,7 +1341,6 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one linear sequence of capture steps")]
     fn screenshot_step(&mut self, ctx: &egui::Context) {
         let Some(path) = self.screenshot.clone() else { return };
         self.frames += 1;

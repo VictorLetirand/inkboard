@@ -1,8 +1,6 @@
 //! The remote agent: `/mcp` of the home page, over loopback. The boards are served on the simulated network and the clock of the page
 //! is virtual; each request is sent from another thread while this one turns the loop of the boards, as the program does.
 
-#![allow(clippy::needless_pass_by_value, reason = "the arguments of a call are written where it is made")]
-
 use inkboard_core::geom::Frame;
 use inkboard_core::model::{Document, Object};
 use inkboard_core::style::Style;

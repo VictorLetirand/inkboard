@@ -46,7 +46,6 @@ impl Entropy for OsEntropy {
 pub struct SeededEntropy(u64);
 
 impl SeededEntropy {
-    #[must_use]
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }
@@ -69,6 +68,17 @@ impl Entropy for SeededEntropy {
     }
 }
 
+/// 256 random bits, as 64 hexadecimal digits.
+///
+/// # Errors
+///
+/// When the system gives no randomness.
+pub fn random_token(entropy: &mut dyn Entropy) -> Result<String> {
+    let mut bytes = [0u8; 32];
+    entropy.fill(&mut bytes)?;
+    Ok(inkboard_core::num::hex(&bytes))
+}
+
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -80,7 +90,6 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 pub struct SessionKey([u8; KEY_LEN]);
 
 impl SessionKey {
-    #[must_use]
     pub fn from_bytes(b: [u8; KEY_LEN]) -> Self {
         Self(b)
     }
@@ -89,7 +98,6 @@ impl SessionKey {
         e.fill(&mut b)?;
         Ok(Self(b))
     }
-    #[must_use]
     pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
         &self.0
     }
@@ -113,7 +121,6 @@ impl PartialEq for SessionKey {
 impl Eq for SessionKey {}
 
 /// Proof, sent in `Hello`, that the guest knows the key of the link it uses.
-#[must_use]
 pub fn join_proof(key: &SessionKey, name: &str, role: Role) -> Vec<u8> {
     let mut info = b"join/v1".to_vec();
     info.push(role_byte(role));
@@ -123,7 +130,6 @@ pub fn join_proof(key: &SessionKey, name: &str, role: Role) -> Vec<u8> {
     out.to_vec()
 }
 
-#[must_use]
 pub fn verify_join_proof(key: &SessionKey, name: &str, role: Role, proof: &[u8]) -> bool {
     ct_eq(&join_proof(key, name, role), proof)
 }
@@ -156,7 +162,6 @@ impl fmt::Debug for FrameCipher {
 }
 
 impl FrameCipher {
-    #[must_use]
     pub fn new(key: &SessionKey, side: Side) -> Self {
         let sub = |info: &[u8]| {
             let mut k = [0u8; KEY_LEN];
@@ -209,7 +214,6 @@ impl HostKeys {
         Ok(Self { edit: SessionKey::generate(e)?, view: SessionKey::generate(e)? })
     }
 
-    #[must_use]
     pub fn key(&self, role: Role) -> &SessionKey {
         match role {
             Role::Edit => &self.edit,
@@ -252,7 +256,6 @@ impl fmt::Debug for SecureChannel {
 }
 
 impl SecureChannel {
-    #[must_use]
     pub fn new(cipher: FrameCipher, codec: Box<dyn Codec>, entropy: Box<dyn Entropy>, max_frame: usize) -> Self {
         Self { cipher, codec, entropy, max_frame }
     }
@@ -343,7 +346,6 @@ impl Ticket {
 
     /// Compact text (base64url) of the ticket, with a checksum that detects accidental damage. The checksum is not a security
     /// feature: authenticity comes from the AEAD key.
-    #[must_use]
     pub fn encode(&self) -> String {
         let mut b = TICKET_MAGIC.to_vec();
         b.push(TICKET_VERSION);
@@ -402,7 +404,6 @@ pub struct Link {
 }
 
 impl Link {
-    #[must_use]
     pub fn to_url(&self) -> String {
         format!("{}#{}", self.base, self.ticket.encode())
     }

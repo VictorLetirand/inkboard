@@ -2,11 +2,11 @@
 //! server answers to. Nothing here reads a clock or the network: the caller gives the time (milliseconds of a monotonic clock).
 
 use anyhow::{Context, Result, anyhow, bail};
-use inkboard_session::assets::hash_hex;
-use inkboard_session::crypto::{Entropy, KEY_LEN, SessionKey};
+use inkboard_session::assets::hash;
+use inkboard_session::crypto::{Entropy, SessionKey, random_token};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::io::Read as _;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -31,19 +31,25 @@ pub const MAX_SESSIONS: usize = 16;
 
 /// SHA-256 of `data`, held in the type of the session keys: comparing two takes the same time wherever they differ.
 fn digest(data: &[u8]) -> SessionKey {
-    let hex = hash_hex(data);
-    let mut out = [0u8; KEY_LEN];
-    for (byte, pair) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
-        let nibble = |c: u8| if c <= b'9' { c - b'0' } else { c - b'a' + 10 };
-        *byte = (nibble(pair[0]) << 4) | nibble(pair[1]);
-    }
-    SessionKey::from_bytes(out)
+    SessionKey::from_bytes(hash(data))
 }
 
 /// Whether two secrets are the same, without telling by the time taken where they differ.
-#[must_use]
 pub fn same_secret(a: &str, b: &str) -> bool {
     digest(a.as_bytes()) == digest(b.as_bytes())
+}
+
+/// The one line of a secret file, without its end of line nor a byte order mark. `what` names the secret in the messages.
+fn read_secret_file(path: &Path, what: &str) -> Result<String> {
+    let mut bytes = Vec::new();
+    // room for a byte order mark and an end of line; anything longer is refused whatever it holds
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_PASSWORD_BYTES as u64 + 8).read_to_end(&mut bytes))
+        .with_context(|| format!("cannot read the {what} file {}", path.display()))?;
+    let text = String::from_utf8(bytes).map_err(|_| anyhow!("the {what} file {} is not UTF-8 text", path.display()))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    Ok(text.strip_suffix('\r').unwrap_or(text).to_owned())
 }
 
 /// The password of the home page: only its SHA-256 is kept. Nothing is stored on disk, so a slow hash would protect nothing: the
@@ -72,7 +78,6 @@ impl Password {
         Ok(Self(digest(text.as_bytes())))
     }
 
-    #[must_use]
     pub fn matches(&self, tried: &str) -> bool {
         self.0 == digest(tried.as_bytes())
     }
@@ -87,16 +92,7 @@ impl Password {
             let text = value.into_string().map_err(|_| anyhow!("INKBOARD_PASSWORD is not valid text"))?;
             return Self::new(&text).context("INKBOARD_PASSWORD");
         };
-        let mut bytes = Vec::new();
-        // room for a byte order mark and an end of line; anything longer is refused whatever it holds
-        std::fs::File::open(path)
-            .and_then(|f| f.take(MAX_PASSWORD_BYTES as u64 + 8).read_to_end(&mut bytes))
-            .with_context(|| format!("cannot read the password file {}", path.display()))?;
-        let text = String::from_utf8(bytes).map_err(|_| anyhow!("the password file {} is not UTF-8 text", path.display()))?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let text = text.strip_suffix('\n').unwrap_or(text);
-        let text = text.strip_suffix('\r').unwrap_or(text);
-        Self::new(text).with_context(|| format!("the password file {}", path.display()))
+        Self::new(&read_secret_file(path, "password")?).with_context(|| format!("the password file {}", path.display()))
     }
 }
 
@@ -140,25 +136,15 @@ impl McpToken {
     /// # Errors
     /// When the file cannot be read or [`McpToken::new`] refuses what it holds.
     pub fn read(file: &Path, password: &Password) -> Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(file)
-            .and_then(|f| f.take(MAX_PASSWORD_BYTES as u64 + 8).read_to_end(&mut bytes))
-            .with_context(|| format!("cannot read the token file {}", file.display()))?;
-        let text = String::from_utf8(bytes).map_err(|_| anyhow!("the token file {} is not UTF-8 text", file.display()))?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let text = text.strip_suffix('\n').unwrap_or(text);
-        let text = text.strip_suffix('\r').unwrap_or(text);
-        Self::new(text, password).with_context(|| format!("the token file {}", file.display()))
+        Self::new(&read_secret_file(file, "token")?, password).with_context(|| format!("the token file {}", file.display()))
     }
 
-    #[must_use]
     pub fn matches(&self, presented: &str) -> bool {
         self.0 == digest(presented.as_bytes())
     }
 }
 
 /// The token in `Authorization: Bearer <token>`: one value, the scheme in any case, one space.
-#[must_use]
 pub fn bearer<'a>(values: &[&'a str]) -> Option<&'a str> {
     let [value] = values else { return None };
     let (scheme, token) = value.split_once(' ')?;
@@ -188,7 +174,6 @@ pub struct Limiter {
 
 impl Limiter {
     /// How long every try is still refused.
-    #[must_use]
     pub fn blocked(&self, now: u64) -> Option<u64> {
         self.blocked_until.checked_sub(now).filter(|left| *left > 0)
     }
@@ -254,19 +239,6 @@ impl fmt::Debug for Sessions {
     }
 }
 
-/// 32 random bytes, in hexadecimal.
-///
-/// # Errors
-/// When the system gives no randomness.
-pub fn random_token(entropy: &mut dyn Entropy) -> Result<String> {
-    let mut bytes = [0u8; 32];
-    entropy.fill(&mut bytes)?;
-    Ok(bytes.iter().fold(String::with_capacity(64), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    }))
-}
-
 impl Sessions {
     fn expire(&mut self, now: u64) {
         self.open.retain(|s| now.saturating_sub(s.used) < SESSION_IDLE_MS && now.saturating_sub(s.created) < SESSION_MAX_MS);
@@ -310,13 +282,11 @@ fn cookie_name(secure: bool) -> &'static str {
 }
 
 /// The `Set-Cookie` of a session: no `Max-Age`, so it goes when the browser is closed.
-#[must_use]
 pub fn set_cookie(secure: bool, token: &str) -> String {
     let flag = if secure { "; Secure" } else { "" };
     format!("{}={token}; HttpOnly; SameSite=Strict; Path=/{flag}", cookie_name(secure))
 }
 
-#[must_use]
 pub fn clear_cookie(secure: bool) -> String {
     format!("{}; Max-Age=0", set_cookie(secure, ""))
 }
@@ -390,23 +360,19 @@ impl Rules {
     }
 
     /// Whether browsers reach the server over https.
-    #[must_use]
     pub fn secure(&self) -> bool {
         self.public.is_some()
     }
 
-    #[must_use]
     pub fn public_origin(&self) -> Option<&str> {
         self.public.as_deref()
     }
 
-    #[must_use]
     pub fn host_allowed(&self, host: &str) -> bool {
         self.hosts.iter().any(|known| known.eq_ignore_ascii_case(host))
     }
 
     /// Whether a request sent to `host` with this `Origin` comes from a page of this server.
-    #[must_use]
     pub fn origin_allowed(&self, origin: &str, host: &str) -> bool {
         match &self.public {
             Some(public) => origin.eq_ignore_ascii_case(public),

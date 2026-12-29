@@ -20,7 +20,7 @@ tokio = { version = "1", default-features = false, features = ["net", "rt-multi-
 webpki-roots = "1"
 
 # Browser only (relay only, no direct path): timers and tasks come from the page. `ring` compiles C for wasm32 and needs a clang
-# with the WebAssembly backend (see context/mcp-remote/lot-f2-notes.md); `getrandom` needs its `wasm_js` backend (.cargo/config.toml).
+# with the WebAssembly backend; `getrandom` needs its `wasm_js` backend (.cargo/config.toml).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.3", features = ["wasm_js"] }
 n0-future = "0.3"

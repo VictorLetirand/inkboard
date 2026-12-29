@@ -1,8 +1,6 @@
 //! Traps removed for agents: label names, connector style at creation, icon labels, group moves, width fitted to text, creation warnings
 //! and icon search hints. With the real `inkboard-mcp` binary.
 
-#![allow(clippy::many_single_char_names)]
-
 mod common;
 
 use common::{Client, temp_dir};
@@ -104,7 +102,6 @@ fn a_connector_gets_dash_font_size_and_stroke_width_at_creation() {
 
 /* ------------------------------------------------------------- 8 + 15 */
 
-#[allow(clippy::needless_pass_by_value)]
 fn add_icon(c: &mut Client, p: &str, extra: Value) -> Value {
     let mut a = json!({"path": p, "icon": icon_id(c, p), "x": 200, "y": 200});
     for (k, v) in extra.as_object().unwrap() {

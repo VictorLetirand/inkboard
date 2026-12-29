@@ -16,7 +16,6 @@ struct Inner {
 pub struct Memory(Mutex<Inner>);
 
 impl Memory {
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }

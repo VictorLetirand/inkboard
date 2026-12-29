@@ -1,4 +1,4 @@
-//! Tests of the session host (lot C): guests are `inkboard_session::Client`s (or raw hostile peers) on the simulated network, so every
+//! Tests of the session host: guests are `inkboard_session::Client`s (or raw hostile peers) on the simulated network, so every
 //! run is deterministic and no test measures a duration (virtual clock, loops bounded by a number of rounds).
 
 use crate::presence::{Action, AgentEvent, Target};
@@ -499,7 +499,7 @@ fn the_host_refuses_images_that_could_crash_or_freeze_everybody() {
     w.admit_all(Role::Edit);
     w.rounds(3);
     raw.received();
-    // S-03: too wide, too tall, and a tiny file declaring 60 000 x 60 000 pixels: refused from the header, nothing is decoded
+    // too wide, too tall, and a tiny file declaring 60 000 x 60 000 pixels: refused from the header, nothing is decoded
     let mut ihdr = b"IHDR".to_vec();
     ihdr.extend_from_slice(&60_000u32.to_be_bytes());
     ihdr.extend_from_slice(&60_000u32.to_be_bytes());
@@ -521,7 +521,7 @@ fn the_host_refuses_images_that_could_crash_or_freeze_everybody() {
     }
     // an ordinary image is still welcome
     assert!(stored(&upload_as_raw(&mut w, &mut raw, &gray_png(64, 48))));
-    // S-02: a filter, a pattern, a link to a local file: refused; a plain drawing is stored
+    // a filter, a pattern, a link to a local file: refused; a plain drawing is stored
     let svg = |inner: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">{inner}</svg>"#).into_bytes();
     for inner in [
         r##"<filter id="f"><feGaussianBlur stdDeviation="300"/></filter><rect width="9" height="9" filter="url(#f)"/>"##,
@@ -843,7 +843,6 @@ fn the_agents_actions_are_forwarded_to_the_guests() {
         tool: "add_shape".into(),
         action: Action::Act,
         steps: vec![vec![Target { id: "seed-1".into(), frame: Rect::new(0.0, 0.0, 100.0, 60.0) }]],
-        at: std::time::Instant::now(),
     };
     w.host.forward_agent(&ev);
     w.rounds(2);
@@ -1121,19 +1120,18 @@ fn the_share_window_and_the_participant_list() {
     assert_eq!(host.members().iter().map(|m| m.role).collect::<Vec<_>>(), [Role::Edit, Role::View, Role::Edit]);
     assert_eq!(t.app().agent.remote.people.len(), 2, "two remote cursors are drawn on this page");
     assert!(t.app().agent.remote.people.values().all(|r| !r.state.selection.is_empty()), "with their selections");
-    // the screenshot of the lot (kept when INKBOARD_SHARE_SHOT is set)
+    // a screenshot (kept when INKBOARD_SHARE_SHOT is set)
     for _ in 0..3 {
         t.h.step();
     }
     // rendering needs a GPU adapter (none on the CI runners): only when the screenshot is asked for
     if std::env::var_os("INKBOARD_SHARE_SHOT").is_some() {
         let image = t.h.render().unwrap();
-        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../context/mcp-remote/lot-c-share.png");
-        image.save(out).unwrap();
+        image.save(crate::tests::captures().join("share.png")).unwrap();
     }
 }
 
-/* ------------------------------------------- security review SF3 (S-14, S-15, S-18) */
+/* ------------------------------------------- names, agents and quotas */
 
 fn host_link(t: &mut T, role: Role, relays_only: bool) -> String {
     let app = t.app();
@@ -1300,7 +1298,7 @@ fn what_a_guest_wrote_reaches_the_agent_marked_as_untrusted() {
     assert!(ok(t.app().run_live("add_shape", &json!({"geom": "rect"}))).get("untrusted_text").is_none());
 }
 
-/* ------------------------------------------------------------------------------------------------ lot SF2: hardening */
+/* ------------------------------------------------------------------------------------------------ hardening */
 
 impl World {
     /// A session whose board already holds `n` objects, on a network that refuses frames the way the real transport does.
@@ -1626,7 +1624,7 @@ fn a_poll_reads_a_bounded_amount_and_the_rest_waits_for_the_next_one() {
     assert_eq!(acks + raw.received().len(), 40, "and the rest was read afterwards");
 }
 
-/* ------------------------------------------------------------------------------------------------------- lot S4 */
+/* ------------------------------------------------------------------------------------------------------- coming back to a place */
 
 fn resume_hello(name: &str, ticket: &Ticket, participant: ParticipantId) -> Message {
     Message::Hello(Hello {

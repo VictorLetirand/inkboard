@@ -49,7 +49,6 @@ impl Lang {
     ];
 
     /// Display name (English; "Auto" is the only one a UI needs to translate).
-    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Lang::Auto => "Auto",
@@ -591,13 +590,11 @@ fn starts(c: &[char], i: usize, pat: &str) -> bool {
 }
 
 /// Ranges `(start, end, color)` in character indices (generic coloring).
-#[must_use]
 pub fn tokens(src: &str) -> Vec<(usize, usize, Color)> {
     tokens_lang(src, Lang::Auto)
 }
 
 /// Ranges `(start, end, color)` in character indices for the language `lang`.
-#[must_use]
 pub fn tokens_lang(src: &str, lang: Lang) -> Vec<(usize, usize, Color)> {
     let sp = spec(lang);
     let c: Vec<char> = src.chars().collect();
@@ -666,13 +663,11 @@ pub fn tokens_lang(src: &str, lang: Lang) -> Vec<(usize, usize, Color)> {
 }
 
 /// Rich text with the generic colors of `src`.
-#[must_use]
 pub fn highlight(src: &str) -> RichText {
     highlight_lang(src, Lang::Auto)
 }
 
 /// Rich text with the colors of `src` for the language `lang`.
-#[must_use]
 pub fn highlight_lang(src: &str, lang: Lang) -> RichText {
     let mut rt = RichText::plain(src);
     for (a, b, col) in tokens_lang(src, lang) {

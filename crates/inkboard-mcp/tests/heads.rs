@@ -2,7 +2,6 @@
 //! and what the saved file and the exports hold. With the real `inkboard-mcp` binary.
 
 // Test code names a client, a path and two shapes with one letter each.
-#![allow(clippy::many_single_char_names)]
 
 mod common;
 
