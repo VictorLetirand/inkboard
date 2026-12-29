@@ -13,7 +13,6 @@ pub struct SearchHit {
 ///
 /// Case-insensitive (Unicode lowercase) substring match; accents count. An empty query matches nothing.
 /// Objects on hidden layers are skipped; locked objects are found. An object is reported once however many times it matches.
-#[must_use]
 pub fn find(doc: &Document, query: &str) -> Vec<SearchHit> {
     if query.is_empty() {
         return Vec::new();

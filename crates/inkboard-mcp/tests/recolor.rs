@@ -1,7 +1,5 @@
 //! `update_object` with `recolor` on an imported SVG image, with the real `inkboard-mcp` binary.
 
-#![allow(clippy::assert_is_empty)]
-
 mod common;
 
 use common::{Client, temp_dir};

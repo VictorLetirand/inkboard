@@ -19,7 +19,6 @@ impl Template {
     pub const ALL: [Template; 6] = [Self::Blank, Self::Kanban, Self::Retrospective, Self::Swot, Self::Flowchart, Self::Architecture];
 
     /// The English name, which `t` translates.
-    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Blank => "Blank board",
@@ -32,7 +31,6 @@ impl Template {
     }
 
     /// The board, with its texts in the language of the interface now.
-    #[must_use]
     pub fn document(self) -> Document {
         let mut b = Builder { ed: Editor::new(Document::new(&t(self.label()))) };
         match self {

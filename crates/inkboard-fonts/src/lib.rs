@@ -32,7 +32,6 @@ const HACK_BOLD: &[u8] = include_bytes!("../fonts/Hack-Bold.ttf");
 pub const OWN_BYTES: usize = NOTO_SANS.len() + NOTO_SANS_BOLD.len() + GELASIO.len() + GELASIO_BOLD.len() + PATRICK_HAND.len() + HACK_BOLD.len();
 
 /// The complete font set: egui's default fonts (same keys) plus the board families. `Proportional` (the interface) starts with Noto Sans.
-#[must_use]
 pub fn definitions() -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     let mut add = |key: &str, data: FontData| {

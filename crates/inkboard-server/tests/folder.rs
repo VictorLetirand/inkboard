@@ -1105,7 +1105,6 @@ struct Blocked {
 
 impl Blocked {
     #[cfg(windows)]
-    #[allow(clippy::unnecessary_wraps, reason = "elsewhere it cannot always be done")]
     fn new(path: &Path) -> Option<Self> {
         use std::os::windows::fs::OpenOptionsExt;
         Some(Self { _held: std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap() })

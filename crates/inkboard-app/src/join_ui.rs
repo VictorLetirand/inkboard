@@ -103,11 +103,7 @@ pub(crate) fn end_message(r: &EndReason) -> String {
 impl App {
     /// Opens the "Join a session" window; `link` is a link received from the system (`inkboard://…`) or pasted.
     pub fn open_join_window(&mut self, link: Option<String>) {
-        let name = match &self.join.name_dir {
-            Some(d) => crate::session_guest::load_name_from(d),
-            None => crate::session_guest::load_name(),
-        }
-        .unwrap_or_else(|| t("Guest"));
+        let name = crate::session_guest::load_name(self.join.name_dir.as_deref()).unwrap_or_else(|| t("Guest"));
         let relays = crate::session_net::read_relays_text(&self.relays_dir());
         self.join.window = Some(JoinWindow { from_system: link.is_some(), link: link.unwrap_or_default(), name, relays, ..JoinWindow::default() });
     }
@@ -118,10 +114,7 @@ impl App {
     }
 
     fn remember_name(&self, name: &str) {
-        match &self.join.name_dir {
-            Some(d) => crate::session_guest::save_name_to(d, name),
-            None => crate::session_guest::save_name(name),
-        }
+        crate::session_guest::save_name(self.join.name_dir.as_deref(), name);
     }
 
     /// Reads the window's link and name and starts the session. On a problem the window shows why.
@@ -284,7 +277,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 }
 
 /// "This link uses an unknown relay": Cancel / Continue, before anything connects.
-#[allow(clippy::needless_pass_by_value, reason = "owned: copied out of `app.join`, which the window then borrows mutably")]
 fn unknown_relay_window(app: &mut App, ctx: &egui::Context, mut w: JoinWindow, domain: String) {
     let (mut go, mut cancel) = (false, false);
     modal(t("Unknown relay")).show(ctx, |ui| {
@@ -407,7 +399,6 @@ fn joining_window(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-#[allow(clippy::needless_pass_by_value, reason = "owned: copied out of `app.guest`, which the window then borrows mutably")]
 fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
     let diagnosing = app.guest.as_ref().is_some_and(|g| g.is_diagnosing());
     let (mut copy, mut retry, mut close) = (false, false, false);
@@ -436,7 +427,6 @@ fn failed_window(app: &mut App, ctx: &egui::Context, issue: NetIssue) {
     }
 }
 
-#[allow(clippy::needless_pass_by_value, reason = "owned: copied out of `app.guest`, which the window then borrows mutably")]
 fn ended_window(app: &mut App, ctx: &egui::Context, reason: EndReason) {
     let mut close = false;
     modal(t("Cannot join the session")).show(ctx, |ui| {

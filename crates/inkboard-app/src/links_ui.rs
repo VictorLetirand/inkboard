@@ -52,14 +52,12 @@ pub struct Links {
 impl Links {
     /// When the fade of the last jump began, if there was one.
     #[cfg(test)]
-    #[must_use]
     pub fn transition_for_test(&self) -> Option<f64> {
         self.transition
     }
 
     /// The linked objects that show their page inside themselves right now.
     #[cfg(test)]
-    #[must_use]
     pub fn shown_previews(&self) -> Vec<Id> {
         self.previews.borrow().shown()
     }

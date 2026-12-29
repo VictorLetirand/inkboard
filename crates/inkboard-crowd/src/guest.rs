@@ -129,7 +129,6 @@ pub(crate) fn marker(machine: u16, index: usize, n: u64, us: u64) -> Id {
 }
 
 /// Machine and microsecond epoch read back from a marker identifier.
-#[must_use]
 pub fn parse_marker(id: &str) -> Option<(u16, u64)> {
     let rest = id.strip_prefix('m')?;
     let (machine, _) = rest.split_once('-')?;
@@ -138,7 +137,6 @@ pub fn parse_marker(id: &str) -> Option<(u16, u64)> {
 }
 
 impl SimGuest {
-    #[must_use]
     pub fn new(env: Arc<GuestEnv>, plan: GuestPlan, dialer: Box<dyn Dialer>) -> Self {
         let ticket = if plan.edit { &env.edit_ticket } else { env.view_ticket.as_ref().unwrap_or(&env.edit_ticket) };
         let role = ticket.role;
@@ -191,17 +189,14 @@ impl SimGuest {
         }
     }
 
-    #[must_use]
     pub fn is_live(&self) -> bool {
         matches!(self.stage, Stage::Live) && self.client.phase() == Phase::Live
     }
 
-    #[must_use]
     pub fn is_over(&self) -> bool {
         matches!(self.stage, Stage::Left | Stage::Dead)
     }
 
-    #[must_use]
     pub fn participant(&self) -> Option<ParticipantId> {
         self.client.participant()
     }
@@ -230,20 +225,16 @@ impl SimGuest {
     fn begin_dial(&mut self, now: u64) {
         let (tx, rx) = channel();
         let dialer = Arc::clone(&self.dialer);
-        if dialer.lock().is_ok_and(|d| d.instant()) {
-            let r = dialer.lock().map_err(|_| "dialer poisoned".to_owned()).and_then(|mut d| d.dial());
+        if dialer.lock().unwrap().instant() {
+            let r = dialer.lock().unwrap().dial();
             let _ = tx.send(r);
             self.stage = Stage::Dialing { rx, since: now };
             return;
         }
-        let spawned = std::thread::Builder::new().name("crowd-dial".to_owned()).spawn(move || {
-            let r = dialer.lock().map_err(|_| "dialer poisoned".to_owned()).and_then(|mut d| d.dial());
+        std::thread::spawn(move || {
+            let r = dialer.lock().unwrap().dial();
             let _ = tx.send(r);
         });
-        if spawned.is_err() {
-            self.stage = Stage::Backoff { until: now + 1_000 };
-            return;
-        }
         self.stage = Stage::Dialing { rx, since: now };
     }
 

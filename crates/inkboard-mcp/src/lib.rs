@@ -4,38 +4,6 @@
 //! See [`tools`] for the list of tools.
 // The `json!` schema of `update_object` is deeper than the default macro recursion limit.
 #![recursion_limit = "256"]
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_lossless,
-        clippy::float_cmp,
-        clippy::many_single_char_names,
-        clippy::similar_names,
-        clippy::assert_is_empty,
-        clippy::default_trait_access,
-        clippy::format_collect,
-        clippy::format_push_string,
-        clippy::too_many_lines,
-        clippy::items_after_statements,
-        clippy::needless_raw_string_hashes,
-        clippy::needless_pass_by_value,
-        clippy::explicit_iter_loop,
-        clippy::needless_for_each,
-        clippy::collapsible_else_if,
-        clippy::single_match_else,
-        clippy::manual_assert,
-        clippy::redundant_closure_for_method_calls,
-        clippy::unnested_or_patterns,
-        clippy::range_plus_one,
-        clippy::clone_on_copy,
-        clippy::match_same_arms,
-        clippy::struct_excessive_bools
-    )
-)]
 
 pub mod live;
 pub mod resources;
@@ -76,7 +44,6 @@ fn err(id: &Value, code: i64, message: &str) -> Value {
 
 /// MCP content of a tool result: one text block, except when the result is a JSON object with the reserved key `_image`
 /// (`{"mime", "data_base64"}`): the content is then an image block followed by a text block holding the rest of the object.
-#[must_use]
 pub fn content_blocks(text: &str) -> Value {
     if text.contains("\"_image\"")
         && let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(text)
@@ -122,7 +89,7 @@ impl Server {
             }
             "resources/subscribe" | "resources/unsubscribe" => {
                 let uri = msg.pointer("/params/uri").and_then(Value::as_str).unwrap_or("").to_owned();
-                let mut subs = self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut subs = self.subs.lock().unwrap();
                 if method == "resources/subscribe" {
                     if uri.len() > MAX_URI_LEN || (subs.len() >= MAX_SUBSCRIPTIONS && !subs.contains(&uri)) {
                         return Some(err(id, -32602, &format!("too many subscriptions (at most {MAX_SUBSCRIPTIONS}) or URI too long")));

@@ -1,5 +1,5 @@
-//! UI tests, lot F of `context/PLAN_TESTS_AUTO.md`: every command, every tool, translations, custom shortcuts.
-//! Same approach as `tests.rs` (real egui cycle without a window); see the plan's journal for what is already covered there.
+//! UI tests: every command, every tool, translations, custom shortcuts.
+//! Same approach as `tests.rs` (real egui cycle without a window).
 
 use crate::app::{App, Dialog};
 use crate::i18n::{Lang, MISSING, set_for_thread};
@@ -372,7 +372,7 @@ fn ctrl_n_with_unsaved_changes_asks_first_and_removes_the_autosave_only_when_con
 }
 
 /// The safety copy keeps its historical name (`autosave.inkboard.json`) so that the copies already on a user's disk are still
-/// found after the move to `.inkboard` (D8): it is written under that name and an existing one is restored at startup.
+/// found after the move to `.inkboard`: it is written under that name and an existing one is restored at startup.
 #[test]
 fn the_autosave_keeps_its_name_and_an_existing_one_is_restored() {
     isolated("the_autosave_keeps_its_name_and_an_existing_one_is_restored", |dir| {
@@ -626,7 +626,7 @@ fn text_tool_with_the_lock_ends_the_edit_on_the_next_click_without_an_empty_box(
     assert!(t.app().editing.is_some() && t.objects().len() == 2);
 }
 
-/* --------------------------------------------- tool lock (D9) */
+/* --------------------------------------------- tool lock */
 
 /// Center of the toolbar button with this accessible name (English; the lock button has its own name).
 fn button_center(t: &T, name: &str) -> Pos2 {

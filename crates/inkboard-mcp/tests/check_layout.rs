@@ -1,8 +1,6 @@
 //! `check_layout` with the real `inkboard-mcp` binary: a board with known defects gives the expected kinds and ids, a clean board gives
 //! `ok: true`, and the tool changes nothing. The rules themselves are tested in `inkboard-core` (`layout_check`).
 
-#![allow(clippy::many_single_char_names, clippy::needless_pass_by_value, clippy::assert_is_empty)]
-
 mod common;
 
 use common::{Client, temp_dir};

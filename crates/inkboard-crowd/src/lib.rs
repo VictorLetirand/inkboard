@@ -8,27 +8,7 @@
 //! - [`fleet`]: many guests per process on worker threads; [`net`]: the iroh dialer; [`report`], [`stats`], [`proc`], [`digest`]: numbers.
 //!
 //! The host side lives in the application (`inkboard-app`, test `tests_crowd`), because the session host belongs to the application.
-//! See `context/mcp-remote/test-charge.md` for the method and how to replay.
 // A load-test tool, not shipped: its measurements and random draws convert numbers freely.
-#![allow(
-    clippy::must_use_candidate,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::missing_errors_doc,
-    clippy::format_push_string,
-    clippy::format_collect,
-    clippy::needless_pass_by_value,
-    clippy::too_many_lines,
-    clippy::assigning_clones,
-    clippy::many_single_char_names,
-    clippy::unreadable_literal,
-    clippy::struct_field_names,
-    clippy::default_trait_access,
-    clippy::trivially_copy_pass_by_ref,
-    clippy::case_sensitive_file_extension_comparisons
-)]
 
 pub mod activity;
 pub mod board;

@@ -1,5 +1,5 @@
 //! Text that comes from a person or a guest and ends up somewhere that matters: display names (cleaned by `inkboard-host`, shared by the
-//! host and guest sides) and the file name proposed for a document (security review S-17 and S-19).
+//! host and guest sides) and the file name proposed for a document.
 
 use inkboard_host::names::is_hidden;
 pub use inkboard_host::names::{NAME_MAX, clean_name};

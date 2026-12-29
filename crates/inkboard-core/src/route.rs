@@ -25,7 +25,6 @@ fn segment_hits(p: Pt, q: Pt, r: &Rect) -> bool {
 }
 
 /// True when one of the path's segments crosses the inside of an obstacle (oblique segments are tested by sampling).
-#[must_use]
 pub fn crosses(path: &[Pt], obstacles: &[Rect]) -> bool {
     path.windows(2).any(|w| {
         let axis_aligned = (w[0].x - w[1].x).abs() < 1e-9 || (w[0].y - w[1].y).abs() < 1e-9;
@@ -96,7 +95,6 @@ fn way_around(a: Pt, b: Pt, grown: &Rect, others: &[Rect]) -> Option<Vec<Pt>> {
 /// that make the shortest way around it, then the new segments are checked in turn. The end points are kept, an obstacle that contains
 /// one of them is ignored, and at most [`MAX_DETOURS`] detours are made (a path that cannot be cleared is left as it is, partly cleared).
 /// Unlike [`route_around`] the path is not orthogonal: it keeps the slanted lines of the layout.
-#[must_use]
 pub fn detour(path: &[Pt], obstacles: &[Rect], margin: f64) -> Vec<Pt> {
     let mut pts = path.to_vec();
     let mut budget = MAX_DETOURS;
@@ -149,7 +147,6 @@ impl PartialOrd for State {
 /// Looks for an orthogonal path from `a` to `b` avoiding the `obstacles` (grown by `margin`).
 /// `start_horizontal`: imposed initial direction (leaving a side of a shape).
 /// Returns the path corners, or `None` when no path exists (e.g. enclosed start).
-#[must_use]
 pub fn route_around(a: Pt, b: Pt, start_horizontal: Option<bool>, obstacles: &[Rect], margin: f64) -> Option<Vec<Pt>> {
     type Key = (usize, usize, u8);
     let obs: Vec<Rect> = obstacles.iter().map(|r| r.expand(margin)).collect();

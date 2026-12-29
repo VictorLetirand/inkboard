@@ -34,7 +34,6 @@ pub enum AttachSide {
 
 impl AttachSide {
     /// Name used by the MCP server and JSON Canvas (`top`, `bottom`, `left`, `right`).
-    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             AttachSide::Top => "top",
@@ -43,7 +42,6 @@ impl AttachSide {
             AttachSide::Right => "right",
         }
     }
-    #[must_use]
     pub fn from_name(name: &str) -> Option<AttachSide> {
         [AttachSide::Top, AttachSide::Bottom, AttachSide::Left, AttachSide::Right].into_iter().find(|s| s.name() == name)
     }
@@ -74,15 +72,12 @@ pub enum End {
 }
 
 impl End {
-    #[must_use]
     pub fn free(at: Pt) -> End {
         End::Free { at }
     }
-    #[must_use]
     pub fn bound(target: Id) -> End {
         End::Bound { target, anchor: Anchor::Auto, side: None }
     }
-    #[must_use]
     pub fn target(&self) -> Option<&Id> {
         match self {
             End::Bound { target, .. } => Some(target),
@@ -90,7 +85,6 @@ impl End {
         }
     }
     /// Side the end is attached to (`None`: automatic, or a free end).
-    #[must_use]
     pub fn side(&self) -> Option<AttachSide> {
         match self {
             End::Bound { side, .. } => *side,
@@ -104,27 +98,17 @@ impl End {
         }
     }
     /// Where a bound end attaches on its target (a free end has no anchor: `Auto`).
-    #[must_use]
     pub fn anchor(&self) -> Anchor {
         match self {
             End::Bound { anchor, .. } => *anchor,
             End::Free { .. } => Anchor::Auto,
         }
     }
-    /// Sets the anchor of a bound end. A side, which would win over it, is removed; a free end is left alone.
-    pub fn set_anchor(&mut self, new: Anchor) {
-        if let End::Bound { anchor, side, .. } = self {
-            *anchor = new;
-            *side = None;
-        }
-    }
     /// A bound end that attaches at a chosen place (a point or a side), not wherever the route finds it best.
-    #[must_use]
     pub fn is_fixed(&self) -> bool {
         matches!(self, End::Bound { anchor: Anchor::Frac { .. }, .. } | End::Bound { side: Some(_), .. })
     }
     /// A bound end of `target` attached at `anchor`.
-    #[must_use]
     pub fn bound_at(target: Id, anchor: Anchor) -> End {
         End::Bound { target, anchor, side: None }
     }
@@ -189,7 +173,6 @@ impl HeadExt {
     ];
 
     /// The original arrowhead that stands for this one in a version that does not know it.
-    #[must_use]
     pub fn fallback(self) -> Arrowhead {
         match self {
             HeadExt::Diamond | HeadExt::DiamondOpen | HeadExt::ZeroOrOne => Arrowhead::Dot,
@@ -200,7 +183,6 @@ impl HeadExt {
     }
 
     /// Name used by the MCP server and in text (`diamond_open`, `crow_foot`…).
-    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             HeadExt::Diamond => "diamond",
@@ -214,7 +196,6 @@ impl HeadExt {
         }
     }
 
-    #[must_use]
     pub fn from_name(name: &str) -> Option<HeadExt> {
         HeadExt::ALL.into_iter().find(|h| h.name() == name)
     }
@@ -232,7 +213,6 @@ pub enum HeadPart {
 }
 
 /// The pieces of the arrowhead at `tip` of a path whose previous point is `from`, for an original head, or for the extended one when there is one.
-#[must_use]
 pub fn head_glyph(tip: Pt, from: Pt, size: f64, head: Arrowhead, ext: Option<HeadExt>) -> Vec<HeadPart> {
     let d = (tip - from).normalized();
     let n = Pt::new(-d.y, d.x);
@@ -299,7 +279,6 @@ pub struct Connector {
 }
 
 // Exact comparison on purpose: only the untouched default is left out of the file.
-#[allow(clippy::float_cmp, clippy::trivially_copy_pass_by_ref, reason = "the signature serde asks of `skip_serializing_if`")]
 fn is_zero_offset(v: &f64) -> bool {
     *v == 0.0
 }
@@ -309,13 +288,11 @@ fn default_head_scale() -> f32 {
 }
 
 /// Usual size of an arrowhead for a stroke of the given width (connectors and freehand strokes).
-#[must_use]
 pub fn base_head_size(width: f64) -> f64 {
     (width * 4.5).max(12.0)
 }
 
 // Exact comparison on purpose: only the untouched default is left out of the file.
-#[allow(clippy::float_cmp, clippy::trivially_copy_pass_by_ref, reason = "the signature serde asks of `skip_serializing_if`")]
 fn is_default_head_scale(s: &f32) -> bool {
     *s == 1.0
 }
@@ -346,7 +323,6 @@ impl Connector {
         }
     }
     /// Where the center of the label goes on the routed `path`: at `label_pos` along it (the middle by default), moved by `label_offset`.
-    #[must_use]
     pub fn label_point(&self, path: &[Pt]) -> Pt {
         let pos = self.label_pos.filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(0.0, 1.0));
         let (p, angle) = path_point_at(path, pos);
@@ -354,25 +330,21 @@ impl Connector {
         if off == 0.0 { p } else { p + Pt::new(-angle.sin(), angle.cos()) * off }
     }
     /// Whether the heads have a size other than the usual one.
-    #[must_use]
     pub fn has_custom_head_scale(&self) -> bool {
         !is_default_head_scale(&self.head_scale)
     }
     /// Size of the heads for a stroke of the given width.
-    #[must_use]
     pub fn head_size(&self, width: f64) -> f64 {
         let scale = if self.head_scale.is_finite() { self.head_scale } else { 1.0 };
         base_head_size(width) * f64::from(scale.clamp(*Self::HEAD_SCALE_RANGE.start(), *Self::HEAD_SCALE_RANGE.end()))
     }
     /// Size of the heads as drawn on the given routed path: `head_size`, but at most 40% of the path length (so that two heads never overlap
     /// nor overrun the other end of a short connector), with a floor of 4 so that a head stays visible. A usual connector is unchanged.
-    #[must_use]
     pub fn head_size_on(&self, width: f64, path: &[Pt]) -> f64 {
         let len: f64 = path.windows(2).map(|w| w[0].dist(w[1])).sum();
         let size = self.head_size(width);
         size.min((len * 0.4).max(4.0))
     }
-    #[must_use]
     pub fn new(start: End, end: End) -> Self {
         Self {
             start,
@@ -406,16 +378,13 @@ impl Connector {
         (self.head_end, self.head_end_ext) = (ext.fallback(), Some(ext));
     }
     /// Whether there is a head at the start (original or extended).
-    #[must_use]
     pub fn has_head_start(&self) -> bool {
         self.head_start != Arrowhead::None || self.head_start_ext.is_some()
     }
     /// Whether there is a head at the end.
-    #[must_use]
     pub fn has_head_end(&self) -> bool {
         self.head_end != Arrowhead::None || self.head_end_ext.is_some()
     }
-    #[must_use]
     pub fn straight(a: Pt, b: Pt) -> Self {
         Self::new(End::free(a), End::free(b))
     }
@@ -471,7 +440,6 @@ const SMALL_SHAPE_SHARE: f64 = 0.25;
 
 /// The landmarks of a shape, as fractions of its box: the middle of the four sides, and the corners of a rectangle; the vertices of a
 /// diamond or a triangle (and the middle of its base).
-#[must_use]
 pub fn landmarks(outline: Outline) -> Vec<(f64, f64)> {
     let sides = [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)];
     match outline {
@@ -495,7 +463,6 @@ fn closest_on_segment(p: Pt, a: Pt, b: Pt) -> Pt {
 /// Where an arrow end released at `p` attaches on `o`, with `wpp` the world units per screen point (1 / zoom): near a landmark it is that
 /// landmark, near the outline it is that point of the real outline (as fractions of the box, so that it follows the move, the resize and the
 /// rotation of the shape), anywhere else (the middle of the shape) it is automatic. The distances are in screen points.
-#[must_use]
 pub fn pick_anchor(object: &Object, at: Pt, wpp: f64) -> Anchor {
     let Some(frame) = object.frame() else { return Anchor::Auto };
     if frame.w <= 0.0 || frame.h <= 0.0 || wpp <= 0.0 {
@@ -551,7 +518,6 @@ fn side_toward(f: &Frame, toward: Pt) -> Side {
 }
 
 /// Point of the object's outline, in the direction of `toward`.
-#[must_use]
 pub fn boundary_hit(outline: Outline, f: &Frame, toward: Pt) -> Pt {
     let mut dir = f.to_local(toward);
     if dir.len() < 1e-9 {
@@ -670,13 +636,11 @@ fn catmull_rom(pts: &[Pt]) -> Vec<Pt> {
 }
 
 /// Point at half the path length, and the tangent angle at that point.
-#[must_use]
 pub fn path_midpoint(path: &[Pt]) -> (Pt, f64) {
     path_point_at(path, 0.5)
 }
 
 /// Point at the fraction `t` (0..1) of the path length, and the tangent angle at that point.
-#[must_use]
 pub fn path_point_at(path: &[Pt], t: f64) -> (Pt, f64) {
     let total: f64 = path.windows(2).map(|w| w[0].dist(w[1])).sum();
     let target = total * t;
@@ -694,7 +658,6 @@ pub fn path_point_at(path: &[Pt], t: f64) -> (Pt, f64) {
 }
 
 /// Vertices of the arrowhead: `tip` is the end, `from` a point upstream.
-#[must_use]
 pub fn head_points(tip: Pt, from: Pt, size: f64, head: Arrowhead) -> Vec<Pt> {
     let d = (tip - from).normalized();
     let n = Pt::new(-d.y, d.x);
@@ -865,7 +828,6 @@ impl Page {
 
     /// Index of objects by id: build it once per frame to draw many connectors
     /// (direct lookup is linear).
-    #[must_use]
     pub fn index(&self) -> HashMap<&Id, &Object> {
         self.objects.iter().map(|o| (&o.id, o)).collect()
     }
@@ -908,7 +870,6 @@ impl Page {
     }
 
     /// Path (polyline) of the connector; `None` when a target has disappeared.
-    #[must_use]
     pub fn connector_path(&self, c: &Connector) -> Option<Vec<Pt>> {
         self.connector_path_with(c, &|id| self.get(id))
     }
@@ -955,7 +916,6 @@ impl Page {
     }
 
     /// Detaches (frees) the ends bound to objects of `gone`, at their current position.
-    #[must_use]
     pub fn detach_ends_to(&self, c: &Connector, gone: &[Id]) -> Option<Connector> {
         let hits = |e: &End| e.target().is_some_and(|t| gone.contains(t));
         if !hits(&c.start) && !hits(&c.end) {
@@ -1471,8 +1431,7 @@ mod tests {
         let a = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 200.0, 100.0);
         let b = bx(&mut p, BoxGeom::Rect, 500.0, 300.0, 100.0, 100.0);
         let anchor = pick(&p, &a, Pt::new(200.0 * 0.3, 3.0), 1.0);
-        let mut c = Connector::new(End::bound(a.clone()), End::bound(b));
-        c.start.set_anchor(anchor);
+        let c = Connector::new(End::bound_at(a.clone(), anchor), End::bound(b));
         let end_of = |p: &Page| p.connector_path(&c).unwrap()[0];
         assert!(end_of(&p).dist(Pt::new(60.0, 0.0)) < 1e-6);
         p.objects.iter_mut().find(|o| o.id == a).unwrap().translate(Pt::new(50.0, 10.0));
@@ -1484,21 +1443,5 @@ mod tests {
         p.objects.iter_mut().find(|o| o.id == a).unwrap().rotate_about(center, std::f64::consts::PI);
         let turned = end_of(&p);
         assert!((turned.y - (2.0 * center.y - 10.0)).abs() < 1e-6, "rotated: {turned:?}");
-    }
-
-    #[test]
-    fn fixing_an_end_removes_the_side_an_agent_had_set() {
-        let mut p = Page::new("t");
-        let a = bx(&mut p, BoxGeom::Rect, 0.0, 0.0, 200.0, 100.0);
-        let b = bx(&mut p, BoxGeom::Rect, 500.0, 0.0, 100.0, 100.0);
-        let mut c = Connector::new(End::bound(a), End::bound(b));
-        c.start.set_side(Some(AttachSide::Top));
-        assert_eq!(c.start.side(), Some(AttachSide::Top));
-        c.start.set_anchor(Anchor::Frac { fx: 0.2, fy: 0.0 });
-        assert_eq!(c.start.side(), None, "the side must not win over the chosen point");
-        // a free end has no anchor
-        let mut free = End::free(Pt::new(1.0, 2.0));
-        free.set_anchor(Anchor::Frac { fx: 0.2, fy: 0.0 });
-        assert_eq!(free, End::free(Pt::new(1.0, 2.0)));
     }
 }

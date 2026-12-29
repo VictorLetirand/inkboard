@@ -216,7 +216,6 @@ pub fn shared() -> Option<&'static Library> {
 }
 
 /// Natural size `(width, height)` of an SVG document, from its `viewBox` or its `width` / `height` attributes.
-#[must_use]
 pub fn svg_dimensions(svg: &str) -> Option<(f64, f64)> {
     let head = &svg[..svg.find('>').map_or(svg.len().min(600), |i| i + 1)];
     let attr = |name: &str| -> Option<&str> {

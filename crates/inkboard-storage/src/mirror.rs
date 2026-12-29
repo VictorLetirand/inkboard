@@ -27,7 +27,6 @@ pub struct Report {
 
 impl Report {
     /// Whether the pass found anything to say.
-    #[must_use]
     pub fn is_quiet(&self) -> bool {
         *self == Self::default()
     }
@@ -72,7 +71,6 @@ impl Mirror {
 
     /// Makes the folder remember, in a file of its own that is not copied, what it saw at each pass, for the destination named
     /// `destination`. What was remembered for another destination is ignored.
-    #[must_use]
     pub fn remembering(mut self, destination: &str) -> Self {
         self.previous =
             self.local.get(STATE_FILE).ok().and_then(|s| String::from_utf8(s.bytes).ok()).map_or_else(BTreeMap::new, |text| parse_state(&text, destination));

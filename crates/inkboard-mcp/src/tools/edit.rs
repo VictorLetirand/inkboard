@@ -1,4 +1,4 @@
-//! Tools of the MCP v2 plan (lot 3: reading styles, editing); the module is registered in `tools.rs`.
+//! Reading styles and editing.
 //!
 //! The engine does not enforce object locks: `translate`, `update`, `duplicate` and `remove` act on locked objects, only
 //! `align` and `distribute` skip them (and the objects of a locked layer). The tools here keep that behavior and report it.
@@ -439,7 +439,7 @@ struct Cell {
     text: RichText,
 }
 
-/// Parameters of `update_object` added by lot 3, all validated by [`Patch::parse`] before anything is applied.
+/// Parameters of `update_object`, all validated by [`Patch::parse`] before anything is applied.
 pub(super) struct Patch {
     width: Option<f64>,
     dash: Option<Dash>,

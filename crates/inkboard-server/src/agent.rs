@@ -8,7 +8,7 @@
 use crate::folder::plain_or_absent;
 use crate::points;
 use crate::save::Saved;
-use crate::state::{beside, new_token};
+use crate::state::beside;
 use crate::{Server, report};
 use anyhow::{Context, Result};
 use inkboard_core::geom::Pt;
@@ -18,6 +18,7 @@ use inkboard_host::agent::{is_look_tool, relayed, steps};
 pub use inkboard_mcp::live::Reply;
 use inkboard_mcp::live::{Guard, Listener, Settings, UNTRUSTED_TEXT, apply, mark_authors, status, touches_local_files};
 use inkboard_mcp::tools::Snapshot;
+use inkboard_session::crypto::{OsEntropy, random_token};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -50,13 +51,11 @@ const SETTINGS: Settings = Settings {
 const REFUSED: &str = "Refused: on a server, anyone who holds a link can write on the board, and what they write is untrusted. The agent may not put a file \
     on a board (add_image) nor write one (export, render with output); render without output is allowed. Tell the user.";
 
-#[must_use]
 pub fn folder_discovery(dir: &Path) -> PathBuf {
     dir.join(FOLDER_DISCOVERY)
 }
 
 /// Discovery file of a board served alone.
-#[must_use]
 pub fn board_discovery(board: &Path) -> PathBuf {
     beside(board, ".live.json")
 }
@@ -79,7 +78,7 @@ impl AgentLink {
     pub fn start(discovery: PathBuf) -> Result<Self> {
         plain_or_absent(&discovery)?;
         let what = format!("cannot write {}", discovery.display());
-        let listener = Listener::start(discovery, new_token()?, SETTINGS, || {}).context(what)?;
+        let listener = Listener::start(discovery, random_token(&mut OsEntropy)?, SETTINGS, || {}).context(what)?;
         Ok(Self { listener, said: 0, said_at: None })
     }
 
@@ -203,7 +202,6 @@ fn remote_listed(tool: &str, read_only: bool) -> bool {
 
 /// Whether the remote agent may make this call: only with a tool it is shown, without a way to name a file, and for a `batch` only with
 /// operations it could call on their own.
-#[must_use]
 pub(crate) fn remote_allowed(tool: &str, args: &Value, read_only: bool) -> bool {
     if !remote_listed(tool, read_only) || names_a_file(args) {
         return false;
@@ -218,7 +216,6 @@ pub(crate) fn remote_allowed(tool: &str, args: &Value, read_only: bool) -> bool 
 }
 
 /// `tools/list` for the remote agent: the tools it may call, and for `render` without the way to write a file.
-#[must_use]
 pub(crate) fn remote_tools(read_only: bool) -> Vec<Value> {
     inkboard_mcp::tools::list()
         .into_iter()

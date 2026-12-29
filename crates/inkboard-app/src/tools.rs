@@ -395,7 +395,6 @@ impl App {
 
     /// `ids` and what the frames among them carry (see `Page::frame_contents`): what a duplicate or a copy takes, and, without the locked
     /// objects, what a move takes.
-    #[must_use]
     pub fn with_frame_contents(&self, ids: &[Id], with_locked: bool) -> Vec<Id> {
         let mut all = ids.to_vec();
         all.extend(self.ed.page().frame_contents(ids, with_locked));
@@ -934,7 +933,6 @@ fn canvas_pointer(app: &mut App, ctx: &egui::Context, resp: &egui::Response, rec
 }
 
 /// Draws the canvas and handles the user's input.
-#[allow(clippy::too_many_lines, reason = "one frame of the canvas, in the order it is drawn")]
 pub fn canvas(app: &mut App, ui: &mut egui::Ui) {
     let rect = ui.available_rect_before_wrap();
     let (resp, painter) = ui.allocate_painter(rect.size(), Sense::click_and_drag());

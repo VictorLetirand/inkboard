@@ -1,5 +1,3 @@
-//! Tools of the MCP v2 plan (see `context/PLAN_MCP_V2.md`); the module is registered in `tools.rs`.
-//!
 //! `batch`: several tool calls in one request, on one board, as one undo step. Operations are run by name through `super::apply`, so any
 //! tool of the server can be used in a batch without this module knowing the list (except the few that are forbidden).
 

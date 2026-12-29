@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the simulated guests of the load test (`crowd guests`) on a second machine, in a Docker container with limited CPU and memory.
-# The host (`crowd_host`, see context/mcp-remote/test-charge.md) stays on this computer.
+# The host (`crowd_host`) stays on this computer.
 #
 #   scripts/crowd-remote.sh build            copy the sources (core, session, net, crowd) and compile them in `rust:1.100` on the server
 #   scripts/crowd-remote.sh run LINK_FILE VIEW_LINK_FILE [options of `crowd guests`...]

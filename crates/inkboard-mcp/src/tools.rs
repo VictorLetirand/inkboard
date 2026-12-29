@@ -97,7 +97,6 @@ fn pos_props(mut p: Value) -> Value {
 }
 
 /// Description of the tools (name, description, input schema) for `tools/list`.
-#[must_use]
 pub fn list() -> Vec<Value> {
     let color = json!({"type": "string", "description": "Color \"#rrggbb\" or \"ink\" (the theme's text color)."});
     let mut tools = vec![
@@ -723,10 +722,10 @@ pub fn call(srv: &Server, name: &str, a: &Value) -> Res<String> {
         served::refuse_served(&path)?;
     }
     let mut ed = Editor::new(load(&path)?);
-    let mut tracker = srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&path);
+    let mut tracker = srv.trackers.lock().unwrap().remove(&path);
     let r = apply_tracked(&mut ed, name, &a, &mut tracker);
     if let Some(t) = tracker {
-        srv.trackers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.clone(), t);
+        srv.trackers.lock().unwrap().insert(path.clone(), t);
     }
     let mut r = r?;
     if writes {
@@ -834,7 +833,6 @@ pub fn summary(o: &Object) -> Value {
 }
 
 /// `summary` of an object, plus `colors` (the colors found in the file) for an SVG image that can be recolored.
-#[must_use]
 pub fn summary_in(doc: &Document, o: &Object) -> Value {
     let mut v = summary(o);
     if let Kind::Image(i) = &o.kind
@@ -877,7 +875,6 @@ pub struct Snapshot {
 const TRACK_MAX_OBJECTS: usize = 20_000;
 
 impl Snapshot {
-    #[must_use]
     pub fn of(ed: &Editor) -> Self {
         use std::hash::{Hash, Hasher};
         let mut objects = std::collections::HashMap::new();

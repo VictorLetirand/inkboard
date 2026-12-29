@@ -23,13 +23,11 @@ pub struct Skipped {
 }
 
 impl Skipped {
-    #[must_use]
     pub fn total(&self) -> usize {
         self.freehand + self.images + self.tables + self.unlinked_arrows + self.hidden
     }
 
     /// "3 freehand strokes, 1 image": what to tell the user (empty when nothing was skipped).
-    #[must_use]
     pub fn summary(&self) -> String {
         let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         [
@@ -160,7 +158,6 @@ fn escape(label: &str) -> String {
 }
 
 /// Reads the page as a flowchart, with what it could not carry and the number of shapes that were approximated.
-#[allow(clippy::too_many_lines, reason = "one flat pass over the page: frames, titles, nodes, links")]
 pub(crate) fn analyze(page: &Page) -> (Flowchart, Skipped, usize) {
     let mut skipped = Skipped::default();
     let mut visible: Vec<&Object> = Vec::new();
@@ -357,7 +354,6 @@ pub(crate) fn render(flow: &Flowchart) -> String {
 }
 
 /// Writes a page as a Mermaid `flowchart`.
-#[must_use]
 pub fn export(page: &Page) -> Export {
     let (flow, skipped, approximated) = analyze(page);
     Export { text: render(&flow), nodes: flow.nodes.len(), links: flow.links.len(), subgraphs: flow.subs.len(), approximated, skipped }

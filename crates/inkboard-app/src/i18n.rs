@@ -314,9 +314,7 @@ mod tests {
                 let p = e.unwrap().path();
                 let name = p.file_name().unwrap().to_string_lossy().into_owned();
                 if p.is_dir() {
-                    if !matches!(name.as_str(), "target" | "out" | "dist" | "docs" | "prototype-web" | "assets")
-                        && (!name.starts_with('.') || name == ".github")
-                    {
+                    if !matches!(name.as_str(), "target" | "out" | "dist" | "docs" | "assets") && (!name.starts_with('.') || name == ".github") {
                         stack.push(p);
                     }
                 } else if p.extension().is_some_and(|x| matches!(x.to_str(), Some("rs" | "toml" | "yml" | "txt" | "ps1" | "py")))

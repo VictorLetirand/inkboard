@@ -7,6 +7,13 @@ use egui_kittest::Harness;
 use inkboard_core::num;
 use inkboard_core::*;
 
+/// Where the tests run by hand write their screenshots: `target/captures`.
+pub(super) fn captures() -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/captures");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 pub(super) struct T {
     pub(super) h: Harness<'static, App>,
 }
@@ -1434,7 +1441,8 @@ fn live_calls_target_the_open_file_only() {
 
 #[test]
 fn the_live_token_is_256_random_bits_and_its_file_is_private() {
-    let (a, b) = (crate::live::new_token().unwrap(), crate::live::new_token().unwrap());
+    let token = || inkboard_session::crypto::random_token(&mut inkboard_session::crypto::OsEntropy).unwrap();
+    let (a, b) = (token(), token());
     assert!(a.len() == 64 && a.bytes().all(|c| c.is_ascii_hexdigit()), "{a}");
     assert_ne!(a, b);
     let mut t = T::new();

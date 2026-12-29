@@ -1,4 +1,4 @@
-//! Hostile guests against the real `SessionHost` (test of robustness, see `context/mcp-remote/test-robustesse.md`).
+//! Hostile guests against the real `SessionHost`.
 //!
 //! Attackers are raw peers: they speak the encrypted protocol by hand (valid keys, valid frames, hostile content), alone or at random,
 //! next to honest guests. After every attack the host must be alive and its board intact (same document as the guests', no identifier
@@ -762,7 +762,7 @@ fn a_random_hostile_crowd_cannot_break_the_host() {
 }
 
 #[test]
-#[ignore = "long bench: see context/mcp-remote/test-robustesse.md"]
+#[ignore = "long bench"]
 fn long_random_hostile_crowd() {
     let n: usize = std::env::var("INKBOARD_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
     let base: u64 = std::env::var("INKBOARD_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);

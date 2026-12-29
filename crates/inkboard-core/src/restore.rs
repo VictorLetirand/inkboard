@@ -71,7 +71,6 @@ fn fnv1a(text: &str) -> u64 {
 /// Stable key of a board: `untitled` without a file, otherwise a hash of its absolute path written here (FNV-1a, 64 bits),
 /// so that it never changes between versions of the program or of the standard library, and two relative paths
 /// that name different files never meet.
-#[must_use]
 pub fn board_key(path: Option<&Path>) -> String {
     let Some(path) = path else { return UNTITLED.to_owned() };
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -79,7 +78,6 @@ pub fn board_key(path: Option<&Path>) -> String {
 }
 
 /// Folder of the restore points of a board.
-#[must_use]
 pub fn board_dir(root: &Path, key: &str) -> PathBuf {
     root.join(key)
 }

@@ -60,8 +60,6 @@ fn title_size(label: &Label) -> (f64, f64) {
     (lay.height.max(label.line_height()), lay.width)
 }
 
-#[allow(clippy::many_single_char_names)] // x, y, w, h, a: the tool's own parameter names
-#[allow(clippy::too_many_lines)] // one tool: arguments, title, geometry, stacking, edit
 fn add_frame(ed: &mut Editor, a: &Value) -> Res<Value> {
     let padding = edit::num_arg(a, "padding", 0.0, 10_000.0)?.unwrap_or(PADDING);
     let title = os(a, "title");

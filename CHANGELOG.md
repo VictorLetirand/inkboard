@@ -5,6 +5,11 @@ follows [Semantic Versioning](https://semver.org/) (pre-releases carry a hyphen,
 
 ## [Unreleased]
 
+### Removed
+
+- The working notes (`context/`), the network and web trials (`spikes/`) and the original web prototype (`prototype-web/`). They stay in the
+  history of the repository; `.tableau.json` boards still open.
+
 ## [0.2.0-rc.7] - 2026-12-21
 
 **Release candidate.** Chinese, Japanese and Korean text in the desktop application, and `inkboard-server serve --mirror`, a copy of the served folder elsewhere (a folder, or a bucket compatible with S3) that lets a server run on a disk that is thrown away. **The copy to a bucket has been tried against a fake S3 server and a local MinIO, not yet against Cloudflare R2 or AWS S3.**
@@ -230,8 +235,8 @@ has been tried by hand on a few devices and networks, but not widely. See the kn
 - **Windows:** the installer is not code-signed (SmartScreen shows "Windows protected your PC"), and it registers the `.inkboard` file type only: a shared
   `inkboard://` link must be pasted into *File → Join a session…* (or use the web link). Linux and macOS packages register the scheme.
 - 100 guests work but are not a normal use (multi-second latency peaks); very large boards (20,000 objects and more) take a few seconds to reach a new guest.
-- Open security findings (see `context/mcp-remote/security-review-1.md`): a heavy SVG filter sent by a hostile host (S-09), a public DNS name resolving to a
-  private address (S-06), and a single frame over 1 MiB from the host (S-04, recovered by a snapshot).
+- Open security findings: a heavy SVG filter sent by a hostile host, a public DNS name resolving to a
+  private address, and a single frame over 1 MiB from the host (recovered by a snapshot).
 - Linux and macOS builds pass CI but have not been used by hand yet.
 
 [Unreleased]: https://github.com/VictorLetirand/inkboard/compare/v0.2.0-rc.7...HEAD

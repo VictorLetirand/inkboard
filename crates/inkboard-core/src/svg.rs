@@ -451,7 +451,6 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 /// The SVG with each drop shadow filter replaced by a soft shadow made of plain shapes, for the PDF export: PDF converters ignore SVG
 /// filters. The shadow is a few black, nearly transparent copies of the object (its alpha channel, through a mask) around the
 /// offset (4, 4), which add up to the opacity of the filter; the PNG and SVG keep the filter.
-#[must_use]
 pub fn with_soft_shadows(svg: &str) -> String {
     /// Offsets of the copies around the offset of the shadow: a 3 × 3 grid spanning the blur of the filter (2).
     const SPREAD: [(f64, f64); 9] = [(-2.0, -2.0), (0.0, -2.0), (2.0, -2.0), (-2.0, 0.0), (0.0, 0.0), (2.0, 0.0), (-2.0, 2.0), (0.0, 2.0), (2.0, 2.0)];
@@ -562,7 +561,6 @@ pub fn export(doc: &Document, page: &Page, ids: Option<&[Id]>, m: &dyn Measurer,
 }
 
 /// Quick version with the approximate measurer (command-line tools, tests).
-#[must_use]
 pub fn export_approx(doc: &Document, page: &Page) -> Option<String> {
     export(doc, page, None, &crate::text::ApproxMeasurer, &SvgOptions::default())
 }

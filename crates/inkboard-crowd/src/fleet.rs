@@ -115,7 +115,7 @@ pub fn run_fleet(cfg: &FleetConfig, env: Arc<GuestEnv>, make_dialer: Arc<dyn Fn(
         let first = cfg.first_index;
         let ramp_ms = profile.ramp_s * 1000.0;
         let n = cfg.guests.max(1);
-        let handle = std::thread::Builder::new().name(format!("crowd-worker-{w}")).spawn(move || {
+        let handle = std::thread::spawn(move || {
             worker(&env, ids, first, go, activity_end, settle_end, ramp_ms, n, &live, &quiet, &tx, &*make);
         });
         workers.push(handle);
@@ -159,7 +159,7 @@ pub fn run_fleet(cfg: &FleetConfig, env: Arc<GuestEnv>, make_dialer: Arc<dyn Fn(
                 s.machine_cpu_pct
             );
         }
-        if workers.iter().all(|w| w.as_ref().map_or(true, std::thread::JoinHandle::is_finished)) {
+        if workers.iter().all(|w| w.is_finished()) {
             break;
         }
     }
@@ -170,7 +170,7 @@ pub fn run_fleet(cfg: &FleetConfig, env: Arc<GuestEnv>, make_dialer: Arc<dyn Fn(
         guests.extend(reports);
         lat.merge(&b);
     }
-    for w in workers.into_iter().flatten() {
+    for w in workers {
         let _ = w.join();
     }
     guests.sort_by(|a, b| (a.index, &a.name).cmp(&(b.index, &b.name)));

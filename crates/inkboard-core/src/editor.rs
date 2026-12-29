@@ -55,26 +55,21 @@ pub struct Editor {
 }
 
 impl Editor {
-    #[must_use]
     pub fn new(doc: Document) -> Self {
         let current = doc.pages[0].id.clone();
         Self { doc, current, history: History::default(), open: None, depth: 0, rev: 0, op_log: None, read_only: false }
     }
 
     /// Counter incremented on every modification (to detect "needs saving").
-    #[must_use]
     pub fn revision(&self) -> u64 {
         self.rev
     }
-    #[must_use]
     pub fn page(&self) -> &Page {
         self.doc.page(&self.current).unwrap_or(&self.doc.pages[0])
     }
-    #[must_use]
     pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
-    #[must_use]
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
     }
@@ -236,7 +231,6 @@ impl Editor {
 
     /// Copies of objects with new ids, offset by `d`. Links to objects that
     /// are not copied are broken (ends become free at their current position).
-    #[must_use]
     pub fn clone_objects(page: &Page, ids: &[Id], d: Pt) -> Vec<Object> {
         let set: Vec<&Object> = page.objects.iter().filter(|o| ids.contains(&o.id)).collect();
         let idmap: HashMap<Id, Id> = set.iter().map(|o| (o.id.clone(), Id::new())).collect();
@@ -505,7 +499,6 @@ impl Editor {
     pub fn set_read_only(&mut self, on: bool) {
         self.read_only = on;
     }
-    #[must_use]
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }

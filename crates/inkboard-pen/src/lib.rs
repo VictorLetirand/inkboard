@@ -41,11 +41,9 @@ pub struct PenSample {
 
 impl PenSample {
     pub const NONE: PenSample = PenSample { kind: PointerKind::None, pressure: 0.0, flags: 0, tilt: (0, 0), seq: 0 };
-    #[must_use]
     pub fn barrel(&self) -> bool {
         self.flags & PEN_FLAG_BARREL != 0
     }
-    #[must_use]
     pub fn eraser(&self) -> bool {
         eraser_from_flags(self.flags)
     }
@@ -53,12 +51,12 @@ impl PenSample {
 
 /// Last sample received (`PenSample::NONE` until a message has arrived).
 pub fn last_sample() -> PenSample {
-    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    *LAST.lock().unwrap()
 }
 
 /// Records a sample: updates the eraser state and increments `seq` (internal use and tests).
 pub fn record(mut s: PenSample) {
-    let mut g = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut g = LAST.lock().unwrap();
     s.seq = g.seq + 1;
     *g = s;
     ERASER.store(s.kind == PointerKind::Pen && s.eraser(), Ordering::Relaxed);
@@ -70,7 +68,6 @@ pub const PEN_FLAG_INVERTED: u32 = 0x0000_0002;
 pub const PEN_FLAG_ERASER: u32 = 0x0000_0004;
 
 /// Is the eraser end in use according to these flags? (flipped end, or the "eraser" button pressed)
-#[must_use]
 pub fn eraser_from_flags(flags: u32) -> bool {
     flags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER) != 0
 }
@@ -93,7 +90,6 @@ pub use win::install;
 
 /// Installs the detection on window `hwnd`. No effect outside Windows.
 #[cfg(not(windows))]
-#[allow(clippy::must_use_candidate, reason = "same signature as the Windows build, whose caller ignores the result")]
 pub fn install(_hwnd: std::num::NonZeroIsize) -> bool {
     false
 }

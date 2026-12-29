@@ -20,7 +20,6 @@ pub struct SpatialIndex {
 }
 
 /// Id → position table in `page.objects` (direct lookup is linear).
-#[must_use]
 pub fn id_index(page: &Page) -> HashMap<Id, usize> {
     page.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
 }
@@ -59,23 +58,19 @@ impl SpatialIndex {
     }
 
     /// Cached bounding box of object `i`.
-    #[must_use]
     pub fn bounds(&self, i: usize) -> Rect {
         self.bounds[i]
     }
 
-    #[must_use]
     pub fn len(&self) -> usize {
         self.bounds.len()
     }
 
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bounds.is_empty()
     }
 
     /// Indices (increasing, hence in drawing order) of the objects whose box touches `r`.
-    #[must_use]
     pub fn query(&self, r: Rect) -> Vec<usize> {
         let ((x0, y0), (x1, y1)) = (self.cell_of(r.x, r.y), self.cell_of(r.right(), r.bottom()));
         let mut out: Vec<u32> = self.large.clone();
@@ -102,7 +97,6 @@ impl SpatialIndex {
     }
 
     /// Objects whose box contains or touches point `p` within `tol`.
-    #[must_use]
     pub fn query_point(&self, p: Pt, tol: f64) -> Vec<usize> {
         self.query(Rect::new(p.x - tol, p.y - tol, 2.0 * tol, 2.0 * tol))
     }

@@ -6,14 +6,14 @@ use clap::{Parser, Subcommand};
 use inkboard_host::{DEFAULT_WEB_PAGE, HostAddress, HostTransport};
 use inkboard_net::{Identity, IrohTransport, NetConfig, RelaySetting};
 use inkboard_server::agent::{AgentLink, board_discovery, folder_discovery};
-use inkboard_server::auth::{McpToken, PASSWORD_ENV, Password, Rules, listen_allowed, random_token};
+use inkboard_server::auth::{McpToken, PASSWORD_ENV, Password, Rules, listen_allowed};
 use inkboard_server::folder::{DEFAULT_MAX_BOARDS, Folder, FolderOptions, FolderServer, Revoke, WallClock};
 use inkboard_server::http::{self, Mcp, Settings, SystemClock, Timing};
 use inkboard_server::points;
 use inkboard_server::state::{State, beside, lock, write_private};
 use inkboard_server::web::WebDir;
 use inkboard_server::{Options, Server, links_text, open_board, without_direct_addresses};
-use inkboard_session::crypto::OsEntropy;
+use inkboard_session::crypto::{OsEntropy, random_token};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_storage::{Lease, LocalFolder, Mirror, Report, S3, S3Settings, Storage};
 use std::net::{SocketAddr, TcpListener};
@@ -79,7 +79,6 @@ fn restore(args: &RestoreArgs) -> Result<()> {
 }
 
 #[derive(clap::Args)]
-#[allow(clippy::struct_excessive_bools, reason = "independent command-line switches")]
 struct Serve {
     /// The .inkboard file, or a folder: every .inkboard file in it is then served.
     #[arg(value_name = "BOARD_OR_FOLDER", required_unless_present = "new_links")]

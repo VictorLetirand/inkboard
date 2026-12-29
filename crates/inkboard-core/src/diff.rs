@@ -47,7 +47,6 @@ pub struct Diff {
 }
 
 impl Diff {
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Diff::default()
     }
@@ -218,7 +217,6 @@ fn objects_by_id(doc: &Document) -> HashMap<&Id, (&Object, &Page)> {
 
 /// Compares two boards: pages and objects added, removed and modified, by identifier. The view of a page (zoom, scroll) is local to the
 /// person who looks and is not compared; neither is the order of the pages.
-#[must_use]
 pub fn diff(before: &Document, after: &Document) -> Diff {
     let mut d = Diff::default();
     if before.name != after.name {
@@ -284,7 +282,6 @@ fn quote(s: &str) -> String {
 }
 
 /// The short text form: a summary line, then one line per difference.
-#[must_use]
 pub fn to_text(d: &Diff) -> String {
     if d.is_empty() {
         return "identical\n".to_owned();
@@ -339,7 +336,6 @@ pub fn to_text(d: &Diff) -> String {
 }
 
 /// The JSON form of a diff.
-#[must_use]
 pub fn to_json(d: &Diff) -> String {
     let page = |(id, name): &(Id, String)| json!({ "id": id.0, "name": name });
     let object = |o: &ObjectRef| json!({ "id": o.id.0, "what": o.what, "page": o.page.0 });
@@ -381,7 +377,6 @@ pub fn to_json(d: &Diff) -> String {
 }
 
 /// The text form of the layout check of each page: one block per page that has issues.
-#[must_use]
 pub fn check_text(pages: &[(&Page, Report)]) -> String {
     let mut out = String::new();
     let mut total = 0;
@@ -406,7 +401,6 @@ pub fn check_text(pages: &[(&Page, Report)]) -> String {
 }
 
 /// The JSON form of the layout check of each page.
-#[must_use]
 pub fn check_json(pages: &[(&Page, Report)]) -> String {
     let page = |(page, report): &(&Page, Report)| {
         let issues: Vec<Value> = report

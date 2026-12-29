@@ -1,5 +1,3 @@
-//! Tools of the MCP v2 plan (see `context/PLAN_MCP_V2.md`); the module is registered in `tools.rs`.
-//!
 //! `render`: a PNG of the board (or of a region of it) returned to the agent as an MCP image. The tool result is a JSON value carrying the
 //! reserved key `_image` (`{"mime", "data_base64"}`); `lib.rs` turns it into an image content block followed by the rest as text.
 

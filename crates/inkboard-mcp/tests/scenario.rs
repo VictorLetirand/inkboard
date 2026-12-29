@@ -1,4 +1,4 @@
-//! The whole agent workflow of `context/PLAN_MCP_V2.md` (§8) with the real binary: one `batch` builds an architecture diagram with icons,
+//! The whole agent workflow with the real binary: one `batch` builds an architecture diagram with icons,
 //! formatted captions and bound arrows; `render` shows it with the object ids; the agent fixes an object and arranges the result.
 
 mod common;

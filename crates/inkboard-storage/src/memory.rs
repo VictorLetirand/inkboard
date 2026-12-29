@@ -2,7 +2,7 @@
 
 use crate::{Condition, Entry, Storage, StorageError, Stored, Version, check_name};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Default)]
 struct Inner {
@@ -16,7 +16,6 @@ struct Inner {
 pub struct Memory(Mutex<Inner>);
 
 impl Memory {
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -27,7 +26,7 @@ impl Memory {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().unwrap()
     }
 
     /// Locks, and raises the next queued failure.

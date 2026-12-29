@@ -30,7 +30,6 @@ pub struct Link {
 
 impl Link {
     /// Fits `content` (what the linked page holds; `None` for an empty page) in `frame`.
-    #[must_use]
     pub fn new(frame: Frame, content: Option<Rect>) -> Self {
         let (mw, mh) = ((MARGIN_SHARE * frame.w).min(MARGIN_MAX), (MARGIN_SHARE * frame.h).min(MARGIN_MAX));
         let (inside_w, inside_h) = ((frame.w - 2.0 * mw).max(1.0), (frame.h - 2.0 * mh).max(1.0));
@@ -43,13 +42,13 @@ impl Link {
     }
 
     /// The place in the page of the object of a point of the linked page.
-    #[must_use]
+    #[cfg(test)]
     pub fn outer_point(&self, q: Pt) -> Pt {
         self.frame.to_world(Pt::new(self.scale * (q.x - self.center.x), self.scale * (q.y - self.center.y)))
     }
 
     /// The point of the linked page at a place of the page of the object.
-    #[must_use]
+    #[cfg(test)]
     pub fn inner_point(&self, p: Pt) -> Pt {
         let l = self.frame.to_local(p);
         Pt::new(self.center.x + l.x / self.scale, self.center.y + l.y / self.scale)
@@ -62,7 +61,6 @@ impl Link {
 
     /// The view of the linked page that shows what the view of the page of the object shows, point for point. `None` when the object is
     /// turned: a view has no rotation, so no view of the linked page can match.
-    #[must_use]
     pub fn view_inside(&self, outer: View) -> Option<View> {
         if !self.upright() {
             return None;
@@ -76,7 +74,6 @@ impl Link {
     }
 
     /// Inverse of [`Link::view_inside`].
-    #[must_use]
     pub fn view_outside(&self, inner: View) -> Option<View> {
         if !self.upright() {
             return None;
@@ -103,14 +100,12 @@ const FADE_SECS: f64 = 0.15;
 pub const MAX_DEPTH: usize = 2;
 
 /// Is the object not turned (or turned by whole turns)? Only such an object can show a page that a view can match.
-#[must_use]
 pub fn is_upright(frame: &Frame) -> bool {
     let a = frame.angle.rem_euclid(std::f64::consts::TAU);
     a < 1e-9 || std::f64::consts::TAU - a < 1e-9
 }
 
 /// Whether a linked object shows its page: it covers enough of the window and is wide enough on the screen, with a margin before it stops.
-#[must_use]
 pub fn wants_preview(object: egui::Rect, window: egui::Rect, shown: bool) -> bool {
     let area = window.area();
     if area <= 0.0 || !object.is_finite() || !object.intersects(window) {
@@ -187,7 +182,7 @@ impl Previews {
     }
 
     /// The objects that show their page.
-    #[must_use]
+    #[cfg(test)]
     pub fn shown(&self) -> Vec<Id> {
         self.since.keys().cloned().collect()
     }

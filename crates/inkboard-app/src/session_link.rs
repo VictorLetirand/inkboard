@@ -6,7 +6,7 @@ use inkboard_net::CancelToken;
 use inkboard_session::error::{Error, NetCause, Result};
 use inkboard_session::transport::Connection;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// Frames a connection that is still being established holds back (the `Hello` and what follows).
 const MAX_QUEUED: usize = 1024;
@@ -63,7 +63,7 @@ impl<C: Connection> Dialing<C> {
     }
 
     fn fail(&mut self, e: ConnectError) {
-        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(e);
+        *self.failure.lock().unwrap() = Some(e);
         self.dead = true;
         self.rx = None;
         self.queued.clear();

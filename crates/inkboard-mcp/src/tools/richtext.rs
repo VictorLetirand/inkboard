@@ -1,5 +1,4 @@
-//! Rich text for the tools: the Markdown subset (`markdown: true`), its inverse for reading, and the `format_text` tool
-//! (see `context/PLAN_MCP_V2.md`, lot 4).
+//! Rich text for the tools: the Markdown subset (`markdown: true`), its inverse for reading, and the `format_text` tool.
 //!
 //! Syntax: `**bold**`, `*italic*` (or `_italic_`), `__underline__`, `~~strike~~`, `{color=#rrggbb bg=#rrggbb}…{/}` (`ink` is also a color),
 //! `\` escapes `* _ ~ { } \`. Layers may overlap freely (`**a *b** c*`). Markup that cannot be applied (unclosed, empty, unmatched `{/}`,

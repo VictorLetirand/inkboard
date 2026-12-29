@@ -30,7 +30,6 @@ pub struct ClientConfig {
 }
 
 impl ClientConfig {
-    #[must_use]
     pub fn new(name: &str, role_requested: Role, join_proof: Vec<u8>) -> Self {
         Self { name: name.to_owned(), role_requested, join_proof, resend_after_ms: 1_000, sync_interval_ms: 5_000 }
     }
@@ -130,7 +129,6 @@ impl Client {
     /// Objects of a snapshot (the host's own ceiling is lower by default).
     const MAX_SNAPSHOT_OBJECTS: usize = 200_000;
 
-    #[must_use]
     pub fn new(cfg: ClientConfig) -> Self {
         let role = cfg.role_requested;
         Self {
@@ -157,48 +155,38 @@ impl Client {
     }
 
     /// The view: the host's state plus our unconfirmed modifications.
-    #[must_use]
     pub fn doc(&self) -> &Document {
         &self.doc
     }
-    #[must_use]
     pub fn phase(&self) -> Phase {
         self.phase
     }
-    #[must_use]
     pub fn is_live(&self) -> bool {
         self.phase == Phase::Live
     }
-    #[must_use]
     pub fn participant(&self) -> Option<ParticipantId> {
         self.participant
     }
-    #[must_use]
     pub fn role(&self) -> Role {
         self.role
     }
     /// True when we are read-only because the host runs another version of the protocol.
-    #[must_use]
     pub fn version_view(&self) -> bool {
         self.version_view
     }
-    #[must_use]
     pub fn color(&self) -> (u8, u8, u8) {
         self.color
     }
     /// Whether the guest holds the host's document (the snapshot of the join arrived). Until then it asks again by itself, and `last_seq` says
     /// nothing: it is 0 whether the guest is up to date on a document that was never changed or has received nothing.
-    #[must_use]
     pub fn has_snapshot(&self) -> bool {
         self.have_snapshot
     }
     /// `seq` of the last host modification applied.
-    #[must_use]
     pub fn last_seq(&self) -> Seq {
         self.last_seq
     }
     /// Modifications waiting for the host.
-    #[must_use]
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
@@ -313,7 +301,6 @@ impl Client {
 
     /// Handles a message from the host. An `Err` means the host broke the protocol (or speaks another version); the client is closed
     /// in the latter case.
-    #[allow(clippy::too_many_lines, reason = "the message table of the client")]
     pub fn handle(&mut self, msg: Message, now: u64) -> Result<()> {
         if self.phase == Phase::Closed {
             return Ok(());

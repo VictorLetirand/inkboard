@@ -1,4 +1,4 @@
-//! `Ticket` (lot B) <-> iroh address.
+//! `Ticket` <-> iroh address.
 //!
 //! The ticket's `host` is the iroh endpoint id (text). Its `relays` field carries the *address hints*: a hint is either a relay
 //! URL (`https://relay.example.org/`) or a direct socket address (`192.168.1.20:5000`). The ticket format is unchanged; the field

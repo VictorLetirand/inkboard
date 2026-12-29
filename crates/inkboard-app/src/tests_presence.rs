@@ -1,4 +1,4 @@
-//! Lot P: what the participants of a shared session see of each other. A host application and guest applications (kittest, one egui
+//! What the participants of a shared session see of each other. A host application and guest applications (kittest, one egui
 //! frame each) talk through the simulated network (`SimNet`) with a virtual clock: nothing here waits for real time.
 //!
 //! One `pump` = a frame of every application, then 50 ms of virtual time (the network clock, the session clocks and the presence
@@ -615,11 +615,11 @@ fn the_agent_of_the_host_is_seen_acting_by_the_guests() {
     let page = r.host.app().ed.page().clone();
     let frame = page.bounds(page.get(&id).unwrap());
     let now = Instant::now();
-    let ev = AgentEvent { name: "Claude".into(), tool: "add_shape".into(), action: Action::Act, steps: vec![vec![Target { id: id.clone(), frame }]], at: now };
+    let ev = AgentEvent { name: "Claude".into(), tool: "add_shape".into(), action: Action::Act, steps: vec![vec![Target { id: id.clone(), frame }]] };
     r.host.app().agent.record(ev, Pt::ZERO, now);
     r.pump(4);
     let g = r.guests[a].app();
-    assert_eq!(g.agent.state.participant.name, "Claude (agent)", "S-14: always shown as an agent");
+    assert_eq!(g.agent.state.participant.name, "Claude (agent)", "always shown as an agent");
     assert!(g.agent.state.cursor.is_some(), "the agent's cursor is shown");
     assert!(g.agent.state.halo_count() > 0, "with a halo on the object it created");
     assert!(g.ed.page().get(&id).is_some());
@@ -632,14 +632,13 @@ fn save(t: &mut T, name: &str) {
         t.h.step();
     }
     let image = t.h.render().unwrap();
-    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../context/mcp-remote").join(name);
-    image.save(out).unwrap();
+    image.save(crate::tests::captures().join(name)).unwrap();
 }
 
-/// `cargo +1.100.1 test -p inkboard-app capture_lot_p -- --ignored` writes `context/mcp-remote/lot-p-*.png`.
+/// `cargo +1.100.1 test -p inkboard-app capture_presence -- --ignored` writes `target/captures/presence-*.png`.
 #[test]
 #[ignore = "writes screenshots"]
-fn capture_lot_p_screenshots() {
+fn capture_presence_screenshots() {
     let mut r = Room::new();
     let id = r.host.add_rect(-60.0, -40.0, 160.0, 90.0);
     r.pump(2);
@@ -647,10 +646,10 @@ fn capture_lot_p_screenshots() {
     r.draw_without_release(a, 12);
     r.pump(3);
     r.host.app().share.open = false;
-    save(&mut r.host, "lot-p-stroke.png");
+    save(&mut r.host, "presence-stroke.png");
     r.button(a, (140.0, 36.0), false);
     r.pump(6);
     r.guests[a].app().start_editing(&id, None);
     r.pump(6);
-    save(&mut r.host, "lot-p-badge.png");
+    save(&mut r.host, "presence-badge.png");
 }

@@ -30,7 +30,7 @@ impl Default for RealClock {
 
 impl Clock for RealClock {
     fn now_ms(&self) -> u64 {
-        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+        inkboard_core::time::millis(self.start.elapsed())
     }
     fn epoch_us(&self) -> u64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
@@ -80,7 +80,6 @@ pub struct LinkSpec {
 }
 
 impl LinkSpec {
-    #[must_use]
     pub fn is_perfect(&self) -> bool {
         *self == Self::default()
     }

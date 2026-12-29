@@ -23,7 +23,7 @@ use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{self, Poll};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, oneshot};
@@ -507,7 +507,7 @@ impl Form {
 
 impl Context {
     fn auth(&self) -> MutexGuard<'_, Auth> {
-        self.auth.lock().unwrap_or_else(PoisonError::into_inner)
+        self.auth.lock().unwrap()
     }
 
     /// The token of the open session of these cookies, with its CSRF token.
@@ -991,7 +991,6 @@ impl Drop for Abandon {
 }
 
 /// What is said, at start and on every page, when the page is served without HTTPS.
-#[must_use]
 pub fn plain_http_warning(mcp: bool) -> String {
     let agent = if mcp { "the token of the remote agent (which writes on every board), " } else { "" };
     format!("This page is served without HTTPS: whoever listens to the network can read the password, {agent}the session and the links.")

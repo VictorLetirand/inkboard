@@ -24,7 +24,7 @@ use iroh::endpoint::{Connection as QuicConn, Incoming, RecvStream, SendStream, V
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
@@ -93,7 +93,7 @@ impl Shared {
     /// The first call wins and records the cause.
     fn mark_closed(&self, fault: Option<Error>) {
         if self.open.swap(false, Ordering::SeqCst) {
-            *self.fault.lock().unwrap_or_else(PoisonError::into_inner) = fault;
+            *self.fault.lock().unwrap() = fault;
         }
     }
 
@@ -115,12 +115,10 @@ impl std::fmt::Debug for QueueProbe {
 
 impl QueueProbe {
     /// Bytes handed to `send` that the network has not taken yet.
-    #[must_use]
     pub fn out_bytes(&self) -> usize {
         self.0.out_bytes.load(Ordering::Relaxed)
     }
     /// Bytes received that `recv` has not returned yet.
-    #[must_use]
     pub fn in_bytes(&self) -> usize {
         self.0.in_bytes.load(Ordering::Relaxed)
     }
@@ -169,11 +167,10 @@ impl IrohConn {
         if self.shared.open.load(Ordering::SeqCst) {
             return None;
         }
-        Some(self.shared.fault.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or(Error::Closed))
+        Some(self.shared.fault.lock().unwrap().clone().unwrap_or(Error::Closed))
     }
 
     /// A handle on the queue sizes of this connection that outlives it (it can be read while another thread owns the connection).
-    #[must_use]
     pub fn probe(&self) -> QueueProbe {
         QueueProbe(Arc::clone(&self.shared))
     }
@@ -463,11 +460,6 @@ impl IrohTransport {
     /// `peer()` the host sees).
     pub fn local_id(&self) -> Option<String> {
         self.host.as_ref().map(|h| &h.endpoint).or(self.guest.as_ref().map(|(_, e)| e)).map(|e| e.id().to_string())
-    }
-
-    /// Host side: is a relay connection established? (`false` for a host without relay.)
-    pub fn relay_online(&self) -> bool {
-        self.host.as_ref().is_some_and(|h| h.endpoint.addr().relay_urls().next().is_some())
     }
 
     /// Host side: address hints for tickets (relays, then direct addresses). Waits up to `ready_timeout` for them.

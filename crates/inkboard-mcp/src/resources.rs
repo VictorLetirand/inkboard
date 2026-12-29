@@ -19,7 +19,6 @@ const MAX_FILES: usize = 300;
 const MAX_DEPTH: usize = 3;
 
 /// Encodes a path as a `file://` URI (characters outside `A-Za-z0-9-._~/:` are %XX-encoded).
-#[must_use]
 pub fn file_uri(p: &Path) -> String {
     let s = p.display().to_string().replace('\\', "/");
     let mut out = String::from("file://");
@@ -37,7 +36,6 @@ pub fn file_uri(p: &Path) -> String {
 }
 
 /// Path designated by a `file://` URI (`None` for any other scheme).
-#[must_use]
 pub fn uri_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let decoded = String::from_utf8(inkboard_formats::common::percent_decode(rest)).ok()?;
@@ -74,7 +72,6 @@ fn live_available(srv: &Server) -> bool {
 
 impl Server {
     /// Available resources: the application's board if it is open, and the board files (`.inkboard`, `.inkboard.json`, `.tableau.json`) under the root.
-    #[must_use]
     pub fn list_resources(&self) -> Vec<Value> {
         let mut v = Vec::new();
         if live_available(self) {
@@ -139,7 +136,7 @@ impl Server {
         loop {
             std::thread::sleep(Duration::from_millis(600));
             tick += 1;
-            let subs: Vec<String> = self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect();
+            let subs: Vec<String> = self.subs.lock().unwrap().iter().cloned().collect();
             last.retain(|u, _| subs.contains(u));
             for uri in subs {
                 let token = self.change_token(&uri);

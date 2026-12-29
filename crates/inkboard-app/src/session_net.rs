@@ -1,4 +1,4 @@
-//! The real network of shared sessions (lot I): `inkboard-net` (iroh) plugged into the host (`session_host`) and the guest
+//! The real network of shared sessions: `inkboard-net` (iroh) plugged into the host (`session_host`) and the guest
 //! (`session_guest`).
 //!
 //! Nothing here runs until the user acts: the objects built at startup ([`host_net`], [`guest_factory`]) only hold a configuration.
@@ -9,7 +9,7 @@
 //!   after the final `Bye` was delivered and stops the network threads.
 //! - Guest: [`GuestNet`] builds the session. The handshake runs on a thread (the interface never waits for the network); the guest
 //!   keeps one iroh endpoint for the whole session, so the host recognizes it when it reconnects and gives its place back.
-//! - Lot R: the network coming back is noticed (`LocalAddrWatch`) and iroh is told (`network_change`); the guest retries at once with
+//! - The network coming back is noticed (`LocalAddrWatch`) and iroh is told (`network_change`); the guest retries at once with
 //!   the same endpoint (same identity). Closing a transport happens on a thread (`close_in_background`). The custom relays come from
 //!   the `relays` file of the data folder (`parse_relay_list`).
 //! - Failures: the transport's `Error::Network` becomes a [`ConnectError`] for the classification of `session_guest`; the relay is
@@ -29,7 +29,7 @@ use std::net::{IpAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -51,21 +51,21 @@ static CLOSING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// Runs `job` (it drops a transport) on its own thread.
 fn close_in_background(job: impl FnOnce() + Send + 'static) {
-    let handle = std::thread::Builder::new().name("inkboard-close".to_owned()).spawn(job);
-    let mut list = CLOSING.lock().unwrap_or_else(PoisonError::into_inner);
+    let handle = std::thread::spawn(job);
+    let mut list = CLOSING.lock().unwrap();
     list.retain(|h| !h.is_finished());
-    list.extend(handle.ok());
+    list.push(handle);
 }
 
 /// Tests: how many background closings are still running.
 #[cfg(test)]
 pub fn background_closes_pending() -> usize {
-    CLOSING.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|h| !h.is_finished()).count()
+    CLOSING.lock().unwrap().iter().filter(|h| !h.is_finished()).count()
 }
 
 /// At exit: waits for the closings in progress, at most `max` in all (a peer that does not answer must not keep the window open).
 pub fn wait_background_closes(max: Duration) {
-    let list = std::mem::take(&mut *CLOSING.lock().unwrap_or_else(PoisonError::into_inner));
+    let list = std::mem::take(&mut *CLOSING.lock().unwrap());
     let deadline = Instant::now() + max;
     for h in list {
         while !h.is_finished() && Instant::now() < deadline {
@@ -158,7 +158,6 @@ pub fn with_relays_file(mut cfg: NetConfig, dir: Option<&Path>) -> std::result::
 #[derive(Debug, Default)]
 pub struct LocalAddrWatch {
     /// What the last look found: `None` before the first look, `Some(None)` when there was no route.
-    #[allow(clippy::option_option, reason = "\"not looked yet\" and \"no route\" are two different answers")]
     last: Option<Option<IpAddr>>,
 }
 
@@ -195,7 +194,7 @@ struct Live {
     addr: Option<HostAddress>,
 }
 
-/// "Start sharing" over iroh. Public relays of n0 by default (decision D1), or the list of the `relays` file; `NetConfig::loopback()`
+/// "Start sharing" over iroh. Public relays of n0 by default, or the list of the `relays` file; `NetConfig::loopback()`
 /// for tests.
 pub struct IrohHostNet {
     cfg: NetConfig,
@@ -239,7 +238,7 @@ fn open_host(cfg: NetConfig, live: &Mutex<Live>, cancel: &AtomicBool) -> StartRe
     }
     let addr = HostAddress { host, relays };
     let shared = Arc::new(Mutex::new(transport));
-    *live.lock().unwrap_or_else(PoisonError::into_inner) = Live { transport: Arc::downgrade(&shared), addr: Some(addr.clone()) };
+    *live.lock().unwrap() = Live { transport: Arc::downgrade(&shared), addr: Some(addr.clone()) };
     Ok((Box::new(SharedHost(shared)), addr))
 }
 
@@ -249,7 +248,7 @@ struct SharedHost(Arc<Mutex<IrohTransport>>);
 
 impl HostTransport for SharedHost {
     fn accept(&mut self) -> Option<Box<dyn Connection>> {
-        let conn = Transport::accept(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))?;
+        let conn = Transport::accept(&mut *self.0.lock().unwrap())?;
         Some(Box::new(conn))
     }
 
@@ -279,12 +278,12 @@ impl SessionNet for IrohHostNet {
             return None;
         }
         self.checked = Some(Instant::now());
-        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut live = self.live.lock().unwrap();
         let transport = live.transport.upgrade()?;
         if self.watch.as_mut().is_some_and(|w| w.changed()) {
-            transport.lock().unwrap_or_else(PoisonError::into_inner).network_change();
+            transport.lock().unwrap().network_change();
         }
-        let hints = transport.lock().unwrap_or_else(PoisonError::into_inner).current_hints();
+        let hints = transport.lock().unwrap().current_hints();
         let current = live.addr.as_mut()?;
         if hints.iter().all(|h| current.relays.contains(h)) {
             return None;
@@ -330,7 +329,7 @@ fn dial(
     cancel: &CancelToken,
     poke: &AtomicBool,
 ) -> std::result::Result<IrohConn, ConnectError> {
-    let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut guard = slot.lock().unwrap();
     if cancel.is_cancelled() {
         return Err(ConnectError::new(ConnectErrorKind::Other, "the attempt was cancelled"));
     }
@@ -351,17 +350,14 @@ impl GuestLink for NetLink {
         let slot = Arc::clone(self.transport.as_ref().ok_or_else(|| ConnectError::new(ConnectErrorKind::Other, "the link is closed"))?);
         let (cfg, ticket, poke, cancel) = (self.cfg.clone(), self.ticket.clone(), Arc::clone(&self.poke), CancelToken::new());
         let dial_cancel = cancel.clone();
-        std::thread::Builder::new()
-            .name("inkboard-join".to_owned())
-            .spawn(move || {
-                let _ = tx.send(dial(&slot, &cfg, &ticket, &dial_cancel, &poke));
-            })
-            .map_err(|e| ConnectError::new(ConnectErrorKind::Other, &format!("cannot start the connection thread: {e}")))?;
+        std::thread::spawn(move || {
+            let _ = tx.send(dial(&slot, &cfg, &ticket, &dial_cancel, &poke));
+        });
         Ok(Box::new(Dialing::new(self.ticket.host.clone(), rx, Arc::clone(&self.failure), cancel)))
     }
 
     fn take_failure(&mut self) -> Option<ConnectError> {
-        self.failure.lock().unwrap_or_else(PoisonError::into_inner).take()
+        self.failure.lock().unwrap().take()
     }
 
     /// iroh looks at the interfaces again and probes its paths. When a dial holds the endpoint, the dial that follows does it.

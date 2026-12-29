@@ -15,7 +15,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wasm_bindgen_futures::spawn_local;
 
@@ -55,7 +55,7 @@ struct WebDiagnoser(Observed);
 
 impl RelayDiagnoser for WebDiagnoser {
     fn diagnose(&self, _relay_url: &str) -> Diagnosis {
-        let Some(signals) = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
+        let Some(signals) = self.0.lock().unwrap().clone() else {
             return Diagnosis { summary: "the browser could not connect to the relay".to_owned(), ..Diagnosis::default() };
         };
         let cause = signals.cause();
@@ -111,14 +111,14 @@ impl GuestLink for WebLink {
         spawn_local(async move {
             let (result, signals) = transport.connect_ticket_observed(&ticket, &task_cancel).await;
             // stored before the failure is reported: the diagnosis (asked for when the failure arrives) reads it
-            *observed.lock().unwrap_or_else(PoisonError::into_inner) = signals;
+            *observed.lock().unwrap() = signals;
             let _ = tx.send(result.map_err(|e| connect_error(&e)));
         });
         Ok(Box::new(Dialing::new(self.ticket.host.clone(), rx, Arc::clone(&self.failure), cancel)))
     }
 
     fn take_failure(&mut self) -> Option<ConnectError> {
-        self.failure.lock().unwrap_or_else(PoisonError::into_inner).take()
+        self.failure.lock().unwrap().take()
     }
 
     /// The browser's relay connection is probed again now (see [`BrowserNetWatch`]).

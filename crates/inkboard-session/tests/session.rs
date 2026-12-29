@@ -1,35 +1,5 @@
 //! End-to-end behavior of host + guests over the simulated, encrypted network. Everything is deterministic (seeded faults, virtual
 //! clock); the loops are bounded by a number of rounds, never by a duration.
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::float_cmp,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::assert_is_empty,
-    clippy::default_trait_access,
-    clippy::format_collect,
-    clippy::format_push_string,
-    clippy::too_many_lines,
-    clippy::items_after_statements,
-    clippy::needless_raw_string_hashes,
-    clippy::needless_pass_by_value,
-    clippy::explicit_iter_loop,
-    clippy::needless_for_each,
-    clippy::collapsible_else_if,
-    clippy::single_match_else,
-    clippy::manual_assert,
-    clippy::redundant_closure_for_method_calls,
-    clippy::unnested_or_patterns,
-    clippy::range_plus_one,
-    clippy::clone_on_copy,
-    clippy::match_same_arms,
-    clippy::struct_excessive_bools,
-    clippy::manual_assert_eq
-)]
 
 mod support;
 
@@ -207,21 +177,20 @@ fn sequencer_applies_a_client_seq_once() {
 #[test]
 fn the_log_and_the_change_table_are_bounded_and_a_guest_too_far_behind_gets_a_snapshot() {
     use inkboard_core::model::Id;
-    use inkboard_session::sequencer::CatchUp;
-    // many large modifications: 400 x ~25 kB would be 10 MB without the byte budget, 800 000 remembered objects without the cap
+    // 120 modifications of ~1 MB on 2 000 new objects each: 120 MB and 240 000 objects without the bounds
     let mut s = Sequencer::new(inkboard_core::Document::new("d"), 10_000);
-    s.set_budgets(200_000, 5_000);
     let page = s.doc().pages[0].id.clone();
-    for round in 0..400 {
-        let ids = (0..2_000).map(|i| Id(format!("r{round}-{i}"))).collect();
+    let long = "x".repeat(500);
+    for round in 0..120 {
+        let ids = (0..2_000).map(|i| Id(format!("r{round}-{i}-{long}"))).collect();
         s.apply_local(ParticipantId::HOST, vec![WireOp::Delete { page: page.clone(), ids }]);
         let (entries, bytes) = s.log_stats();
-        assert!(bytes <= 200_000 && entries < 20, "round {round}: {entries} entries, {bytes} bytes");
-        assert!(s.tracked_objects() <= 5_000, "round {round}: {} objects", s.tracked_objects());
+        assert!(bytes <= Sequencer::LOG_BYTES && entries < 80, "round {round}: {entries} entries, {bytes} bytes");
+        assert!(s.tracked_objects() <= Sequencer::CHANGED_CAP, "round {round}: {} objects", s.tracked_objects());
     }
-    assert_eq!(s.seq(), 400);
-    assert!(matches!(s.catch_up(0, Vec::new()), CatchUp::Snapshot(_)), "what was evicted is replaced by a snapshot");
-    assert!(matches!(s.catch_up(398, Vec::new()), CatchUp::Applied(v) if v.len() == 2), "recent entries are still served as modifications");
+    assert_eq!(s.seq(), 120);
+    assert_eq!(s.applied_since(0), None, "what was evicted needs a snapshot");
+    assert_eq!(s.applied_since(118).map(|v| v.len()), Some(2), "recent entries are still served as modifications");
 }
 
 /// A raw connection to the host with a given key, to play the role of a hostile or buggy peer.

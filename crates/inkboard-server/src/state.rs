@@ -4,11 +4,11 @@
 
 use crate::folder::fold_id;
 use anyhow::{Context, Result, bail};
+use inkboard_core::num::hex;
 use inkboard_host::HostKeys;
 use inkboard_session::crypto::{Entropy, KEY_LEN, OsEntropy, SessionKey};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,6 @@ pub const NUMBERS_PER_START: u32 = 100_000;
 const TOO_MANY_STARTS: &str = "this board was started too many times: remove its .serve file to begin again with new links";
 
 /// `<file><suffix>`, beside the file.
-#[must_use]
 pub fn beside(file: &Path, suffix: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(suffix);
@@ -135,15 +134,6 @@ struct StoredServer {
     starts: u32,
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(2 * bytes.len());
-    for b in bytes {
-        // writing to a string cannot fail
-        let _ = write!(text, "{b:02x}");
-    }
-    text
-}
-
 fn from_hex(text: &str) -> Result<[u8; KEY_LEN]> {
     if text.len() != 2 * KEY_LEN || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("a key is not {} hexadecimal digits", 2 * KEY_LEN);
@@ -159,11 +149,6 @@ fn secret(entropy: &mut dyn Entropy) -> Result<[u8; 32]> {
     let mut b = [0u8; 32];
     entropy.fill(&mut b)?;
     Ok(b)
-}
-
-/// 256 bits from the system, as 64 hexadecimal digits.
-pub(crate) fn new_token() -> Result<String> {
-    Ok(to_hex(&secret(&mut OsEntropy)?))
 }
 
 fn link_keys(edit: &str, view: &str) -> Result<HostKeys> {
@@ -260,9 +245,9 @@ impl State {
     pub fn save(&self, path: &Path) -> Result<()> {
         let stored = Stored {
             version: VERSION,
-            identity: to_hex(&self.identity),
-            edit: to_hex(self.keys.edit.as_bytes()),
-            view: to_hex(self.keys.view.as_bytes()),
+            identity: hex(&self.identity),
+            edit: hex(self.keys.edit.as_bytes()),
+            view: hex(self.keys.view.as_bytes()),
             relay: self.relay.clone(),
             starts: self.starts,
         };
@@ -338,8 +323,8 @@ impl BoardState {
         let stored = StoredBoard {
             version: BOARD_VERSION,
             board: self.board.clone(),
-            edit: to_hex(self.keys.edit.as_bytes()),
-            view: to_hex(self.keys.view.as_bytes()),
+            edit: hex(self.keys.edit.as_bytes()),
+            view: hex(self.keys.view.as_bytes()),
             starts: self.starts,
             missing_since: self.missing_since,
         };
@@ -372,7 +357,7 @@ impl ServerState {
     /// # Errors
     /// The I/O error; the previous file is then left as it was.
     pub fn save(&self, path: &Path) -> Result<()> {
-        save_private(&StoredServer { version: SERVER_VERSION, identity: to_hex(&self.identity), relay: self.relay.clone(), starts: self.starts }, path)
+        save_private(&StoredServer { version: SERVER_VERSION, identity: hex(&self.identity), relay: self.relay.clone(), starts: self.starts }, path)
     }
 }
 

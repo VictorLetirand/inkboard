@@ -29,13 +29,13 @@ the tunnels, 503). A cut made that way fires no `online` / `offline` event in Fi
 states why; it is neither a pass nor a failure. Examples (Windows, bash):
 
 ```bash
-node e2e.mjs --browser edge    --skip-build --out ../../../../context/mcp-remote/screenshots/t1/edge
+node e2e.mjs --browser edge    --skip-build --out …/t1/edge
 node e2e.mjs --browser firefox --skip-build --out …/t1/firefox     # FIREFOX=<firefox.exe>
 node e2e.mjs --browser webkit  --skip-build --out …/t1/webkit      # PLAYWRIGHT_DIR, PLAYWRIGHT_BROWSERS_PATH
 node smoke-public.mjs --browser firefox                            # the public page
 ```
 
-## `e2e.mjs` (lots F2, F3 and T1: the browser guest)
+## `e2e.mjs` (the browser guest)
 
 ```bash
 # once: puppeteer-core somewhere outside the repo, e.g.  mkdir ~/pptr && cd ~/pptr && npm i puppeteer-core

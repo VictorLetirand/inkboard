@@ -189,8 +189,7 @@ fn killing_a_save_never_leaves_a_half_written_board() {
     assert_eq!(out.new + out.old + out.absent, TRIALS);
 }
 
-/// `ink convert` to a native file goes through `serial::write_atomic` (temporary file + rename), like `serial::save`: this was
-/// BUG-7 (see `context/PLAN_TESTS_AUTO.md`). On Windows a kill never lands in the middle of a whole-file write, so only
+/// `ink convert` to a native file goes through `serial::write_atomic` (temporary file + rename), like `serial::save`. On Windows a kill never lands in the middle of a whole-file write, so only
 /// Linux/macOS can show a regression.
 #[test]
 fn killing_a_conversion_never_leaves_a_half_written_board() {

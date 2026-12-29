@@ -15,7 +15,6 @@ pub struct Target {
 }
 
 /// Is `tool` one that only reads the board?
-#[must_use]
 pub fn is_look_tool(tool: &str) -> bool {
     LOOK_TOOLS.contains(&tool)
 }
@@ -49,7 +48,6 @@ fn targets_of(args: &Value, result: &Value, page: &Page) -> Vec<Target> {
 
 /// The objects touched by a successful call, one group per operation (a `batch` has several). `page` is the board after the call;
 /// ids that no longer exist are ignored, and a reading tool touches nothing.
-#[must_use]
 pub fn steps(tool: &str, args: &Value, result: &Value, page: &Page) -> Vec<Vec<Target>> {
     if is_look_tool(tool) {
         return Vec::new();
@@ -63,7 +61,6 @@ pub fn steps(tool: &str, args: &Value, result: &Value, page: &Page) -> Vec<Vec<T
 }
 
 /// What the others are told of a call: the action (`look`, or the name of the tool), the objects touched and the middle of them.
-#[must_use]
 pub fn relayed<'a>(tool: &str, look: bool, targets: impl Iterator<Item = &'a Target>) -> (String, Vec<Id>, Option<Pt>) {
     let targets: Vec<&Target> = targets.collect();
     let at = targets.iter().map(|t| t.frame).reduce(|a, b| a.union(&b)).map(|r| r.center());

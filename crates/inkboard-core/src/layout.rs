@@ -433,13 +433,11 @@ fn cross_coords(items: &[Item], real: usize, layers: &[Vec<usize>], up: &[Vec<us
 
 /// Computes a readable layout: ranks by longest path, cycles broken,
 /// long edges passing through relay nodes, crossing reduction by barycenters.
-#[must_use]
 pub fn layered(nodes: &[NodeSpec], edges: &[(usize, usize)], dir: Direction) -> Layout {
     layered_spaced(nodes, edges, dir, Spacing::default())
 }
 
 /// [`layered`] with the room between nodes and between ranks given.
-#[must_use]
 pub fn layered_spaced(nodes: &[NodeSpec], edges: &[(usize, usize)], dir: Direction, spacing: Spacing) -> Layout {
     let n = nodes.len();
     if n == 0 {

@@ -1,8 +1,6 @@
 //! `add_frame`, `arrange_objects` `grid` and the new `auto_layout` options (`gap_x`, `gap_y`, `ids`, icons, frames), with the real
 //! `inkboard-mcp` binary.
 
-#![allow(clippy::many_single_char_names)]
-
 mod common;
 
 use common::{Client, temp_dir};

@@ -1,33 +1,4 @@
 //! Test harness: a minimal host (a `Sequencer` behind encrypted connections), guests, and a simulated network with a virtual clock.
-// Test code counts, casts and compares freely: these `clippy::pedantic` lints are for the code that ships.
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::float_cmp,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::assert_is_empty,
-    clippy::default_trait_access,
-    clippy::format_collect,
-    clippy::format_push_string,
-    clippy::too_many_lines,
-    clippy::items_after_statements,
-    clippy::needless_raw_string_hashes,
-    clippy::needless_pass_by_value,
-    clippy::explicit_iter_loop,
-    clippy::needless_for_each,
-    clippy::collapsible_else_if,
-    clippy::single_match_else,
-    clippy::manual_assert,
-    clippy::redundant_closure_for_method_calls,
-    clippy::unnested_or_patterns,
-    clippy::range_plus_one,
-    clippy::clone_on_copy,
-    clippy::match_same_arms,
-    clippy::struct_excessive_bools
-)]
 
 use inkboard_core::geom::{Frame, Pt};
 use inkboard_core::model::{Document, Id, Object, Page};
@@ -37,7 +8,7 @@ use inkboard_session::codec::read_hello;
 use inkboard_session::crypto::{FrameCipher, HostKeys, SecureChannel, SeededEntropy, Side, Ticket, join_proof, verify_join_proof};
 use inkboard_session::limits::{Limits, check_message};
 use inkboard_session::proto::{DocMeta, Message, ParticipantId, RefuseReason, RejectReason, Role, Welcome};
-use inkboard_session::sequencer::{CatchUp, Submitted};
+use inkboard_session::sequencer::Submitted;
 use inkboard_session::sim::{NetConfig, SimConn, SimNet, SimTransport};
 use inkboard_session::transport::{Connection, Transport};
 use inkboard_session::{Client, ClientConfig, Error, JsonCodec, Phase, Sequencer, WireOp};
@@ -219,9 +190,9 @@ impl Host {
     }
 
     fn send_catch_up(&mut self, i: usize, last_seq: u64) {
-        match self.seqr.catch_up(last_seq, Vec::new()) {
-            CatchUp::Applied(v) => v.into_iter().for_each(|a| self.send(i, &Message::Applied(a))),
-            CatchUp::Snapshot(s) => self.send(i, &Message::Snapshot(s)),
+        match self.seqr.applied_since(last_seq) {
+            Some(missed) => missed.into_iter().for_each(|a| self.send(i, &Message::Applied(a))),
+            None => self.send(i, &Message::Snapshot(self.seqr.snapshot(Vec::new()))),
         }
     }
 }

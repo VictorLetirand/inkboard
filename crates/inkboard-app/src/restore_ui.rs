@@ -13,10 +13,6 @@ use std::path::PathBuf;
 /// Seconds between two automatic points.
 pub const AUTO_INTERVAL_SECS: u64 = 600;
 
-fn system_clock() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 /// The list of the window, for one board.
 struct Listing {
     key: String,
@@ -50,7 +46,7 @@ impl RestoreUi {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
-            clock: system_clock,
+            clock: inkboard_core::time::unix_seconds,
             open: false,
             listing: None,
             summaries: restore::SummaryCache::default(),

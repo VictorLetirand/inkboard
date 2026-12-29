@@ -1,7 +1,6 @@
 //! The S3 backend against a small fake server of the S3 calls it uses (listing in pages, get, head, put with `If-Match` /
 //! `If-None-Match`, delete). It cannot tell what a real bucket does; it tells that what is sent is what the backend means to send.
 #![cfg(feature = "s3")]
-#![allow(clippy::format_collect, clippy::format_push_string, reason = "a test server, written for being short")]
 
 use inkboard_storage::{Condition, Mirror, S3, S3Settings, Storage, StorageError, conformance};
 use sha2::{Digest, Sha256};

@@ -142,7 +142,6 @@ fn implicit_black(text: &str, s: &Scan) -> bool {
 }
 
 /// Distinct explicit colors of the SVG, in order of appearance (implicit black first, see the module docs).
-#[must_use]
 pub fn svg_colors(data: &[u8]) -> Vec<Rgb> {
     let Ok(text) = std::str::from_utf8(data) else { return Vec::new() };
     let s = scan(text);
@@ -173,7 +172,6 @@ fn alpha(v: &str) -> String {
 
 /// Replaces colors in one pass: each occurrence is looked up in `map` (original, new) once, so `A -> B` and `B -> C`
 /// never chain. An empty map, or one matching nothing, returns the bytes unchanged.
-#[must_use]
 pub fn apply_recolor(data: &[u8], map: &[(Rgb, Rgb)]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(data) else { return data.to_vec() };
     if map.is_empty() {

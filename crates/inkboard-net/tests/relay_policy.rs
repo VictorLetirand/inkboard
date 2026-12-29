@@ -1,4 +1,4 @@
-//! Which relay URLs of a ticket are trusted (S-06): `https` only, public address, ordinary port; the relays of n0 and the configured
+//! Which relay URLs of a ticket are trusted: `https` only, public address, ordinary port; the relays of n0 and the configured
 //! list are known; anything else is dropped before the transport dials. Offline: nothing leaves the machine.
 #![cfg(not(target_arch = "wasm32"))]
 

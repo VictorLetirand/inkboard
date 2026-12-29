@@ -9,7 +9,6 @@ use crate::style::{Color, FontFamily};
 use serde::{Deserialize, Serialize};
 
 /// Formatting of a text fragment.
-#[expect(clippy::struct_excessive_bools, reason = "independent decorations, stored as is in the board file")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpanStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -45,11 +44,9 @@ impl RichText {
         let text: String = s.into();
         if text.is_empty() { Self(Vec::new()) } else { Self(vec![Span { text, style: SpanStyle::default() }]) }
     }
-    #[must_use]
     pub fn to_plain(&self) -> String {
         self.0.iter().map(|s| s.text.as_str()).collect()
     }
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.iter().all(|s| s.text.is_empty())
     }
@@ -93,13 +90,11 @@ impl RichText {
     }
 
     /// Number of characters.
-    #[must_use]
     pub fn len_chars(&self) -> usize {
         self.0.iter().map(|s| s.text.chars().count()).sum()
     }
 
     /// Style of the character at index `i`.
-    #[must_use]
     pub fn style_at(&self, i: usize) -> Option<SpanStyle> {
         self.chars_with_style().get(i).map(|c| c.1)
     }
@@ -170,7 +165,6 @@ pub enum Format {
 
 impl Format {
     /// True when the range `[from, to)` already carries this formatting on all its characters.
-    #[must_use]
     pub fn is_active(self, rt: &RichText, from: usize, to: usize) -> bool {
         match self {
             Format::Bold => rt.all(from, to, |s| s.bold),

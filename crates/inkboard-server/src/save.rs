@@ -4,6 +4,7 @@
 use inkboard_core::editor::Editor;
 use inkboard_core::model::Document;
 use inkboard_core::serial;
+use inkboard_core::time::unix_seconds;
 use std::fs::OpenOptions;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
@@ -43,7 +44,6 @@ pub struct Saver {
 }
 
 /// What tells two contents of a board file apart.
-#[must_use]
 pub fn hash(bytes: &[u8]) -> u64 {
     let mut h = DefaultHasher::new();
     bytes.hash(&mut h);
@@ -99,7 +99,7 @@ fn write(doc: &Document, path: &Path, wanted: impl FnOnce() -> bool) -> std::io:
 
 /// `plan.inkboard` → `plan.conflict-<seconds>.inkboard`.
 fn aside(path: &Path) -> PathBuf {
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let seconds = unix_seconds();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or(serial::NATIVE_EXT);
     path.with_file_name(format!("{stem}.conflict-{seconds}.{ext}"))
@@ -107,7 +107,6 @@ fn aside(path: &Path) -> PathBuf {
 
 impl Saver {
     /// `ed` holds the board read from `path`, whose content then had the hash `on_disk`.
-    #[must_use]
     pub fn new(path: PathBuf, on_disk: u64, ed: &Editor) -> Self {
         let rev = ed.revision();
         Self { path, on_disk: Some(on_disk), saved_rev: rev, seen_rev: rev, first_change: None, last_change: 0, failing: false, required: None }
@@ -120,13 +119,11 @@ impl Saver {
     }
 
     /// Whether `ed` holds changes that were not written.
-    #[must_use]
     pub fn unsaved(&self, ed: &Editor) -> bool {
         ed.revision() != self.saved_rev
     }
 
     /// The file the board is written to.
-    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }

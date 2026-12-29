@@ -724,7 +724,6 @@ fn language_items(app: &mut App, ui: &mut Ui) {
     }
 }
 
-#[allow(clippy::too_many_lines, reason = "one menu, one entry after the other")]
 fn main_menu(app: &mut App, ui: &mut Ui, fresh: bool) {
     // opening the menu validates the text being typed (saving or exporting from it must include it)
     app.commit_editing();

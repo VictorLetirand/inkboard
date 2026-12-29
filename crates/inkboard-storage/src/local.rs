@@ -5,8 +5,8 @@ use crate::{Condition, Entry, Storage, StorageError, Stored, Version, check_name
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 /// Deepest sub-folder listed.
@@ -148,7 +148,7 @@ impl Storage for LocalFolder {
 
     fn put(&self, name: &str, bytes: &[u8], cond: &Condition) -> Result<Version, StorageError> {
         let path = self.path(name)?;
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _writing = self.writing.lock().unwrap();
         let there = Self::current(&path, name)?;
         let met = match cond {
             Condition::Any => true,
@@ -174,7 +174,7 @@ impl Storage for LocalFolder {
 
     fn delete(&self, name: &str, if_version: Option<&Version>) -> Result<(), StorageError> {
         let path = self.path(name)?;
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _writing = self.writing.lock().unwrap();
         let there = Self::current(&path, name)?.ok_or_else(|| StorageError::NotFound(name.to_owned()))?;
         if if_version.is_some_and(|v| *v != there) {
             return Err(StorageError::Conflict(name.to_owned()));

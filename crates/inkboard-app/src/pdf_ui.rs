@@ -43,7 +43,6 @@ pub struct PdfJob {
 
 impl PdfJob {
     /// Pages drawn so far, and how many there are (zero until the file is open).
-    #[must_use]
     pub fn progress(&self) -> (usize, usize) {
         (self.drawn, self.sizes.len())
     }
@@ -119,9 +118,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("PDF").to_owned();
         let (file, flag) = (path.to_path_buf(), cancel.clone());
-        if std::thread::Builder::new().name("inkboard-pdf".to_owned()).spawn(move || work(&file, &tx, &flag)).is_err() {
-            return self.toast(&t("The PDF cannot be read."));
-        }
+        std::thread::spawn(move || work(&file, &tx, &flag));
         self.pdf_job = Some(PdfJob { rx, cancel, name, sizes: Vec::new(), pictures: Vec::new(), drawn: 0, failed: 0, bytes: 0, finished: false });
     }
 

@@ -62,7 +62,6 @@ impl Id {
             .collect();
         Id(s)
     }
-    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -113,12 +112,10 @@ pub enum VAlign {
 }
 
 impl VAlign {
-    #[allow(clippy::trivially_copy_pass_by_ref, reason = "the signature serde asks of `skip_serializing_if`")]
     fn is_middle(&self) -> bool {
         *self == VAlign::Middle
     }
     /// Name used by the MCP server (`top`, `middle`, `bottom`).
-    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             VAlign::Top => "top",
@@ -126,12 +123,10 @@ impl VAlign {
             VAlign::Bottom => "bottom",
         }
     }
-    #[must_use]
     pub fn from_name(name: &str) -> Option<VAlign> {
         [VAlign::Top, VAlign::Middle, VAlign::Bottom].into_iter().find(|v| v.name() == name)
     }
     /// Top of a block of height `block` inside an area of height `area_h` starting at `area_y` (a block taller than the area starts at the top).
-    #[must_use]
     pub fn block_top(self, area_y: f64, area_h: f64, block: f64) -> f64 {
         if block > area_h {
             return area_y;
@@ -151,11 +146,9 @@ impl Default for Label {
 }
 
 impl Label {
-    #[must_use]
     pub fn new(text: &str, size: f64, align: Align) -> Self {
         Self { text: RichText::plain(text), family: FontFamily::Sans, size, align, valign: VAlign::Middle }
     }
-    #[must_use]
     pub fn line_height(&self) -> f64 {
         self.size * 1.3
     }
@@ -178,7 +171,6 @@ pub enum BoxGeom {
 
 impl BoxGeom {
     /// "Outline" shape used for attachment points and click tests.
-    #[must_use]
     pub fn outline(self) -> Outline {
         match self {
             BoxGeom::Ellipse => Outline::Ellipse,
@@ -199,7 +191,6 @@ pub enum Outline {
 
 impl Outline {
     /// Outline polygon in the local frame (origin at the center).
-    #[must_use]
     pub fn polygon(self, w: f64, h: f64) -> Vec<Pt> {
         let (hw, hh) = (w / 2.0, h / 2.0);
         match self {
@@ -233,7 +224,6 @@ pub const RECT_CORNER_INSET: f64 = 16.0;
 
 impl BoxObj {
     /// Area (local frame) in which the text is laid out.
-    #[must_use]
     pub fn label_rect(&self) -> Rect {
         let (w, h) = (self.frame.w, self.frame.h);
         let (hw, hh) = (w / 2.0, h / 2.0);
@@ -298,7 +288,6 @@ pub struct ImageObj {
 
 impl ImageObj {
     /// The replacements as plain RGB pairs for [`crate::svgcolor::apply_recolor`]; `Ink` resolves to `ink` and cannot be an original.
-    #[must_use]
     pub fn recolor_map(&self, ink: Rgb) -> Vec<(Rgb, Rgb)> {
         let rgb = |c: Color| match c {
             Color::Ink => ink,
@@ -308,14 +297,12 @@ impl ImageObj {
     }
 
     /// Is the image tinted with the stroke color (formula or monochrome icon)?
-    #[must_use]
     pub fn is_tinted(&self) -> bool {
         self.mono || self.latex.is_some()
     }
 
     /// Bytes of the image as exported to other formats: a tinted SVG (white) gets the `stroke` color, then the `recolor`
     /// replacements apply (`Ink` as a new color is the `stroke` color); anything else is unchanged.
-    #[must_use]
     pub fn export_bytes<'a>(&self, mime: &str, data: &'a [u8], stroke: (u8, u8, u8)) -> std::borrow::Cow<'a, [u8]> {
         if mime != "image/svg+xml" || (!self.is_tinted() && self.recolor.is_empty()) {
             return std::borrow::Cow::Borrowed(data);
@@ -346,14 +333,12 @@ pub struct PenObj {
     pub head_end: Arrowhead,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref, reason = "the signature serde asks of `skip_serializing_if`")]
 fn is_no_head(h: &Arrowhead) -> bool {
     *h == Arrowhead::None
 }
 
 impl PenObj {
     /// Arrowhead at the end of the stroke as `(tip, from, size)`, placed on the line as drawn (the smoothed path, see [`PenObj::head_on`]).
-    #[must_use]
     pub fn head_at_end(&self, width: f64) -> Option<(Pt, Pt, f64)> {
         if self.head_end == Arrowhead::None {
             return None;
@@ -365,7 +350,6 @@ impl PenObj {
     /// `(tip, from, size)`, with `from` at one head length behind the tip along the direction of the stroke. That direction is the chord of the
     /// stretch from 3.5 to 0.5 head lengths before the end, measured along the path: the jitter averages out and the hook of a hand lifting the pen
     /// (the last half head length) is ignored. `None` without head or with a degenerate stroke.
-    #[must_use]
     pub fn head_on(&self, drawn: &[Pt], width: f64) -> Option<(Pt, Pt, f64)> {
         if self.head_end == Arrowhead::None || drawn.len() < 2 {
             return None;
@@ -393,7 +377,6 @@ impl PenObj {
 
     /// Length of the end of `drawn` that the head hides and that is therefore not drawn (see [`crate::pen::trim_end`]): the line stops under the
     /// head, not at its tip. Triangle: a little inside its base; open arrow: its round cap stops at the apex; dot: its center; bar: nothing.
-    #[must_use]
     pub fn head_cut(&self, drawn: &[Pt], width: f64) -> f64 {
         let Some((_, _, size)) = self.head_on(drawn, width) else { return 0.0 };
         match self.head_end {
@@ -421,7 +404,6 @@ pub struct Table {
 }
 
 impl Table {
-    #[must_use]
     pub fn new(origin: Pt, rows: usize, cols: usize) -> Self {
         let (rows, cols) = (rows.max(1), cols.max(1));
         Self {
@@ -434,19 +416,15 @@ impl Table {
             size: 18.0,
         }
     }
-    #[must_use]
     pub fn rows(&self) -> usize {
         self.row_h.len()
     }
-    #[must_use]
     pub fn cols(&self) -> usize {
         self.col_w.len()
     }
-    #[must_use]
     pub fn rect(&self) -> Rect {
         Rect::new(self.origin.x, self.origin.y, self.col_w.iter().sum(), self.row_h.iter().sum())
     }
-    #[must_use]
     pub fn cell(&self, r: usize, c: usize) -> Option<&RichText> {
         (r < self.rows() && c < self.cols()).then(|| &self.cells[r * self.cols() + c])
     }
@@ -454,14 +432,12 @@ impl Table {
         let cols = self.cols();
         (r < self.rows() && c < cols).then(move || &mut self.cells[r * cols + c])
     }
-    #[must_use]
     pub fn cell_rect(&self, r: usize, c: usize) -> Rect {
         let x = self.origin.x + self.col_w[..c].iter().sum::<f64>();
         let y = self.origin.y + self.row_h[..r].iter().sum::<f64>();
         Rect::new(x, y, self.col_w[c], self.row_h[r])
     }
     /// Cell located under a world point.
-    #[must_use]
     pub fn cell_at(&self, p: Pt) -> Option<(usize, usize)> {
         if !self.rect().contains(p) {
             return None;
@@ -549,37 +525,31 @@ pub struct Object {
 }
 
 impl Object {
-    #[must_use]
     pub fn new(kind: Kind, style: Style) -> Self {
         Self { id: Id::new(), kind, style, group: None, locked: false, layer: default_layer(), link: None, url: None }
     }
 
     /// A rectangle marked as a frame.
-    #[must_use]
     pub fn is_frame(&self) -> bool {
         matches!(&self.kind, Kind::Box(b) if b.is_frame && b.geom == BoxGeom::Rect)
     }
 
     /// Shape, note or text.
-    #[must_use]
     pub fn new_box(geom: BoxGeom, frame: Frame, style: Style, label: Label) -> Self {
         Self::new(Kind::Box(BoxObj { geom, frame, label, lang: None, is_frame: false }), style)
     }
 
-    #[must_use]
     pub fn new_pen(pts: Vec<Pt>, highlighter: bool, style: Style) -> Self {
         Self::new(Kind::Pen(PenObj { pts: Arc::new(pts), highlighter, pressures: None, head_end: Arrowhead::None }), style)
     }
 
     /// Stroke with pen pressure (one 0..1 value per point; ignored when the lengths differ).
-    #[must_use]
     pub fn new_pen_with_pressure(pts: Vec<Pt>, pressures: Vec<f32>, highlighter: bool, style: Style) -> Self {
         let pressures = (pressures.len() == pts.len()).then(|| Arc::new(pressures));
         Self::new(Kind::Pen(PenObj { pts: Arc::new(pts), highlighter, pressures, head_end: Arrowhead::None }), style)
     }
 
     /// Frame for rectangular objects (shape, image, table).
-    #[must_use]
     pub fn frame(&self) -> Option<Frame> {
         match &self.kind {
             Kind::Box(b) => Some(b.frame),
@@ -590,7 +560,6 @@ impl Object {
     }
 
     /// Connectors can attach to this object.
-    #[must_use]
     pub fn is_attachable(&self) -> bool {
         self.frame().is_some()
     }
@@ -669,7 +638,6 @@ pub struct Layer {
 }
 
 impl Layer {
-    #[must_use]
     pub fn main() -> Self {
         Layer { id: default_layer(), name: "Layer 1".into(), visible: true, locked: false }
     }
@@ -700,27 +668,21 @@ pub struct Page {
 }
 
 impl Page {
-    #[must_use]
     pub fn new(name: &str) -> Self {
         Self { id: Id::new(), name: name.to_owned(), layers: vec![Layer::main()], objects: Vec::new(), view: View::default() }
     }
-    #[must_use]
     pub fn index_of(&self, id: &Id) -> Option<usize> {
         self.objects.iter().position(|o| &o.id == id)
     }
-    #[must_use]
     pub fn get(&self, id: &Id) -> Option<&Object> {
         self.objects.iter().find(|o| &o.id == id)
     }
-    #[must_use]
     pub fn layer(&self, id: &Id) -> Option<&Layer> {
         self.layers.iter().find(|l| &l.id == id)
     }
-    #[must_use]
     pub fn is_visible(&self, o: &Object) -> bool {
         self.layer(&o.layer).is_none_or(|l| l.visible)
     }
-    #[must_use]
     pub fn is_locked(&self, o: &Object) -> bool {
         o.locked || self.layer(&o.layer).is_some_and(|l| l.locked)
     }
@@ -728,7 +690,6 @@ impl Page {
     /// ends are inside), and what the frames found that way carry in turn. Not the frames of `ids` themselves, nor what is in `ids`.
     /// Objects on a hidden layer are never carried, locked ones only with `with_locked` (a copy takes everything, a move leaves locked
     /// objects where they are).
-    #[must_use]
     pub fn frame_contents(&self, ids: &[Id], with_locked: bool) -> Vec<Id> {
         // sets and a table by identifier: a page of tens of thousands of objects must not be searched object by object
         let by_id: HashMap<&Id, &Object> = self.objects.iter().map(|o| (&o.id, o)).collect();
@@ -756,7 +717,6 @@ impl Page {
     }
 
     /// Ids of the objects whose group is touched by `ids`.
-    #[must_use]
     pub fn expand_groups(&self, ids: &[Id]) -> Vec<Id> {
         let groups: Vec<&Id> = self.objects.iter().filter(|o| ids.contains(&o.id)).filter_map(|o| o.group.as_ref()).collect();
         self.objects.iter().filter(|o| ids.contains(&o.id) || o.group.as_ref().is_some_and(|g| groups.contains(&g))).map(|o| o.id.clone()).collect()
@@ -778,7 +738,6 @@ pub enum BgPreset {
 
 impl BgPreset {
     pub const ALL: [BgPreset; 6] = [BgPreset::White, BgPreset::Cream, BgPreset::Gray, BgPreset::Slate, BgPreset::Black, BgPreset::Green];
-    #[must_use]
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             BgPreset::White => (0xff, 0xff, 0xff),
@@ -789,16 +748,13 @@ impl BgPreset {
             BgPreset::Green => (0x1e, 0x3a, 0x31),
         }
     }
-    #[must_use]
     pub fn is_dark(self) -> bool {
         matches!(self, BgPreset::Slate | BgPreset::Black | BgPreset::Green)
     }
-    #[must_use]
     pub fn hex(self) -> String {
         let (r, g, b) = self.rgb();
         format!("#{r:02x}{g:02x}{b:02x}")
     }
-    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             BgPreset::White => "White",
@@ -810,7 +766,6 @@ impl BgPreset {
         }
     }
     /// Preset closest to any color.
-    #[must_use]
     pub fn nearest(rgb: (u8, u8, u8)) -> BgPreset {
         let d = |p: BgPreset| {
             let c = p.rgb();
@@ -879,11 +834,9 @@ impl Default for Document {
 }
 
 impl Document {
-    #[must_use]
     pub fn new(name: &str) -> Self {
         Self { name: name.to_owned(), background: Background::default(), pages: vec![Page::new("Page 1")], assets: BTreeMap::new() }
     }
-    #[must_use]
     pub fn page(&self, id: &Id) -> Option<&Page> {
         self.pages.iter().find(|p| &p.id == id)
     }
